@@ -338,6 +338,7 @@ fn draw_label(
 ) -> i32 {
     0
 }
+fn label_width(_: Option<&mut CachedFont>, _: f32, _: i32, _: &str) -> i32 { 0 }
 struct MenuBar;
 impl MenuBar {
     fn draw(&self, _: &mut Surface, _: &Theme) {}
@@ -381,6 +382,7 @@ struct App {
     hands: Vec<(Id, Thing)>,
     texture: u8,
     key: [u8; 3],
+    last: (u8, [u8; 3]),
     maker: Option<maker::Maker>,
     grains: Option<paint::Grains>,
     living: living::Living,
@@ -426,6 +428,7 @@ impl App {
             hands: Vec::new(),
             texture: 0,
             key: [0; 3],
+            last: (canvas::textures::SLIME, [0; 3]),
             maker: None,
             grains: None,
             living: living::Living::default(),

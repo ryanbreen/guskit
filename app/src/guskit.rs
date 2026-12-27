@@ -256,6 +256,8 @@ struct App {
     widths: [i32; NAMES.len()], styles: [Option<Style>; NAMES.len()],
     /// A number in `TEXTURES`, or that of one that somebody made, whose paint then has `key` for its color. The color chosen stays beside it.
     texture: u8, key: [u8; 3],
+    /// The same two of the texture that the tools go back to from a color. It counts while `texture` is 0.
+    last: (u8, [u8; 3]),
     /// The text that is being written, the fonts, and the one and the size chosen, by their places in
     /// the popover.
     text: Option<Text>, faces: Faces, font: usize, letters: usize,
@@ -330,7 +332,7 @@ impl App {
         let drawing = Drawing::default();
         Self {
             layout, window, view: View::new(part_of(layout.view), layout.scale), screen: Screen::default(), travel: Travel::default(), pointed: (-1, -1), stage: None, damage: None,
-            clean: drawing.state(), history: History::new(drawing), tool: 0, hue: 0, sat: 0, val: 0, widths: FIRST_WIDTHS, styles: Default::default(), texture: 0, key: [0; 3],
+            clean: drawing.state(), history: History::new(drawing), tool: 0, hue: 0, sat: 0, val: 0, widths: FIRST_WIDTHS, styles: Default::default(), texture: 0, key: [0; 3], last: (canvas::textures::SLIME, [0; 3]),
             text: None, sent: None, faces: Faces::default(), font: 0, letters: 3, stroke: None, aim: (0, 0), polygon: None,
             selected_color: None, recent: [[0, 0, 0], [255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0], [255, 0, 255], [0, 255, 255], [128, 128, 128]], quit: false,
             sheet: None, pictures: sheet::Pictures::default(), maker: None, tub: Tub::default(), grains: None, behind: false, confirm: None, panel: Panel::new(&layout), file: None, known: None,
@@ -448,6 +450,7 @@ impl App {
     /// Select a thing. The palette shows its color until something else is chosen.
     fn select_thing(&mut self, id: Id) {
         self.deselect();
+        self.set_aside();
         self.select.own = Some((self.hue, self.sat, self.val, self.selected_color, self.texture, self.key));
         self.select.id = Some(id);
         self.check_selection();
@@ -457,6 +460,15 @@ impl App {
         if let Some((hue, sat, val, color, texture, key)) = self.select.own.take() { (self.hue, self.sat, self.val, self.selected_color, self.texture, self.key) = (hue, sat, val, color, texture, key); }
         self.select.id = None;
         self.select.put_back();
+    }
+    /// Remember the texture that the tools paint with, to go back to.
+    fn set_aside(&mut self) { if self.texture != 0 { self.last = (self.texture, self.key); } }
+    /// Paint with the color from now on. A shape that was filled with the texture is filled with the color.
+    fn leave_texture(&mut self) {
+        let chosen = self.chosen();
+        if chosen.textured && chosen.has_styles() && self.selected().is_none() { self.styles[self.tool] = Some(chosen.style); }
+        self.set_aside();
+        self.texture = 0;
     }
     /// The hue bar and the square move to a color; a grey keeps the hue.
     fn show_color(&mut self, color: [u8; 3]) {
@@ -560,7 +572,7 @@ impl App {
             Choice::Size(i) => select::widened(&thing, layout::LINES[i]),
             Choice::Width(width) => select::widened(&thing, width),
             Choice::Style(style) => select::styled(&thing, style),
-            Choice::Hue(_) | Choice::Shade(..) | Choice::Swatch(_) | Choice::Texture(_) | Choice::Own(_) => {
+            Choice::Hue(_) | Choice::Shade(..) | Choice::Swatch(_) | Choice::Textured(_) | Choice::Texture(_) | Choice::Own(_) => {
                 self.select.own = None;
                 select::painted(&thing, paint)
             }
@@ -879,7 +891,7 @@ impl App {
     /// What a choice in the palette, or the pointer over it, changes on the screen.
     fn look(&self) -> panel::Look<Colors> {
         let colors = (self.hue, self.sat, self.val, self.selected_color, self.recent, (self.paint(), self.panel.page()), (self.font, self.letters));
-        self.panel.look(self.panel.controls(self.chosen(), self.paint()), colors, self.layout.size_card, Theme::active())
+        self.panel.look(self.panel.controls(self.chosen(), self.paint(), self.texture()), colors, self.layout.size_card, Theme::active())
     }
     fn action(&mut self, action: u16) {
         // Undo takes back a corner while a polygon is drawn, and what the hand does while it does it.
@@ -1466,6 +1478,9 @@ impl App {
             Choice::Style(style) => self.styles[self.tool] = Some(style),
             Choice::Font(i) => if i < self.faces.list().len() { self.font = i; },
             Choice::Letters(i) => self.letters = i,
+            Choice::Textured(on) if on == self.chosen().textured => return,
+            Choice::Textured(true) => (self.texture, self.key) = self.last,
+            Choice::Textured(false) => self.leave_texture(),
             Choice::Texture(i) => self.texture = i as u8,
             Choice::Own(paint) => (self.texture, self.key) = (paint.texture, paint.color),
             Choice::Make => return self.open_maker(None),
@@ -1477,6 +1492,8 @@ impl App {
                 self.show_color(color);
             }
         }
+        // Who chooses a color means one that shows.
+        if matches!(choice, Choice::Hue(_) | Choice::Shade(..) | Choice::Swatch(_)) && !self.paint().takes_color() { self.leave_texture(); }
         if self.chosen().has_width() || !matches!(choice, Choice::Size(_)) { self.dress(choice); }
         self.panel.set_letters((self.tool == TEXT).then_some((self.font, self.letters)));
         if let Some(text) = &mut self.text { text.restyle(&self.faces, self.font, self.letters); }
@@ -1576,10 +1593,11 @@ fn publish(win: &mut Window, app: &App, menu: &MenuBar, font_size: f32) {
     children.extend(app.travel_nodes());
     children.extend(menu.tree_nodes("menu", Some("root"), logical, Theme::active()).into_iter().map(scaled));
     children.extend(app.panel.nodes(chosen, logical, Theme::active()).into_iter().map(scaled));
-    children.push(node::well(l.well.as_tree_rect(), app.color(), app.panel.shows(Well::Color)));
-    children.push(node::texture_well(l.texture_well.as_tree_rect(), &canvas::brew::recipe(app.paint()).map_or_else(|| TEXTURES.get(usize::from(app.texture)).map_or("A texture", |t| t.name).into(), |recipe| recipe.name), app.panel.shows(Well::Texture)));
+    children.push(node::well(l.well.as_tree_rect(), app.color(), app.paint().takes_color(), app.panel.shows(Well::Color)));
+    let texture = app.texture();
+    children.push(node::texture_well(l.texture_well.as_tree_rect(), &canvas::brew::recipe(texture).map_or_else(|| TEXTURES.get(usize::from(texture.texture)).map_or("A texture", |t| t.name).into(), |recipe| recipe.name), chosen.textured, app.panel.shows(Well::Texture)));
     if app.panel.shows(Well::Texture) {
-        children.extend(TEXTURES.iter().zip(l.textures).enumerate().map(|(i, (t, r))| node::texture(r.as_tree_rect(), &format!("texture-{i}"), t.name, i == usize::from(app.texture))));
+        children.extend(TEXTURES.iter().enumerate().skip(1).zip(l.textures).map(|((i, t), r)| node::texture(r.as_tree_rect(), &format!("texture-{i}"), t.name, i == usize::from(app.texture))));
         children.push(node::texture(l.make.as_tree_rect(), "texture-make", "Make your own slime", false));
         for (i, (paint, name)) in app.panel.own().iter().enumerate() {
             children.push(node::texture(l.own[i].as_tree_rect(), &format!("texture-own-{i}"), name, *paint == app.paint()));
@@ -2285,9 +2303,15 @@ mod tests {
                 let s = scale as i32;
                 let (right, foot) = (width * s, height * s);
                 let l = Layout::with_theme(scale, &theme, right as u32, foot as u32);
-                let mut controls = vec![l.tools_header, l.sizes_header, l.colors_header, l.well, l.textures_header, l.texture_well];
-                controls.extend(l.tools); controls.extend(l.sizes); controls.push(l.slider); controls.push(l.styles_header); controls.extend(l.styles);
+                let all = |l: Layout| {
+                    let mut controls = vec![l.tools_header, l.sizes_header, l.colors_header, l.well, l.textures_header, l.texture_well];
+                    controls.extend(l.tools); controls.extend(l.sizes); controls.push(l.slider); controls.extend(l.paints); controls.push(l.styles_header); controls.extend(l.styles);
+                    controls
+                };
+                let controls = all(l);
                 apart_inside(&controls, l.sidebar, (right, foot), &what);
+                // A lower client shows fewer of them, and they are apart there, too.
+                for height in [240, 320, 400, 480] { let low = Layout::with_theme(scale, &theme, right as u32, height * scale); apart_inside(&all(low), low.sidebar, (right, i32::MAX), &format!("{what}, {height} high")); }
                 // The largest brush's disc fits its button, and the picker opens clear of the
                 // palette's controls and the status line, inside the client, and each swatch is
                 // a target there.
@@ -2295,6 +2319,8 @@ mod tests {
                 assert!(l.sizes.iter().all(|r| r.w >= d && r.h >= d));
                 let side = l.sidebar;
                 assert!(l.view.x >= side.x + side.w && (l.view.right(), l.view.bottom()) == (right, foot));
+                // The two sides of the choice between color and texture are large enough for a finger, and have the panel's width.
+                assert!(l.paints.iter().all(|r| r.h >= 24 * s && 2 * r.w >= l.well.w - 6 * s), "{what}: {:?}", l.paints);
                 // The zoom's buttons are large enough for a child, beside the status line.
                 assert!(l.zoom.iter().all(|r| r.w >= 32 * s && r.h >= 32 * s), "{what}: {:?}", l.zoom);
                 apart_inside(&[&[l.status][..], &l.zoom].concat(), Rect::new(0, 0, right, foot), (right, foot), &what);
@@ -2901,17 +2927,18 @@ mod tests {
         let blue = canvas::textures::Paint { texture: 0, color: node::preset(8) };
         assert_eq!((look(&app).inside, look(&app).line), (Some(blue.into()), Some(canvas::textures::Paint::plain(canvas::textures::edge(blue)).into())));
         pointer.click(&mut app, centre(l.texture_well));
-        pointer.click(&mut app, centre(l.textures[3]));
+        pointer.click(&mut app, centre(l.textures[2]));
         assert_eq!(look(&app).inside.unwrap().texture, 3);
         pointer.key(&mut app, 4, "3", Modifiers::default());
         assert_eq!(i32::from(look(&app).width), layout::LINES[2]);
         pointer.click(&mut app, centre(l.styles[1]));
-        assert_eq!((look(&app).line, app.undo_depth()), (None, depth + 4));
+        // The dim well turned the control over, which is a step of its own.
+        assert_eq!((look(&app).line, app.undo_depth()), (None, depth + 5));
         // The slider changes it all the time, in one step.
         pointer.click(&mut app, centre(l.styles[2]));
         let (from, to) = (centre(l.slider), (l.slider.right() - 4, l.slider.y + l.slider.h / 2));
         drag(&mut app, &mut pointer, from, to);
-        assert!(i32::from(look(&app).width) > 40 && app.undo_depth() == depth + 6, "{} {}", look(&app).width, app.undo_depth());
+        assert!(i32::from(look(&app).width) > 40 && app.undo_depth() == depth + 7, "{} {}", look(&app).width, app.undo_depth());
         // What was chosen for it stays chosen, and without a choice the own color comes back.
         pointer.click(&mut app, at(500, 300));
         assert_eq!((app.color(), app.texture), (node::preset(8), 3));
@@ -2921,6 +2948,23 @@ mod tests {
         pointer.click(&mut app, at(500, 300));
         assert_eq!(app.color(), [1, 2, 3]);
         assert_eq!(app.widths, FIRST_WIDTHS, "the tools keep their own sizes");
+        // The control repaints it in one step each way, with the texture that it had, and the tools' own paint comes back after it.
+        let depth = app.undo_depth();
+        pointer.click(&mut app, at(150, 150));
+        for (side, texture) in [(0, 0), (0, 0), (1, 3)] {
+            pointer.click(&mut app, centre(l.paints[side]));
+            assert_eq!((look(&app).inside.unwrap().texture, app.chosen().textured), (texture, texture != 0));
+        }
+        assert_eq!(app.undo_depth(), depth + 2);
+        app.action(UNDO);
+        app.check_selection();
+        assert!(!app.chosen().textured && look(&app).inside.unwrap().texture == 0, "the control follows what is selected");
+        app.deselect();
+        (app.texture, app.selected_color) = (9, Some([1, 2, 3]));
+        pointer.click(&mut app, at(150, 150));
+        assert!(!app.chosen().textured);
+        pointer.click(&mut app, at(500, 300));
+        assert_eq!(app.paint(), canvas::textures::Paint { texture: 9, color: [1, 2, 3] });
     }
     /// In a session what is in hand shows on the other side while the hand moves, and the two never show another
     /// picture once it lets go; the thing does not jump back while the host has not answered.
@@ -5194,10 +5238,10 @@ mod tests {
         let mut app = canvas_area_app(2);
         let (l, mut pointer) = (app.layout, Pointer::new());
         (app.tool, app.selected_color) = (3, Some([40, 90, 200]));
-        for (i, texture) in TEXTURES.iter().enumerate().rev() {
+        for (i, texture) in TEXTURES.iter().enumerate().skip(1).rev() {
             pointer.click(&mut app, centre(l.texture_well));
             assert!(app.panel.shows(Well::Texture));
-            pointer.click(&mut app, centre(l.textures[i]));
+            pointer.click(&mut app, centre(l.textures[i - 1]));
             assert_eq!((app.texture, app.tool, app.color(), app.panel.is_open()), (i as u8, 3, [40, 90, 200], false), "{}", texture.name);
         }
         app.texture = 10;
@@ -5208,6 +5252,42 @@ mod tests {
         }
         assert_eq!(app.canvas().seen().materials().map(|m| m.iter().filter(|&&m| m != 0).count()), Some(41 * 31));
         assert!(app.dirty() && app.undo_depth() == 1);
+    }
+
+    /// One press goes from the texture to the color, one goes back, and neither is lost. A color that the texture would not show is
+    /// one to paint with.
+    #[test]
+    fn color_and_texture_are_one_press_apart_and_neither_is_lost() {
+        use canvas::{brew, recipe, textures::{Paint, SLIME}};
+        let mut app = canvas_area_app(1);
+        let (l, mut pointer) = (app.layout, Pointer::new());
+        let blue = [40, 90, 200];
+        (app.tool, app.selected_color) = (3, Some(blue));
+        let press = |app: &mut App, pointer: &mut Pointer, side: usize| pointer.click(app, centre(l.paints[side]));
+        press(&mut app, &mut pointer, 1);
+        assert_eq!((app.paint(), app.panel.is_open()), (Paint { texture: SLIME, color: blue }, false), "slime is the first one");
+        let own = brew::make(recipe::first(2)).1;
+        for (paint, takes) in [(Paint { texture: 9, color: blue }, false), (own, false), (Paint { texture: 4, color: blue }, true), (Paint { texture: SLIME, color: blue }, true)] {
+            app.selected_color = Some(blue);
+            app.choose(if paint.is_own() { Choice::Own(paint) } else { Choice::Texture(paint.texture.into()) });
+            for _ in 0..2 {
+                press(&mut app, &mut pointer, 0);
+                assert_eq!((app.paint(), app.texture(), app.chosen().textured), (Paint::plain(blue), paint, false));
+                assert_eq!(app.chosen().style, Style::Filled, "a shape stays as full as it was");
+                press(&mut app, &mut pointer, 1);
+                assert_eq!((app.paint(), app.chosen().textured, app.panel.is_open()), (paint, true, false));
+            }
+            pointer.click(&mut app, centre(l.well));
+            pointer.click(&mut app, centre(l.presets[8]));
+            pointer.key(&mut app, 1, "", Modifiers::default());
+            let color = node::preset(8);
+            assert_eq!(app.paint(), if takes { Paint { color, ..paint } } else { Paint::plain(color) });
+            assert_eq!(app.texture(), if paint.is_own() { paint } else { Paint { color, ..paint } });
+        }
+        // The dim well goes back to the texture, too, and opens the others.
+        press(&mut app, &mut pointer, 0);
+        pointer.click(&mut app, centre(l.texture_well));
+        assert!(app.panel.shows(Well::Texture) && app.texture == SLIME);
     }
 
     /// A slime is made with a few presses, paints, and is in the list of who made it, also the next time. What is changed later changes the

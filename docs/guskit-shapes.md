@@ -46,7 +46,8 @@ earlier one made regular stays so. A circle is always round: the drag goes from 
 
 **Shape** offers these three for the rectangle, the circle, and the polygon, and each remembers its own. *Both* is the
 color or texture inside, and round it an edge in a darker shade of its color, or in a lighter one when the color is
-nearly black. Until a style is chosen, a shape is an outline in plain color and filled with a texture.
+nearly black. Until a style is chosen, a shape is an outline in plain color and filled with a texture. One that is filled with a
+texture stays filled when the panel's control goes to Color ([Textures](guskit-textures.md)).
 
 A shape is one step of Undo. The Select tool moves, resizes, and changes it afterwards
 ([Selecting, moving, and resizing](guskit-select.md)).

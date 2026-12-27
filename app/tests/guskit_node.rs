@@ -13,8 +13,8 @@ fn builders_publish_canvas_status_and_controls() {
     let status = node::status(bounds, &node::Status { tool: "brush", size: "medium", width: 11, style: "outline", color: [1,2,3], undo: 2, redo: 1, dirty: true, file: Some("a.bmp"), message: "saved", font_path: "/fonts/display.ttf", font_size: 16.0 });
     assert_eq!(status.role, Role::Status);
     assert_eq!(status.value, json!({"tool":"brush","size":"medium","width":11,"style":"outline","color":[1,2,3],"undo":2,"redo":1,"dirty":true,"file":"a.bmp","message":"saved","font":{"path":"/fonts/display.ttf","size":16.0}}));
-    let well = node::well(bounds, [1, 2, 3], true);
-    assert_eq!((well.key.as_str(), well.role, well.value), ("color-well", Role::Button, json!({"color":[1,2,3],"open":true})));
+    let well = node::well(bounds, [1, 2, 3], true, true);
+    assert_eq!((well.key.as_str(), well.role, well.value), ("color-well", Role::Button, json!({"color":[1,2,3],"used":true,"open":true})));
     assert_eq!(node::hue(bounds).key, "hue");
     assert_eq!(node::sv(bounds).key, "sv");
 }

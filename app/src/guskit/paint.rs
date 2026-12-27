@@ -10,7 +10,7 @@
 //! the pointers, and the arrows over that, in the window's own pixels, as large at every zoom.
 use super::{
     canvas::{brew, materials, shape::Style, textures::Paint}, chrome, cursors::{overlap, LABEL_SIZE}, draw_label, libgfx, living::{self, Fills, Kind},
-    jiggle::OWN, layout::{LINES, SIZES}, node, panel::{self, Chosen, Well}, scene::Thing, select, shapes, stroke::Stroke, union, view::{View, BLOCK}, App, CachedFont, Clip, Color, MenuBar, Point, Rect, Surface, Theme,
+    jiggle::OWN, label_width, layout::{LINES, RIM, SIZES}, node, panel::{self, Chosen, Well}, scene::Thing, select, shapes, stroke::Stroke, union, view::{View, BLOCK}, App, CachedFont, Clip, Color, MenuBar, Point, Rect, Surface, Theme,
     text::{Face, PAD}, ttf_font::{draw_text, text_width}, ERASER,
 };
 
@@ -21,18 +21,21 @@ impl App {
     pub(super) fn color(&self) -> [u8; 3] { self.selected_color.unwrap_or_else(|| node::hsv_to_rgb(self.hue, self.sat, self.val)) }
     /// What the tools paint with now.
     pub(super) fn paint(&self) -> Paint { let color = if brew::is_own(self.texture) { self.key } else { self.color() }; Paint { texture: self.texture, color } }
+    /// The texture that the well shows: the one the tools paint with, or while that is a color the one chosen last.
+    pub(super) fn texture(&self) -> Paint { let (texture, key) = if self.texture == 0 { self.last } else { (self.texture, self.key) }; Paint { texture, color: if brew::is_own(texture) { key } else { self.color() } } }
     /// The tool in use, how wide its line is, and the style of its shapes. A texture shows on a line of
     /// some width alone, so a thinner one is as wide as the smallest size, and until somebody chooses a
     /// style, a shape is an outline in a plain color and filled with a texture.
     pub(super) fn chosen(&self) -> Chosen {
+        let textured = self.texture != 0;
         // While something is selected, the palette shows its size and its style.
         if let Some(thing) = self.selected().and_then(|id| self.shown(id)) {
-            return Chosen { tool: self.tool, of: thing.tool().unwrap_or(super::SELECT), width: thing.look().width.into(), style: select::style(thing) };
+            return Chosen { tool: self.tool, of: thing.tool().unwrap_or(super::SELECT), width: thing.look().width.into(), style: select::style(thing), textured };
         }
-        let (tool, width, plain) = (self.tool, self.widths[self.tool], self.texture == 0);
-        let style = self.styles[tool].unwrap_or(if plain { Style::Outline } else { Style::Filled });
-        let chosen = Chosen { tool, of: tool, width, style };
-        if !plain && tool != 6 && chosen.has_width() { Chosen { width: width.max(LINES[0]), ..chosen } } else { chosen }
+        let (tool, width) = (self.tool, self.widths[self.tool]);
+        let style = self.styles[tool].unwrap_or(if textured { Style::Filled } else { Style::Outline });
+        let chosen = Chosen { tool, of: tool, width, style, textured };
+        if textured && tool != 6 && chosen.has_width() { Chosen { width: width.max(LINES[0]), ..chosen } } else { chosen }
     }
     /// The user's own stroke through `points`, with the tool, width, style, and color chosen now. The eraser bares the paper.
     pub(super) fn stroke_of<'a>(&self, points: &'a [Point]) -> Stroke<'a> {
@@ -147,7 +150,7 @@ impl App {
     /// people made.
     fn swatches(&self) -> impl Iterator<Item = (usize, Paint, Rect)> + '_ {
         let own = self.panel.own().iter().map(|(paint, _)| *paint).zip(self.layout.own).enumerate().map(|(i, (paint, r))| (panel::OWN + i, paint, r));
-        self.layout.textures.into_iter().enumerate().map(|(i, r)| (i, Paint { texture: i as u8, color: self.color() }, r)).chain(own)
+        self.layout.textures.into_iter().enumerate().map(|(i, r)| (i, Paint { texture: i as u8 + 1, color: self.color() }, r)).chain(own)
     }
     /// Have the pictures ready that this frame copies: of what moves on the drawing, and of what the strokes in progress
     /// and the open textures paint with; and the shapes in progress themselves.
@@ -157,12 +160,12 @@ impl App {
         self.living.far = (self.view.n() < BLOCK || level > 0).then_some(level);
         let texels = |view: &View, r: Clip| { let a = view.texels(r); Clip::new(a.x, a.y, a.w, a.h) };
         let strokes: Vec<(Kind, Clip)> = self.strokes().filter_map(|stroke| Some((kind(stroke.paint)?, texels(&self.view, self.view.damage(stroke.bounds()?))))).collect();
-        // A swatch shows a material as it is round the canvas's first pixel, and the well, which shows the texture chosen
+        // A swatch shows a material as it is round the canvas's first pixel, and the well, which shows a texture at all times
         // and stands still, is as large.
         let (well, swatch) = (self.layout.texture_well, self.layout.textures[0]);
         let swatch = Clip::new(0, 0, well.w.max(swatch.w) / s + 1, well.h.max(swatch.h) / s + 1);
         let shown = self.panel.shows(Well::Texture).then(|| self.swatches()).into_iter().flatten();
-        let swatches: Vec<Kind> = shown.filter_map(|(_, paint, _)| kind(paint)).chain(kind(self.paint())).collect();
+        let swatches: Vec<Kind> = shown.filter_map(|(_, paint, _)| kind(paint)).chain(kind(self.texture())).collect();
         let all: Vec<Kind> = self.screen.kinds().chain(self.jiggle.kinds()).chain(strokes.iter().map(|(kind, _)| *kind)).chain(swatches.iter().copied()).collect();
         self.living.keep(&all, self.view.moves());
         self.screen.prepare(&mut self.living, &self.view, |kind| self.slosh.flows(kind, level))?;
@@ -186,11 +189,12 @@ pub(super) fn kind(paint: Paint) -> Option<Kind> {
     let material = paint.material();
     (material != 0).then(|| (material, materials::dye(material, paint.color), (0, 0)))
 }
+/// How much of the panel lies over a well that is dim, of 255.
+const DIM: u8 = 184;
 /// The color that a texture's swatch lies on, which its smooth corners show.
 fn ground(paint: Paint) -> [u8; 3] { if paint.material() == 0 { paint.color } else { paint.color() } }
 /// A rectangle with round corners that shows a texture, pixel for pixel as the image would.
 fn textured(fb: &mut Surface, app: &App, r: Rect, radius: i32, paint: Paint, s: i32) {
-    if paint.texture == 0 { return; }
     let parts = living::rounded(r.w / s, r.h / s, radius / s);
     match kind(paint) {
         Some(kind) => app.living.draw(fb, kind, &parts, (r.x, r.y), s),
@@ -211,8 +215,8 @@ impl Grains {
         let (w, h) = (size.w / s + 1, size.h / s + 1);
         let mut surface = Surface::new((w * s) as usize * app.layout.textures.len(), (h * s) as usize, libgfx::surface::Format::BGRX).map_err(|e| format!("texture list: {e}"))?;
         surface.batch(|fb| for i in 0..app.layout.textures.len() as i32 {
-            let paint = Paint { texture: i as u8, color: app.color() };
-            if paint.texture == 0 || kind(paint).is_some() { continue; }
+            let paint = Paint { texture: i as u8 + 1, color: app.color() };
+            if kind(paint).is_some() { continue; }
             // A part of the night that has stars of each kind.
             let (x, y) = if paint.goes_far() { (101, 4051) } else { (0, 0) };
             let mut fills = Fills::default();
@@ -301,7 +305,7 @@ pub(super) fn render(fb: &mut Surface, app: &mut App, menu: &MenuBar, font: &mut
     // frame copies them once rather than drawing each button again.
     let c = l.controls();
     let chosen = app.chosen();
-    let key = app.panel.controls(chosen, app.paint());
+    let key = app.panel.controls(chosen, app.paint(), app.texture());
     if app.controls.as_ref().is_none_or(|(k, surface)| *k != key || surface.width() != c.w as usize || surface.height() != c.h as usize) {
         let mut surface = Surface::new(c.w as usize, c.h as usize, libgfx::surface::Format::BGRX)
             .map_err(|e| format!("palette surface: {e}"))?;
@@ -318,17 +322,33 @@ pub(super) fn render(fb: &mut Surface, app: &mut App, menu: &MenuBar, font: &mut
                 let r = at(r);
                 draw_label(fb, font.as_mut(), label, text, r.x, clip(r), quiet);
             }
+            // The two sides of one control, and the one that is on is lit.
+            let sides = l.paints.map(at);
+            let r = Rect::new(sides[0].x, sides[0].y, sides[1].right() - sides[0].x, sides[0].h).inset(-RIM * s);
+            framed(fb, r, radius, line, theme.group.back, edge);
             app.draw_controls(fb, theme);
+            for ((r, word), on) in sides.into_iter().zip(["Color", "Texture"]).zip([!chosen.textured, chosen.textured]) {
+                let wide = label_width(font.as_mut(), label, s, word);
+                draw_label(fb, font.as_mut(), label, word, r.x + (r.w - wide) / 2, clip(r), if on { theme.text_active } else { strong });
+            }
+            // What makes no difference to the paint is dim, and can be pressed as well: its edge then lights up as the other's does.
+            let dim = |fb: &mut Surface, r: Rect, well| {
+                let by = if key.well(well) == (false, false) { 0 } else { line };
+                let r = r.inset(by);
+                shapes::shade_rounded(fb, r.x, r.y, r.w, r.h, radius - by, [0; 4], side, DIM);
+            };
             let edge = |well| match key.well(well) { (true, _) => accent, (_, true) => strong, _ => edge };
             framed(fb, at(l.well), radius, line, rgb(color), edge(Well::Color));
+            if !app.paint().takes_color() { dim(fb, at(l.well), Well::Color); }
             if let Some((face, _)) = key.letters {
                 let r = at(l.letters_well);
                 framed(fb, r, radius, line, theme.group.back, edge(Well::Letters));
                 if let Some(face) = app.faces.list().get(face) { draw_name(fb, face, r, strong); }
             }
             let r = at(l.texture_well);
-            framed(fb, r, radius, line, rgb(ground(app.paint())), edge(Well::Texture));
-            textured(fb, app, r.inset(line), radius - line, app.paint(), s);
+            framed(fb, r, radius, line, rgb(ground(app.texture())), edge(Well::Texture));
+            textured(fb, app, r.inset(line), radius - line, app.texture(), s);
+            if !chosen.textured { dim(fb, r, Well::Texture); }
         });
         surface.wait().map_err(|e| format!("palette rendering: {e}"))?;
         app.controls = Some((key, surface));
@@ -392,8 +412,8 @@ pub(super) fn render(fb: &mut Surface, app: &mut App, menu: &MenuBar, font: &mut
     if app.panel.shows(Well::Texture) {
         let over = app.panel.over();
         for (i, paint, r) in app.swatches().filter(|(_, _, r)| seen(*r)) {
-            let chosen = if i < panel::OWN { i == usize::from(app.texture) } else { paint == app.paint() };
-            swatch(fb, r, ground(paint), (chosen, over == Some(i)), &|fb, r| match app.grains.as_ref().filter(|_| i < panel::OWN && i > 0 && kind(paint).is_none()) {
+            let chosen = if i < panel::OWN { paint.texture == app.texture } else { paint == app.paint() };
+            swatch(fb, r, ground(paint), (chosen, over == Some(i)), &|fb, r| match app.grains.as_ref().filter(|_| i < panel::OWN && kind(paint).is_none()) {
                 Some(grains) => grains.draw(fb, i, l.textures.len(), r, small - line, s),
                 None => textured(fb, app, r, small - line, paint, s),
             });
