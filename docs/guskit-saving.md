@@ -109,6 +109,6 @@ Kit](guskit-tabs.md#what-is-open-again)). Copies that an older Gus Kit left as P
 
 **File > Open Version...** (Command Shift O) opens the picker in that folder. Gus Kit never removes a version.
 
-The code is `guskit/files.rs` and `guskit/gus.rs` (the files), `guskit/file_io.rs` (when a save asks), `guskit/versions.rs` (names, and
+The code is `guskit/files.rs` and `app/src/guskit/gus.rs` (the files), `guskit/file_io.rs` (when a save asks), `guskit/versions.rs` (names, and
 the save that keeps the old drawing), `guskit/keeper.rs` (unsaved drawings), `guskit/asking.rs` (Export, and the questions), and
 `guskit/glimpse.rs` (the small pictures).

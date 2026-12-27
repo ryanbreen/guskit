@@ -2,7 +2,7 @@
 
 Gus Kit makes a soft sound of what the hands do. **Edit > Sounds** turns that off and on, with a check mark, and
 Gus Kit remembers it in the line `sounds=off` or `sounds=on` of `~/.config/breenix/guskit`. A machine without
-[/dev/sound](../devices/sound.md) is silent, and nothing says so.
+[/dev/sound](https://github.com/ryanbreen/breenix/blob/main/docs/devices/sound.md) is silent, and nothing says so.
 
 | What | Sounds like |
 | --- | --- |
@@ -39,7 +39,7 @@ Their Undo makes no sound here.
 
 ## How it works
 
-`userspace/programs/src/guskit/sounds.rs` looks once in each turn of the window's loop at where the hands are, and tells a
+`app/src/guskit/sounds.rs` looks once in each turn of the window's loop at where the hands are, and tells a
 thread. That thread runs the synthesizer (`sounds/synth.rs`), stays at most 16 ms ahead of what is heard, and sleeps
 while there is nothing to hear. The drawing never waits for it.
 
@@ -56,7 +56,7 @@ Until then it sounds like paper.
 
 ```sh
 mkdir -p /tmp/sounds
-rustc --test --edition 2021 -O tests/guskit_sounds.rs -o /tmp/guskit_sounds && GUSKIT_SOUNDS=/tmp/sounds /tmp/guskit_sounds
+GUSKIT_SOUNDS=/tmp/sounds cargo test --release --test guskit_sounds
 ```
 
 This writes each sound to a WAV file, a few seconds long, as a hand would make it. The same test checks that each

@@ -128,13 +128,13 @@ same order on every side.
 
 Each person has their own selection, which nobody else sees. Undo takes back one's own steps only.
 
-`tests/guskit_collab.rs` runs random work of two sides through random delays, with a third one who joins in the middle,
+`app/tests/guskit_collab.rs` runs random work of two sides through random delays, with a third one who joins in the middle,
 and compares the drawings at the end.
 
 ## In a file
 
 A drawing's file, `cat.gus`, has the color of the paper and all the things in their order, with their places, as
-`guskit/pack.rs` packs them. [The format of a .gus file](guskit-format.md) has each byte. So everything can be selected again
+`app/src/guskit/pack.rs` packs them. [The format of a .gus file](guskit-format.md) has each byte. So everything can be selected again
 when the drawing is opened. An exported PNG is a plain picture, and opens as one thing.
 
 A PNG of an older Gus Kit has the drawing in a chunk beside its picture, `gkOB`, and still opens as that drawing. A chunk that is

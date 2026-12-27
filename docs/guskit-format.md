@@ -4,7 +4,7 @@ A `.gus` file is one drawing of Gus Kit, with all of it: the paper, every line, 
 textures, and where somebody last looked. A PNG is what Gus Kit exports for other programs, and [Saving in Gus
 Kit](guskit-saving.md) says when it writes which.
 
-`guskit/gus.rs` writes and reads the file, and `guskit/pack.rs` the paper and the things in it. `tests/guskit_files.rs` checks
+`app/src/guskit/gus.rs` writes and reads the file, and `app/src/guskit/pack.rs` the paper and the things in it. `tests/guskit_files.rs` checks
 both.
 
 ## The file

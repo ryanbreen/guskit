@@ -29,7 +29,7 @@ Both sides need a Gus Kit that has the tool, and an older one is refused when it
 
 ## How it works
 
-| File in `userspace/programs/src/guskit/` | |
+| File in `app/src/guskit/` | |
 |---|---|
 | `piece.rs` | Finds the piece at a press, and what shows in its place |
 | `lattice.rs` | How the piece gives way, flows, and comes back |

@@ -1,0 +1,31 @@
+Gus Kit
+Copyright (C) 2026 Ryan Breen
+
+Gus Kit is licensed under either of the MIT License (LICENSE-MIT) or the Apache License,
+Version 2.0 (LICENSE-APACHE), at your option.
+
+It has no code from anyone else, and depends on no crate from a registry. The app for Breenix
+links libraries of Breenix, which keep their own license:
+https://github.com/ryanbreen/breenix/blob/main/LICENSE
+
+Fonts
+-----
+
+The Text tool offers these fonts. None of them is in this repository: the app reads them from
+/usr/share/fonts, where Breenix installs them. The files, their copyright notices, and the
+full text of each license are in Breenix, in fonts/, licenses/, and THIRD_PARTY_NOTICES.
+
+SIL Open Font License 1.1:
+  Bangers, Creepster, Merriweather, Playfair Display, Poppins, Press Start 2P,
+  Rubik Bubbles, and Rubik Wet Paint
+Apache License 2.0:
+  Chewy, Permanent Marker, and Schoolbell
+Ubuntu Font Licence 1.0:
+  Ubuntu Mono
+
+Published numbers
+-----------------
+
+The textures' noise (hash in app/src/guskit/textures.rs) multiplies by prime numbers that
+xxHash publishes, and mixes with a pair of multipliers that the hash-prospector project
+found. Only the numbers are theirs.

@@ -62,7 +62,7 @@ between lines takes memory for its edge. So the memory follows what was drawn, n
 Undo keeps 32 steps, or as many as fit in 32 MiB beside the drawing as it is, pictures from elsewhere included. The last step
 always stays, however large the picture is that it took away.
 
-| File in `userspace/programs/src/guskit/` | |
+| File in `app/src/guskit/` | |
 |---|---|
 | `view.rs` | The place and the zoom of the view, and how it goes on to the next |
 | `travel.rs` | The wheel, the space bar, the keys, the zoom's buttons, the edge, and the arrow |

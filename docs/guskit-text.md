@@ -41,8 +41,8 @@ and taken back leave next to nothing there.
 
 ## Fonts
 
-The fonts are files in `fonts/`, which a machine keeps in `/usr/share/fonts`. A new image has them, and
+The fonts are files in Breenix's `fonts/`, which a machine keeps in `/usr/share/fonts`. A new image has them, and
 `bdev sync-userland` brings those that a running machine lacks
-([The development VM](../dev-vm.md#update-the-userland)). Gus Kit reads its twelve when Text is first chosen and
+([The development VM](https://github.com/ryanbreen/breenix/blob/main/docs/dev-vm.md#update-the-userland)). Gus Kit reads its twelve when Text is first chosen and
 offers those that are there. A letter that the chosen font lacks comes from the next one that has it. Their
-licenses are in `fonts/LICENSE-GoogleFonts` and `THIRD_PARTY_NOTICES`.
+licenses are in the [NOTICE](../NOTICE).

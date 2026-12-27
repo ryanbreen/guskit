@@ -65,7 +65,7 @@ that one.
 ### One connection for all of it
 
 Between two computers there is one connection, however many drawings are open on
-either side (`guskit/lines.rs`, `libs/libcollab/src/line.rs`). A thread for each member looks for the member every two seconds
+either side (`app/src/guskit/lines.rs`, `libs/libcollab/src/line.rs`). A thread for each member looks for the member every two seconds
 until there is one, and rests while there is. On it each side says what is open
 there and which drawing its user looks at, at once when that changes and every
 two seconds otherwise (`Answer`). Each drawing of the one that the other has open
@@ -114,9 +114,11 @@ is forwarded, so the file names the Macs, not the guests.
 
 ### Start the desktop
 
+The scripts here are [Breenix](https://github.com/ryanbreen/breenix)'s.
+
 `scripts/devvm.sh start` forwards port 7890 of the Mac to Gus Kit, unless
 something else has that port ([the development
-VM](../dev-vm.md#gus-kits-port)). A throwaway desktop needs the
+VM](https://github.com/ryanbreen/breenix/blob/main/docs/dev-vm.md#gus-kits-port)). A throwaway desktop needs the
 option:
 
 ```sh
@@ -159,7 +161,7 @@ While Gus Kit joins, the window goes on with what is open in it, and the status 
 picture has come. The host's drawing gets its tab, in front, once all of it is here, with all that was drawn in the
 session so far. A join that nothing answers for 15 seconds, or whose drawing stops coming for as long, is
 given up, and the status line says why. A drawing that comes slowly is no error.
-(`userspace/programs/src/guskit/joining.rs`)
+(`app/src/guskit/joining.rs`)
 
 **Host Session** opens the drawing in front to everybody, one drawing at a time. A session goes on behind another tab.
 
@@ -242,5 +244,5 @@ when it stops. The persistent development VM keeps its home disk across restarts
 and system updates. Save drawings in the home folder (or in `Shared`, when the
 VM has the family share) to keep them. A second Mac runs its own persistent VM
 from disks built on a Mac with the toolchain; see "Run it on another Mac" in
-[the development VM guide](../dev-vm.md). On a Mac that received its VM that
+[the development VM guide](https://github.com/ryanbreen/breenix/blob/main/docs/dev-vm.md). On a Mac that received its VM that
 way, the scripts live in `~/Library/Caches/breenix-devvm/breenix/scripts/`.
