@@ -1,4 +1,4 @@
-//! The question before a drawing closes, or Gus Kit does (ruling DEV-650 (3)): about unsaved work, and about drawings that
+//! The question before a drawing closes, or Gus Kit does: about unsaved work, and about drawings that
 //! somebody else has open. Don't Save does what was asked, Cancel keeps all as it is, and Save saves first, asking for a name
 //! if the drawing is unnamed, and then does what was asked. After a save that fails or is cancelled, the drawing stays open and
 //! the question comes back, with the reason under it if the save failed.

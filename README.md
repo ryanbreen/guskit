@@ -31,7 +31,7 @@ New from Template, with a page for coloring in at the end.
   [Saving](docs/guskit-saving.md) · [The format](docs/guskit-format.md) ·
   [Templates](docs/guskit-templates.md)
 - Several of you can draw on one canvas, each on your own computer. The user group is a config
-  file with two lines. [Sharing](docs/guskit-sharing.md)
+  file with a line for each of you. [Sharing](docs/guskit-sharing.md)
 
 ## Build and test
 
@@ -44,9 +44,10 @@ cargo test --workspace --release
 ```
 
 The app itself is in `app/`, and runs on Breenix. Its window and widgets come from Breenix's
-libraries, so it builds from a Breenix checkout, with this repository beside it. Breenix's
-`guskit` is a link to a checkout of this one, which `scripts/lanes.py guskit` puts at your
-branch, commit, or path. Commit first.
+libraries, so it builds from a Breenix checkout that is [set up to
+build](https://github.com/ryanbreen/breenix#build-and-boot-arm64), which takes more than the
+Rust toolchain, with this repository beside it. Breenix's `guskit` is a link to a checkout of
+this one, which `scripts/lanes.py guskit` puts at your branch, commit, or path. Commit first.
 
 ```sh
 cd ../breenix
@@ -90,8 +91,8 @@ it](CLEAN-ROOM.md). Nothing here picks up an issue by itself, and I decide what 
 ## License
 
 Gus Kit is under MIT OR Apache-2.0, whichever you like ([MIT](LICENSE-MIT),
-[Apache-2.0](LICENSE-APACHE)). The [NOTICE](NOTICE) covers its fonts.
+[Apache-2.0](LICENSE-APACHE)). The [NOTICE](NOTICE) names its fonts, which come with Breenix.
 
-The app for Breenix is built with a part of Breenix that is under the GPL, so a copy that you
-give out as a binary is under version 2 of the GPL as a whole, while the source here stays
-MIT OR Apache-2.0.
+The app for Breenix is built with Breenix's `libs/bwm-look`, which is under version 2 of the
+GPL with no exception for programs that link it. So a copy that you give out as a binary is
+under version 2 of the GPL as a whole, while the source here stays MIT OR Apache-2.0.

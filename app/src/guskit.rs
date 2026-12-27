@@ -171,7 +171,7 @@ const CARDS: u64 = 4;
 /// How often the window asks whether anybody can see it, for the others to know where this user looks.
 const LOOKS: Duration = Duration::from_millis(500);
 
-/// Host Session and Join Session (ruling DEV-650 (4)): the toolkit's dialog around a form, its
+/// Host Session and Join Session: the toolkit's dialog around a form, its
 /// fields checked by `session_dialog`'s model.
 struct SessionDialog {
     model: session_dialog::Dialog,
@@ -4381,7 +4381,7 @@ mod tests {
         app.settle_question();
     }
 
-    /// DEV-650 (3): Escape is Cancel and keeps the window; Command D is Don't Save and quits
+    /// Escape is Cancel and keeps the window; Command D is Don't Save and quits
     /// without writing; Return is Save, which writes the file and then quits.
     #[test]
     fn unsaved_changes_answer_cancel_dont_save_and_save() {
@@ -4408,7 +4408,7 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// DEV-678 (5): a new drawing nobody has touched closes with no question, and a name the
+    /// A new drawing nobody has touched closes with no question, and a name the
     /// person chose not to give is no error.
     #[test]
     fn an_untouched_new_drawing_and_a_cancelled_name_bring_no_complaint() {
@@ -4623,7 +4623,7 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// DEV-650 (3): a save that fails keeps the window open, and the question shows why.
+    /// A save that fails keeps the window open, and the question shows why.
     #[test]
     fn a_failed_save_keeps_the_window_and_shows_the_reason() {
         let dir = std::env::temp_dir().join(format!("guskit-unsaved-fail-{}", std::process::id()));

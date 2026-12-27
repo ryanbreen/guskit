@@ -25,7 +25,7 @@ fn eq<T: std::fmt::Debug + PartialEq>(got: T, want: T) -> Check {
         Ok(())
     } else {
         Err(format!(
-            "contract §§7,11–13: got {}, expected {}",
+            "got {}, expected {}",
             short(&got),
             short(&want)
         ))
@@ -160,7 +160,7 @@ pub fn inflate_code_incomplete() -> Check {
     }
     eq(inflate(&b.bytes, 1), Err(IE::CodeIncomplete))?;
     // A non-empty code-length alphabet with only a length-two code is
-    // incomplete, even though it is neither empty nor oversubscribed (§11).
+    // incomplete, even though it is neither empty nor oversubscribed.
     let mut nonempty = Bits::default();
     nonempty.put(5, 3);
     nonempty.put(0, 14);
@@ -255,7 +255,7 @@ pub fn inflate_distance_max() -> Check {
     let work = gus_image::work::steps();
     eq(got, Ok(want))?;
     if work > 4 * 32771 + 16 * b.bytes.len() as u64 + 2048 {
-        return Err(format!("inflate work {work} exceeds §7"));
+        return Err(format!("inflate work {work} exceeds its bound"));
     }
     Ok(())
 }
@@ -397,7 +397,7 @@ pub fn inflate_byte_split() -> Check {
         let bound = 4 * expected as u64 + 16 * stream.len() as u64 + 1024;
         if steps > bound {
             return Err(format!(
-                "byte-fed 15-bit codes extra={with_extra} used {steps} steps; §7 permits {bound}"
+                "byte-fed 15-bit codes extra={with_extra} used {steps} steps; the bound is {bound}"
             ));
         }
     }
@@ -483,7 +483,7 @@ fn decoded(v: &[u8], w: u32, h: u32, p: &[u8]) -> Check {
     decoded_named(v, w, h, p, format!("{w}x{h}"))
 }
 fn decoded_named(v: &[u8], w: u32, h: u32, p: &[u8], label: String) -> Check {
-    let i = png::decode(v).map_err(|e| format!("§13 PNG decode {e:?}"))?;
+    let i = png::decode(v).map_err(|e| format!("PNG decode {e:?}"))?;
     let result = eq((i.width, i.height, i.pixels.as_slice()), (w, h, p));
     record_image(label, i, Image { width: w, height: h, pixels: p.to_vec() });
     result
@@ -849,7 +849,7 @@ pub fn png_decode_chunk_order() -> Check {
     eq(png::decode(&v), Err(PE::ChunkOrder))?;
     let mut v = pngfile(&h, &[], &[0, 42]);
     v.truncate(v.len() - 12);
-    // §13: missing IEND is EOF/truncation; a present misplaced chunk is order.
+    // A missing IEND is EOF/truncation; a present misplaced chunk is order.
     eq(png::decode(&v), Err(PE::Truncated))?;
     chunk(&mut v, b"PLTE", &[0, 0, 0]);
     chunk(&mut v, b"IEND", &[]);
@@ -981,7 +981,7 @@ pub fn png_decode_bomb() -> Check {
     let result = png::decode(&v);
     let steps = gus_image::work::steps();
     eq(result, Err(PE::Bomb))?;
-    // §7 inflate bound at the first excess byte, plus one CRC step per file
+    // Inflate's bound at the first excess byte, plus one CRC step per file
     // byte and the three chunk iterations (the extra 64 covers the header).
     let bound = 4 * 3 + 17 * v.len() as u64 + 1024 + 64;
     if steps > bound {
@@ -999,7 +999,7 @@ pub fn png_decode_truncated() -> Check {
             return Err(format!("accepted PNG prefix {cut}/{}", v.len()));
         }
     }
-    // A proper prefix at a chunk boundary is still cut off (§13).
+    // A proper prefix at a chunk boundary is still cut off.
     for cut in 0..v.len() {
         eq(png::decode(&v[..cut]), Err(PE::Truncated))?;
     }
@@ -1238,7 +1238,7 @@ pub fn bmp_unsupported() -> Check {
     Ok(())
 }
 
-// The BITMAPFILEHEADER's file-size field is itself a header claim (§12).
+// The BITMAPFILEHEADER's file-size field is itself a header claim.
 pub fn bmp_truncated_claim() -> Check {
     // A complete 12-byte BITMAPCOREHEADER, one bottom-up 24-bit BGR pixel.
     let core = [66,77,30,0,0,0,0,0,0,0,26,0,0,0,12,0,0,0,1,0,1,0,1,0,24,0,3,2,1,0];

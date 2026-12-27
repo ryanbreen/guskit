@@ -1,4 +1,4 @@
-//! Always-on image work accounting (contract §7).
+//! Counts the steps that reading or writing an image takes, always, so that the tests can hold them to a bound.
 use core::sync::atomic::{AtomicU64, Ordering};
 static STEPS: AtomicU64 = AtomicU64::new(0);
 pub fn reset() {
