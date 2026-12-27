@@ -8,7 +8,7 @@
 //! From far off, where a tile shows as a few pixels and bubbles are too many to copy each, a frame draws every picture
 //! of its moment once, bubbles and all, makes it as small as it shows, and lays that side by side (`Far`).
 use super::{canvas::{brew, materials::{self, Bubble, Material, BLOCK, BUBBLES, LARGEST, LAYERS, LOOP, RATE, SHAPES}, shape::Row, textures::Paint, Point, Run}, cursors::overlap, libgfx, shapes, union, Clip, Color, Surface};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 /// A material, the color it was painted with, and where its pattern starts on the canvas.
@@ -36,6 +36,11 @@ const DYES: usize = 24;
 /// too keeps what one moment shows. The window and the drawing need the other half of what the graphics card gives a program.
 const KEPT: usize = 20 << 20;
 const ROUGH: usize = 4 << 20;
+/// The same for the textures that people make. A drawing has more of those, and a loop of one is four times as large as of slime, so all
+/// together leave room for what a hand pulls at: up to three keep a whole loop, up to six every other picture, and each of more the larger steps.
+const OWN: usize = 12 << 20;
+/// What each of so many textures that people made keeps.
+fn of_own(many: usize) -> Keeps { match many { ..=3 => Keeps::All, 4..=6 => Keeps::Half, _ => Keeps::Rough } }
 /// The blocks that a frame draws for a tile. Until a whole loop is there, a part of the canvas can show the picture of
 /// up to `LATE` moments ago, and the tile first gets the pictures of the larger steps, up to `AHEAD` moments early.
 const EACH: u32 = 9;
@@ -49,6 +54,11 @@ fn affords(pixels: usize) -> bool {
     });
     left.is_none_or(|kib| pixels * 4 / 512 <= kib)
 }
+/// Only every so many moments show while no hand pulls at anything, which is 30 in a second, and 15 while the list of textures is open.
+pub const CALM: u32 = 2;
+pub const LISTED: u32 = 4;
+/// For so many moments a small picture in a list stays, which the processor draws each time.
+const LINGERS: u32 = 16;
 /// The side of the square that holds a bubble's shape.
 const SHAPE: i32 = 2 * LARGEST + 1;
 
@@ -148,12 +158,14 @@ impl Stack {
     pub fn end(&mut self, mut to: impl FnMut(Clip, [u8; 3])) { self.turn(&mut to); self.turn(&mut to); }
 }
 
-/// Which of a material's pictures a tile keeps: all of them, those of larger steps, or what one moment shows, in
-/// steps of the first or of the second size.
+/// Which of a material's pictures a tile keeps: all of them, every other one, which only what people made has, those of larger steps, or what
+/// one moment shows, in steps of the first or of the second size.
 #[derive(Clone, Copy, PartialEq)]
-enum Keeps { All, Rough, Few, FewRough }
+enum Keeps { All, Half, Rough, Few, FewRough }
 impl Keeps {
-    fn pictures(self, material: &Material) -> usize { match self { Self::All => material.pictures, Self::Rough => material.rough.0, _ => material.few.0 } }
+    fn pictures(self, material: &Material) -> usize { match self { Self::All => material.pictures, Self::Half => material.pictures.div_ceil(2), Self::Rough => material.rough.0, _ => material.few.0 } }
+    /// Whether it is a whole loop.
+    fn is_whole(self) -> bool { matches!(self, Self::All | Self::Half | Self::Rough) }
     fn pixels(self, material: &Material) -> usize { self.pictures(material) * (material.side * material.side) as usize }
 }
 /// A tile's surface: a grid of the pictures it keeps.
@@ -163,11 +175,20 @@ struct Tile {
     side: i32,
     /// For each place in the grid the picture there, and which of its blocks are drawn, one bit each.
     holds: Vec<(usize, u64)>,
+    /// The moment at which each was begun.
+    since: Vec<u32>,
     /// What this moment shows: for each picture that it should the one that is there, and the blocks it needs.
     now: Vec<(usize, usize, u64)>,
     frame: u32,
     /// Whether it was made for a view from near.
     near: bool,
+    /// What it was to keep, if there was room, by how many there were.
+    best: Keeps,
+    /// Whether it was made for more than a small picture.
+    whole: bool,
+    /// For how many moments it looks the same, and whether it has all that it shows now and next.
+    lasts: u32,
+    settled: bool,
     /// When to look for more room, if the graphics card had none for what it should keep.
     again: Option<Instant>,
     /// The shapes of the bubbles, transparent round them, at each scale that shows any.
@@ -181,7 +202,10 @@ impl Tile {
         let (side, pictures) = (material.side as usize, keeps.pictures(material));
         let across = across(material.side);
         let surface = Surface::new(side * pictures.min(across), side * pictures.div_ceil(across), libgfx::surface::Format::BGRX).map_err(|e| format!("material surface: {e}"))?;
-        Ok(Self { surface, keeps, side: material.side, holds: vec![(usize::MAX, 0); pictures], now: Vec::new(), frame: u32::MAX, near: true, again: None, sheets: Vec::new(), far: None })
+        let mut tile = Self { surface, keeps, side: material.side, holds: vec![(usize::MAX, 0); pictures], since: vec![0; pictures], now: Vec::new(), frame: u32::MAX, near: true, best: keeps, whole: true, lasts: 1, settled: false, again: None, sheets: Vec::new(), far: None };
+        let looks = |frame: u32| [(0, 0), (1, 0), (0, 1)].map(|of| { let (picture, by) = material.shows(frame, of); (tile.kept(material, picture).1, by) });
+        tile.lasts = [LOOP, 16, 8, 4, 2].into_iter().find(|n| !material.bubbles && (0..512).all(|frame| looks(frame) == looks(frame / n * n))).unwrap_or(1);
+        Ok(tile)
     }
     /// Copy what another tile of the material has of the pictures that this one keeps.
     fn take_over(&mut self, old: Tile, material: &Material) {
@@ -199,7 +223,7 @@ impl Tile {
     /// The place in the grid that a picture has, and the picture that is kept for it.
     fn kept(&self, material: &Material, picture: usize) -> (usize, usize) {
         let rough = || (material.rough.1)(picture);
-        match self.keeps { Keeps::All => (picture, picture), Keeps::Rough => rough(), Keeps::Few => ((material.few.1)(picture), picture), Keeps::FewRough => ((material.few.1)(picture), rough().1) }
+        match self.keeps { Keeps::All => (picture, picture), Keeps::Half => (picture / 2, picture / 2 * 2), Keeps::Rough => rough(), Keeps::Few => ((material.few.1)(picture), picture), Keeps::FewRough => ((material.few.1)(picture), rough().1) }
     }
     /// Where a place in the grid lies on the surface.
     fn corner(&self, place: usize) -> (i32, i32) { let across = across(self.side); ((place % across) as i32 * self.side, (place / across) as i32 * self.side) }
@@ -235,14 +259,17 @@ impl Tile {
     fn missing(&self, material: &Material, (picture, blocks): (usize, u64)) -> u64 {
         let (place, picture) = self.kept(material, picture);
         let (held, done) = self.holds[place];
-        if held == picture { blocks & !done } else { blocks }
+        // In a list each stays for a little, if it is not one of another tile of the pattern.
+        let lingers = !self.whole && blocks & !done == 0 && held < material.pictures && (self.frame + LOOP - self.since[place]) % LOOP < LINGERS
+            && (material.few.0 == 1 || (picture + material.pictures - held) % material.pictures <= material.pictures / 8);
+        if held == picture { blocks & !done } else if lingers { 0 } else { blocks }
     }
     /// Have the pictures ready that `parts` of the pattern show at a moment, or one from shortly before, and go on
     /// with those of the next moments. A frame draws up to `EACH` blocks, and more only for a part that has nothing
     /// to show.
     fn ready(&mut self, (material, color): (&Material, [u8; 3]), maker: &mut materials::Tile, frame: u32, parts: &[Clip]) {
         if self.frame != frame { (self.frame, self.now) = (frame, Vec::new()); }
-        let (whole, all) = (matches!(self.keeps, Keeps::All | Keeps::Rough), material.pictures);
+        let (whole, all) = (self.keeps.is_whole(), material.pictures);
         let mut left = EACH;
         let mut now: Vec<(usize, u64, usize, u32)> = self.needs(material, frame, parts).into_iter().map(|(picture, mut blocks)| {
             let known = self.now.iter().find(|n| n.0 == picture);
@@ -268,7 +295,9 @@ impl Tile {
             self.now.retain(|n| n.0 != *picture);
             self.now.push((*picture, shows, *blocks));
         }
+        self.settled = !whole;
         if !whole { return; }
+        let late = now.iter().any(|n| n.2 != 0);
         // As many as there are left of those blocks of a picture.
         let mut some = |tile: &mut Self, picture: usize, blocks: u64| {
             let mut missing = tile.missing(material, (picture, blocks));
@@ -286,6 +315,7 @@ impl Tile {
                 }
             }
         }
+        self.settled = !late;
     }
     /// Draw blocks of a picture.
     fn draw_blocks(&mut self, (material, color): (&Material, [u8; 3]), maker: &mut materials::Tile, picture: usize, missing: u64) {
@@ -293,7 +323,7 @@ impl Tile {
         let (place, picture) = self.kept(material, picture);
         let (x, y) = self.corner(place);
         let (held, done) = &mut self.holds[place];
-        if *held != picture { (*held, *done) = (picture, 0); }
+        if *held != picture { (*held, *done) = (picture, 0); self.since[place] = self.frame; }
         *done |= missing;
         let mut rects = vec![Vec::new(); material.levels()];
         for n in (0..material.blocks() as i32).filter(|n| missing >> n & 1 == 1) {
@@ -587,7 +617,8 @@ impl Near {
 #[derive(Default)]
 pub struct Living {
     start: Option<Instant>,
-    /// The moment the window shows.
+    /// The moment the window shows, from the start on, and in its loop.
+    shown: u64,
     frame: u32,
     makers: BTreeMap<Dye, materials::Tile>,
     tiles: BTreeMap<Dye, Tile>,
@@ -599,21 +630,38 @@ pub struct Living {
     away: Option<(Instant, bool)>,
     /// How often the graphics card had no room for a frame since something moves.
     refused: u8,
+    /// Whether something else moves in its place, so that one moment is all it keeps.
+    rests: bool,
+    /// How many textures that people made move.
+    own: usize,
+    /// `CALM` or `LISTED`, or less while a hand pulls at something.
+    pub calm: u32,
+    /// For how many moments all that moves looks the same (`Self::pace`).
+    pace: u32,
 }
 impl Living {
-    fn moment(&self, now: Instant) -> u64 { self.start.map_or(0, |start| (now.duration_since(start).as_nanos() * u128::from(RATE) / 1_000_000_000) as u64) }
+    /// How many moments each frame shows: as long as nothing of what moves looks another way.
+    fn step(&self) -> u64 { u64::from(self.pace.max(self.calm).max(1)) }
+    fn moment(&self, now: Instant) -> u64 { self.start.map_or(0, |start| (now.duration_since(start).as_nanos() * u128::from(RATE) / 1_000_000_000) as u64) / self.step() * self.step() }
+    /// Say what of all that is ready moves on the window, so that the next frame comes once some of that looks another way.
+    pub fn pace(&mut self, kinds: impl Iterator<Item = Kind>) {
+        let of = |kind: Kind| self.tiles.get(&dye(kind)).map_or(LOOP, |tile| if tile.settled { tile.lasts } else { 1 });
+        self.pace = kinds.map(of).min().unwrap_or(1);
+    }
     /// Whether the window shows another moment than it is now.
-    pub fn due(&self, now: Instant) -> bool { self.start.is_none() || self.moment(now) % u64::from(LOOP) != u64::from(self.frame) }
+    pub fn due(&self, now: Instant) -> bool { self.start.is_none() || self.moment(now) > self.shown }
     pub fn is_away(&self) -> bool { self.away.is_some_and(|(_, away)| away) }
     /// How long until the next moment.
     pub fn wake(&self, now: Instant) -> Duration {
-        self.start.map_or(Duration::ZERO, |start| (start + Duration::from_nanos((self.moment(now) + 1) * 1_000_000_000 / u64::from(RATE) + 1)).saturating_duration_since(now))
+        self.start.map_or(Duration::ZERO, |start| (start + Duration::from_nanos((self.moment(now) + self.step()) * 1_000_000_000 / u64::from(RATE) + 1)).saturating_duration_since(now))
     }
     /// Go on to the moment that it is now. Returns whether that is another than the window shows.
     pub fn advance(&mut self, now: Instant) -> bool {
         self.start.get_or_insert(now);
-        let frame = (self.moment(now) % u64::from(LOOP)) as u32;
-        std::mem::replace(&mut self.frame, frame) != frame
+        // With larger steps from now on, the last one of them lies before what shows.
+        let new = self.moment(now) > self.shown;
+        if new { self.shown = self.moment(now); self.frame = (self.shown % u64::from(LOOP)) as u32; }
+        new
     }
     pub fn frame(&self) -> u32 { self.frame }
     /// Whether the window is out of sight, by `look`, which is asked a few times each second.
@@ -624,10 +672,13 @@ impl Living {
     }
     /// Drop the tiles of all but these kinds, unless the view passes by those that it had shown.
     pub fn keep(&mut self, kinds: &[Kind], passes: bool) {
+        self.own = kinds.iter().map(|kind| dye(*kind)).filter(|dye| brew::is_own(dye.0)).collect::<BTreeSet<_>>().len();
         if !passes { self.tiles.retain(|of, _| kinds.iter().any(|kind| dye(*kind) == *of)); }
         self.makers.retain(|maker, _| self.tiles.keys().any(|of| maker_of(*of) == *maker));
         if kinds.is_empty() { self.refused = 0; }
     }
+    /// Leave the graphics card's memory to something else that moves, or take it back.
+    pub fn rest(&mut self, rests: bool) { if rests && !self.rests { self.tiles.clear(); } self.rests = rests; }
     /// Drop all the tiles after a frame that the graphics card refused, and have smaller ones from now on.
     pub fn yield_room(&mut self) {
         self.tiles.clear();
@@ -635,21 +686,26 @@ impl Living {
     }
     /// Have a tile for a kind, with room for its `whole` loop if that is worth it.
     fn hold(&mut self, kind: Kind, material: &Material, whole: bool) -> Result<(), String> {
+        let whole = whole && !self.rests;
         // From far off, where the sheet of the drawing is large, the larger steps are too small to see.
-        let near = self.far.is_none();
+        let (near, is_own) = (self.far.is_none(), brew::is_own(kind.0));
+        let best = if is_own { of_own(self.own) } else { Keeps::All };
         let now = Instant::now();
-        if self.tiles.get(&dye(kind)).is_some_and(|tile| !whole || tile.keeps != Keeps::Few && tile.near == near && tile.again.is_none_or(|again| now < again)) { return Ok(()); }
-        let kept: usize = self.tiles.iter().filter(|(of, tile)| **of != dye(kind) && matches!(tile.keeps, Keeps::All | Keeps::Rough)).map(|(_, tile)| tile.pixels()).sum();
+        if self.tiles.get(&dye(kind)).is_some_and(|tile| !whole || tile.whole && (tile.near, tile.best) == (near, best) && tile.again.is_none_or(|again| now < again)) { return Ok(()); }
+        let kept: usize = self.tiles.iter().filter(|(of, tile)| **of != dye(kind) && tile.keeps.is_whole()).map(|(_, tile)| tile.pixels()).sum();
         let fits = |keeps: Keeps, room: usize| { let pixels = keeps.pixels(material); kept + pixels <= room && affords(pixels) };
-        let most = if !whole { Keeps::Few } else if near && self.refused == 0 && fits(Keeps::All, KEPT) { Keeps::All } else if self.refused < 2 && fits(Keeps::Rough, KEPT + ROUGH) { Keeps::Rough } else { Keeps::FewRough };
+        let own: usize = self.tiles.iter().filter(|(of, tile)| **of != dye(kind) && brew::is_own(of.0) && tile.keeps.is_whole()).map(|(_, tile)| tile.pixels()).sum();
+        let shares = |keeps: Keeps| !is_own || own + keeps.pixels(material) <= OWN;
+        // A small picture in a list moves in the larger steps.
+        let most = if !whole { Keeps::FewRough } else if near && self.refused == 0 && best != Keeps::Rough && shares(best) && fits(best, KEPT) { best } else if self.refused < 2 && shares(Keeps::Rough) && fits(Keeps::Rough, KEPT + ROUGH) { Keeps::Rough } else { Keeps::FewRough };
         // Where the graphics card has no more room, a smaller one does.
         let mut old = self.tiles.remove(&dye(kind));
         let mut made = Err(String::new());
-        for keeps in [Keeps::All, Keeps::Rough, Keeps::FewRough, Keeps::Few].into_iter().skip_while(|keeps| *keeps != most) {
+        for keeps in [Keeps::All, Keeps::Half, Keeps::Rough, Keeps::FewRough, Keeps::Few].into_iter().skip_while(|keeps| *keeps != most).filter(|keeps| is_own || *keeps != Keeps::Half) {
             // The card frees what the last zoom needed a little later, so there is more before long.
             let again = (keeps != most).then(|| now + Duration::from_secs(1));
-            if let Some(tile) = old.take_if(|tile| tile.keeps == keeps) { self.tiles.insert(dye(kind), Tile { near, again, ..tile }); return Ok(()); }
-            made = Tile::new(material, keeps).map(|tile| Tile { near, again, ..tile });
+            if let Some(tile) = old.take_if(|tile| tile.keeps == keeps) { self.tiles.insert(dye(kind), Tile { near, best, whole, again, ..tile }); return Ok(()); }
+            made = Tile::new(material, keeps).map(|tile| Tile { near, best, whole, again, ..tile });
             if made.is_ok() { break; }
         }
         let mut tile = made?;

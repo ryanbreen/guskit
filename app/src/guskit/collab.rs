@@ -49,6 +49,9 @@ pub struct Model {
     bytes: u32,
     /// What textures that people made others have changed them to, until the app takes it: the last few.
     pub swapped: Vec<Paint>,
+    /// The time here, in seconds since 1970, and when the log last said who this user is, once the session has ended.
+    now: u32,
+    signed: u32,
 }
 impl Model {
     fn new(role: &'static str, name: &str, canvas: Drawing) -> Self {
@@ -76,6 +79,8 @@ impl Model {
             ahead: OnceCell::new(),
             bytes: 0,
             swapped: Vec::new(),
+            now: 0,
+            signed: 0,
         }
     }
     fn receive(&mut self, msg: Message) -> Result<(), &'static str> {
@@ -174,8 +179,10 @@ impl Model {
     /// save writes, and what would be lost with the session.
     pub fn whole(&self) -> &Drawing { self.ahead.get_or_init(|| self.with_waiting()).as_ref().unwrap_or(&self.canvas) }
     fn with_waiting(&self) -> Option<Drawing> {
-        let waiting = self.waiting();
+        let mut waiting = self.waiting();
         if waiting.is_empty() { return None; }
+        // Until the host has said once who this user is, the filter for somebody's work would hide what waits.
+        if self.now != 0 && !self.id.is_some_and(|id| self.canvas.knows(id)) { waiting.insert(0, (0, self.own_name())); }
         if waiting.iter().any(|(_, op)| *op == DrawOp::Undo) {
             let (mut log, mut live) = (self.peer.log().to_vec(), self.peer.live().clone());
             let mut from = log.len();
@@ -191,6 +198,8 @@ impl Model {
     }
     /// What this user did that the host has not answered yet.
     fn waiting(&self) -> Vec<(u32, DrawOp)> { self.peer.waiting().into_iter().map(|(local, op)| (local, op.clone())).collect() }
+    /// What says who this user is, as a host does.
+    fn own_name(&self) -> DrawOp { let name = self.name.as_bytes(); DrawOp::Sign { name: name[..name.len().min(wire::MAX_NAME)].to_vec(), time: self.now } }
     /// Whether there is any of that.
     pub fn waits(&self) -> bool { !self.peer.waiting().is_empty() }
     /// Whether the host has not answered an operation of this user's yet.
@@ -214,12 +223,18 @@ impl Model {
     /// Once the session has ended, put an operation of this user's in the log, as the host did before: so
     /// it is drawn, and an undo takes it back.
     fn log_alone(&mut self, local: u32, op: DrawOp) {
+        if self.now.abs_diff(self.signed) >= 60 && op != DrawOp::Undo {
+            self.signed = self.now;
+            let _ = self.receive(Message::Apply { global: self.peer.log().len() as u64 + 1, peer: self.id.unwrap_or(0), local: 0, op: self.own_name() });
+        }
         let global = self.peer.log().len() as u64 + 1;
         // A join that ended before the host's drawing came has nothing to draw again, and stays as it is.
         let _ = self.receive(Message::Apply { global, peer: self.id.unwrap_or(0), local, op });
     }
 }
 
+/// The time, in seconds since 1970; 0 where a machine does not know it.
+pub fn seconds() -> u32 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |past| past.as_secs() as u32) }
 /// Why a session ended, for its user to read. What a host says in a sentence of its own stays as it is.
 pub fn plain(reason: &str) -> &str {
     match reason {
@@ -354,6 +369,11 @@ impl Core {
             told: BTreeSet::new(),
         }
     }
+    /// Say what time it is, in seconds since 1970, for the names of those who draw. A host that does not know it names nobody.
+    pub fn clock(&mut self, now: u32) {
+        self.model.now = now;
+        if let Some(host) = &mut self.host { host.now = now; }
+    }
     pub fn connect(&mut self, conn: u32) {
         self.queues.connect(conn);
         if let Some(host) = &mut self.host {
@@ -361,10 +381,13 @@ impl Core {
         }
     }
     pub fn submit_stroke(&mut self, ops: Vec<DrawOp>) {
-        for op in &ops { for paint in paints(op) { self.tell_of(paint); } }
+        self.tell(&ops);
         let gesture = self.model.submitted.len() as u32 + 1;
         for op in ops { self.submit(op.of(gesture)); }
     }
+    /// Tell the others what these paint with. That takes numbers of its own, so whoever must know the number that an operation
+    /// gets does this first.
+    pub fn tell(&mut self, ops: &[DrawOp]) { for paint in ops.iter().flat_map(paints) { self.tell_of(paint); } }
     /// Tell the others what the paint of a texture that somebody made stands for, once.
     fn tell_of(&mut self, paint: Paint) {
         if self.model.state == "disconnected" || !paint.is_own() || self.told.contains(&(paint.texture, paint.color)) { return; }
@@ -531,15 +554,16 @@ impl Core {
                         peer: 0,
                         local,
                         global,
-                        ..
+                        op,
                     } = &msg
                     {
-                        self.model
+                        // What the log says of itself nobody submitted.
+                        if !matches!(op, DrawOp::Sign { .. }) { self.model
                             .receive(Message::Ack {
                                 local: *local,
                                 global: *global,
                             })
-                            .expect("host answer");
+                            .expect("host answer"); }
                     }
                     self.model.receive(msg).expect("host global order");
                 }
@@ -700,6 +724,7 @@ impl Session {
             error::Error,
             io::{self, poll_events},
         };
+        self.core.clock(seconds());
         let ids: Vec<_> = self
             .transport
             .poll_fds(&self.core.queues)

@@ -8,9 +8,12 @@ use alloc::{collections::BTreeMap, vec::Vec};
 /// lines of any width, polygons, and filled shapes, version 5 for a drawing that knows its things, version 6 for
 /// templates of one's own, and version 7 for a drawing without an end. Version 8 is for any number of drawings, each with
 /// a session of its own, on one connection between two computers (`crate::line`). Version 9 is for the night sky as a
-/// texture, which an older copy would draw as another one, version 10 for a background that stays under what is erased, version 11 for what a
-/// fill of a background goes over and what it goes along with, version 12 for groups, and version 13 for textures that people make.
+/// texture, which an older copy would draw as another one, version 10 for a background that stays under what is erased, and version 11 for what a
+/// fill of a background goes over and what it goes along with. Version 12 is for the tree of layers, with who made and
+/// changed each of them, and version 13 for textures that people make.
 pub const VERSION: u16 = 13;
+/// How many seconds the time of what somebody does can be behind (`DrawOp::Sign`).
+const SIGNED: u32 = 60;
 
 /// Why a join with version `theirs` is refused, for its user to read.
 pub fn version_refusal(theirs: u16) -> Option<&'static [u8]> {
@@ -61,6 +64,10 @@ pub struct HostCore {
     live: Live,
     next_peer: u16,
     session_name: Option<Vec<u8>>,
+    /// The seconds since 1970, from whoever runs this one. Without a time nobody's name goes into the log.
+    pub now: u32,
+    /// When the log last said who somebody is.
+    signed: BTreeMap<u8, u32>,
 }
 
 impl Default for HostCore {
@@ -79,6 +86,8 @@ impl HostCore {
             live: Live::default(),
             next_peer: 1,
             session_name: None,
+            now: 0,
+            signed: BTreeMap::new(),
         }
     }
 
@@ -167,6 +176,7 @@ impl HostCore {
                 reason: reason.to_vec(),
             }));
         } else {
+            self.sign(0, &op, &mut out);
             self.admit(0, self.host_local, op, &mut out);
         }
         out
@@ -293,6 +303,7 @@ impl HostCore {
                             out,
                         );
                     } else {
+                        self.sign(peer, &op, out);
                         let global = self
                             .global
                             .checked_add(1)
@@ -315,6 +326,15 @@ impl HostCore {
         }
     }
 
+    /// Say in the log who does what comes next, unless it said so within the last minute.
+    fn sign(&mut self, peer: u8, op: &DrawOp, out: &mut Vec<Output>) {
+        if self.now == 0 || *op == DrawOp::Undo || self.signed.get(&peer).is_some_and(|at| self.now.abs_diff(*at) < SIGNED) { return; }
+        let name = if peer == 0 { self.session_name.as_ref() } else { self.connections.values().find(|c| c.peer == Some(peer)).map(|c| &c.name) };
+        let Some(name) = name.filter(|name| !name.is_empty()) else { return };
+        let name = name[..name.len().min(wire::MAX_NAME)].to_vec();
+        self.signed.insert(peer, self.now);
+        self.admit(peer, 0, DrawOp::Sign { name, time: self.now }, out);
+    }
     fn admit(&mut self, peer: u8, local: u32, op: DrawOp, out: &mut Vec<Output>) {
         self.global = self
             .global

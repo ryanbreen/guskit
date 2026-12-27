@@ -1,6 +1,6 @@
 use libcollab::coverage;
 use libcollab::host::VERSION;
-use libcollab::wire::{decode, encode, Area, Change, DecodeError, DrawOp, Id, Look, Looks, Message, Open, Paint, Point, Presence, Reader, Rest, Sight, BEFORE, FAR, MAX_POINTS, TEXTURES};
+use libcollab::wire::{decode, encode, Area, By, Change, DecodeError, DrawOp, Id, Look, Looks, Message, Open, Paint, Place, Point, Presence, Reader, Rest, Row, Sight, BEFORE, FAR, MAX_POINTS, MAX_ROWS, TEXTURES};
 
 const RED: Paint = Paint { texture: 0, color: [200, 1, 2] };
 const SLIME: Paint = Paint { texture: 10, color: [6, 7, 8] };
@@ -9,7 +9,11 @@ const LINE: Look = Look { width: 5, line: Some(RED), inside: None, edge: None };
 fn ops() -> Vec<DrawOp> {
     let thing = Id { peer: BEFORE, local: 70_000 };
     let change = |change| DrawOp::Change { thing, change };
+    let rows = |row| DrawOp::Rows { gesture: 6, rows: [thing, Id { local: 3, ..thing }, Id { peer: 0, local: u32::MAX }].into(), row };
     vec![
+        rows(Row::Lay(Place::Into(thing))), rows(Row::Lay(Place::Over(thing))), rows(Row::Lay(Place::Under(thing))), rows(Row::Group([b'x'; 64].into())),
+        rows(Row::Hide(true)), rows(Row::Lock(false)), rows(Row::Name([][..].into())), rows(Row::Remove), DrawOp::Rows { gesture: 1, rows: [][..].into(), row: Row::Group(b"sky"[..].into()) },
+        DrawOp::Veil { gesture: 300, by: By::Untouched, names: vec![b"Eve".to_vec(), vec![b'y'; 64]] }, DrawOp::Sign { name: b"Bob".to_vec(), time: u32::MAX },
         DrawOp::Stroke { gesture: 3, part: 2, tool: 1, look: LINE, points: [(1, 2), (-300, 4), (FAR, -FAR), (-FAR, FAR)].into() },
         DrawOp::Shape { gesture: 200, tool: 9, look: Look { width: 100, line: Some(RED), inside: Some(SLIME), edge: Some((3, RED)) }, points: [(1, 2), (30, 4), (5, 60)].into() },
         DrawOp::Shape { gesture: 4, tool: 3, look: Look { width: 1, line: None, inside: Some(SLIME), edge: None }, points: [(-1, -2), (3, 4)].into() },
@@ -59,6 +63,19 @@ fn round_trip_and_stream_boundaries() {
     let mut offset = 0;
     for expected in messages { let (actual, used) = decode(&stream[offset..]).unwrap().unwrap(); assert_eq!(actual, expected); offset += used; }
     assert_eq!(offset, stream.len());
+}
+
+/// The most rows of an operation fit in a message, whatever their numbers are.
+#[test]
+fn the_most_rows_fit_in_a_message() {
+    let ids: Vec<Id> = (0..MAX_ROWS as u32).map(|i| Id { peer: (i % 2) as u8, local: if i % 4 < 2 { 0 } else { 1 << 31 } }).collect();
+    let op = DrawOp::Rows { gesture: u32::MAX, rows: ids.into(), row: Row::Group([b'x'; 64].into()) };
+    assert!(op.valid() && encode(&Message::Apply { global: 1, peer: 1, local: 1, op: op.clone() }).is_ok());
+    let DrawOp::Rows { rows, row, .. } = op else { unreachable!() };
+    let more: Vec<Id> = rows.iter().chain(&rows[..1]).copied().collect();
+    let more = DrawOp::Rows { gesture: 1, rows: more.into(), row };
+    assert!(!more.valid());
+    assert_eq!(after_the_wire(more), Err(DecodeError::BadValue));
 }
 
 fn after_the_wire(op: DrawOp) -> Result<(), DecodeError> { decode(&encode(&Message::Op { local: 1, op }).unwrap()).map(|_| ()) }

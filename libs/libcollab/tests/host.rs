@@ -98,6 +98,34 @@ fn invalid_coordinates_are_refused_without_apply() {
     assert!(out.contains(&frame(1, Message::Ack { local: 2, global: 1 })));
 }
 
+/// The log says who does what, by the name that they joined with and the host's clock: before the first thing that they do,
+/// and again once a minute has passed. Nobody says it for themselves, and an undo passes it over.
+#[test]
+fn the_host_signs_for_everybody() {
+    let mut h = HostCore::session(Vec::new(), b"Host".to_vec());
+    join(&mut h, 1);
+    h.submit(fill(1));
+    assert_eq!(h.log().len(), 1, "without a clock nobody is named");
+    h.now = 1000;
+    let out = send(&mut h, 1, op(1, 3));
+    let apply = |global, peer, local, op| Message::Apply { global, peer, local, op };
+    let sign = |name: &[u8], time| DrawOp::Sign { name: name.to_vec(), time };
+    let frames: Vec<_> = out.into_iter().filter(|o| matches!(o, Output::Frame { .. })).collect();
+    let Message::Op { op: first, .. } = op(1, 3) else { unreachable!() };
+    assert_eq!(frames, [frame(1, apply(2, 1, 0, sign(&[1], 1000))), frame(1, Message::Ack { local: 1, global: 3 }), frame(1, apply(3, 1, 1, first))]);
+    h.now = 1059;
+    send(&mut h, 1, op(2, 4));
+    h.now = 1060;
+    send(&mut h, 1, op(3, 5));
+    h.submit(fill(2));
+    let signs: Vec<_> = h.log().iter().filter_map(|m| match m { Message::Apply { peer, op: DrawOp::Sign { name, time }, .. } => Some((*peer, name.clone(), *time)), _ => None }).collect();
+    assert_eq!(signs, [(1, vec![1], 1000), (1, vec![1], 1060), (0, b"Host".to_vec(), 1060)]);
+    send(&mut h, 1, Message::Op { local: 4, op: DrawOp::Undo });
+    let live = libcollab::live_ops(h.log());
+    assert!(live.iter().filter(|m| matches!(m, Message::Apply { op: DrawOp::Sign { .. }, .. })).count() == 3 && live.len() == 7, "{live:?}");
+    assert_eq!(send(&mut h, 1, Message::Op { local: 5, op: sign(b"Host", 5) }), [frame(1, Message::Refused { local: 5, reason: b"invalid-coords".to_vec() })]);
+}
+
 /// The host closes its drawing: whoever has it hears so behind all of it, and the host lets go of them.
 #[test]
 fn an_end_says_goodbye_to_everybody_behind_the_drawing() {

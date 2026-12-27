@@ -141,7 +141,7 @@ impl App {
     pub fn look_about(&mut self, action: u16, at: (i32, i32)) -> bool {
         match action {
             GO_THERE => self.go_there(),
-            SHOW_ALL => match self.whole().used() {
+            SHOW_ALL => match self.seen(self.whole()).used() {
                 Some(all) => {
                     self.view.go_to(all, true);
                     // One that is too wide for the farthest zoom may have nothing in its middle.
@@ -157,7 +157,7 @@ impl App {
     }
     /// Go to the drawing: to the middle of all that is drawn if that fits the view, and else to what is nearest.
     fn go_there(&mut self) {
-        let (whole, area) = (self.whole(), self.view.area());
+        let (whole, area) = (self.seen(self.whole()), self.view.area());
         let all = whole.used().filter(|all| all.w <= area.w && all.h <= area.h);
         match all.or_else(|| whole.nearest(self.view.middle().0)) { Some(to) => self.view.go_to(to, false), None => self.look_home() }
     }

@@ -218,6 +218,12 @@ Everybody sees the same textures, also those that one of you made ([Make your ow
 ([Textures in Gus Kit](guskit-textures.md)). A text goes to the others as
 painted letters, so they need none of its fonts ([Text in Gus Kit](guskit-text.md)).
 
+Everybody also has the same [tree of layers](guskit-layers.md): the groups, their order, the names, the eyes, the locks, and who
+made and changed what. The host's order decides, as it does for strokes. When two people drag the same row, the
+last one stays, and what somebody draws into a group that another one removes meanwhile is on the drawing without the group.
+Who somebody is, and when, is for the host alone to say. It puts that in the session's log before the first thing that a person
+does, and again once a minute while they go on, by the name they joined with and its own clock. A guest that says so itself is refused.
+
 ## Where the others point
 
 Over the image you see a pointer for everybody else in the session, in that

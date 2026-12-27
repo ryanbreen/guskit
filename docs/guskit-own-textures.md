@@ -39,8 +39,8 @@ the rarest become the nearest of the others.
 A texture that somebody made has a pencil in the corner of its picture in the list. The pencil opens it in the maker.
 
 - **Use It** keeps the change under the same name. What is painted with it already stays as it was.
-- **Change the Drawing Too** changes everything in the open drawing that is painted with it, at once. Undo takes that back.
-  The button is there when the drawing uses the texture.
+- **Change the Drawing Too** changes everything in the open drawing that is painted with it, at once, also what is hidden. What is
+  [locked](guskit-layers.md) stays as it is. Undo takes that back. The button is there when the drawing uses the texture.
 - With another name, it becomes a new texture, and the old one stays as well.
 - One that somebody else made can be changed, too. That makes one of your own, and leaves theirs alone.
 - **Delete** takes your own out of the list. Drawings that use it keep it.

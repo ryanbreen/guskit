@@ -209,6 +209,8 @@ impl App {
         self.view.set_window(part_of(self.layout.view));
         (self.travel, self.jiggle, self.slosh, self.progress) = Default::default();
         self.hands = Vec::new();
+        self.layers.forget();
+        self.layers.veil = None;
         self.cursors = self.fresh_cursors();
         self.screen.turn();
         // The others point where they last did.

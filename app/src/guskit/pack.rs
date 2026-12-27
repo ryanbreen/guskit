@@ -9,6 +9,7 @@
 //! | the paper's paint | its texture and its color |
 //! | the pieces of the paper on which something else is | how many, and for each its place in 64ths, and runs of pixels, each as 8 times its length and its kind: 0 the paper's paint, 2 one color, 3 a material with its color and the anchor of its pattern, and 4 a color for each, or 5 for a piece that is all one paint, with that and its anchor |
 //! | the things, the lowest first | how many, and for each its form with its points, its letters, or its picture's size and pieces, its paints with how far it had moved when it got each, its box and how far it moved, and its marks |
+//! | the tree of layers | 1 before what `super::tree` says of it, or 0 if there is no more of it than the things in their order |
 //! | the background, if there is one | the same as the pieces of the paper, and 6 for a piece that the paper has, too |
 //! | zeros, which a file has not | as many as the drawing's memory asks for (`room`), after a background of 0 pieces if there is none |
 //!
@@ -80,7 +81,18 @@ impl Gathered {
     }
     /// Learn what `Drawing::textures_to_bytes` gave.
     pub fn textures(&mut self, bytes: &[u8]) -> Option<()> { let mut r = Reader::new(bytes); take_textures(&mut r)?; r.is_done().then_some(()) }
-    pub fn count(&self) -> usize { self.scene.count }
+    /// The same for what `Drawing::tree_to_bytes` gave, after all of the things.
+    pub fn tree(&mut self, bytes: &[u8]) -> Option<()> {
+        let mut r = Reader::new(bytes);
+        // One that is not for these things leaves them as they are.
+        let mut scene = self.scene.clone();
+        scene.take_tree(&mut r)?;
+        if !r.is_done() { return None; }
+        self.scene = scene;
+        Some(())
+    }
+    pub fn count(&self) -> usize { self.scene.things().count() }
+    pub fn fits(&self) -> bool { self.scene.fits() }
     pub fn drawing(self) -> Drawing { Drawing { scene: self.scene, ..Drawing::default() } }
 }
 impl Scene {
@@ -94,11 +106,16 @@ impl Scene {
         for _ in 0..r.count().ok()? {
             self.last += 1;
             self.push(Id { peer: BEFORE, local: self.last }, Thing::take(r, shown, room)?);
-            // `press` leaves no drawing with more, and each side of a session has to have the same things.
-            if self.count > MOST || self.weight > ROOM && self.count > 1 { *room = -1; return None; }
+            // With something hidden there can be more than `MOST` (`Scene::fits`), but `Drawing::act` leaves none with this.
+            if self.count > 2 * MOST || self.weight > 2 * ROOM && self.count > 1 { *room = -1; return None; }
         }
         Some(())
     }
+}
+impl Scene {
+    /// Whether it has no more things than a drawing keeps: `press` leaves none with more, and each side of a session has to
+    /// have the same. Over what is hidden there can be more, up to what `take_things` takes.
+    fn fits(&self) -> bool { !self.is_over(MOST, ROOM) || self.hides }
 }
 /// Some pieces, which can be the same as those of the `paper`.
 fn take_pieces(r: &mut Reader<'_>, shown: Option<Shown<'_>>, paper: Option<&Paper>, room: &mut i64) -> Option<BTreeMap<Point, Arc<Piece>>> {
@@ -138,8 +155,9 @@ impl Drawing {
         put_place((0, 0), &mut b);
         put_textures(&self.made(), &mut b);
         b.extend_from_slice(&self.paper_to_bytes());
-        put_count(self.scene.count as u32, &mut b);
-        for (_, _, thing) in self.scene.chunks.iter().flat_map(|chunk| &chunk.things) { thing.put(&mut b); }
+        put_count(self.count() as u32, &mut b);
+        for (_, _, thing) in self.scene.things() { thing.put(&mut b); }
+        match self.tree_to_bytes() { Some((tree, _)) => { b.push(1); b.extend_from_slice(&tree); } None => b.push(0) }
         let back = self.back_to_bytes();
         if let Some(back) = &back { b.extend_from_slice(back); }
         let missing = self.pixels() - room(b.len());
@@ -179,7 +197,7 @@ impl Drawing {
     /// The things alone, the lowest first, some at a time: each time how many, and they themselves, with one that brings
     /// the bytes to `large` as the last.
     pub fn things_to_bytes(&self, large: usize) -> impl Iterator<Item = Vec<u8>> + '_ {
-        let mut things = self.scene.chunks.iter().flat_map(|chunk| &chunk.things);
+        let mut things = self.scene.things();
         std::iter::from_fn(move || {
             let (mut count, mut b) = (0, Vec::new());
             while b.len() < large { let Some((_, _, thing)) = things.next() else { break }; thing.put(&mut b); count += 1; }
@@ -189,17 +207,18 @@ impl Drawing {
             (count > 0).then_some(all)
         })
     }
-    pub fn count(&self) -> usize { self.scene.count }
+    /// How many things it has, without the groups.
+    pub fn count(&self) -> usize { self.scene.things().count() }
     /// How many of its pixels have a color for each in memory: those of its pictures, of the paper on which something is, and
     /// of a background under that.
     pub fn pixels(&self) -> i64 {
         let own = self.scene.back.iter().filter(|(at, piece)| !self.is_as_paper(at, piece)).map(|(_, piece)| piece);
         let paper = self.scene.paper.values().chain(own).filter(|piece| matches!(***piece, Piece::Each(_))).count() * PIXELS;
-        let pictures = self.scene.chunks.iter().flat_map(|chunk| &chunk.things).filter_map(|(_, _, thing)| match &thing.form { Form::Picture(image) => Some(image.size()), _ => None });
+        let pictures = self.scene.all().filter_map(|(_, _, thing)| match &thing.form { Form::Picture(image) => Some(image.size()), _ => None });
         paper as i64 + pictures.map(|(w, h)| i64::from(w) * i64::from(h)).sum::<i64>()
     }
-    /// The SHA-256 of all of it: the paper, its background, and each thing, in their order, also where another hides it. The numbers of
-    /// the things are not in it, for a new session changes those alone.
+    /// The SHA-256 of all of it: the paper, its background, and each thing, in their order, also where another hides it, and
+    /// the tree. The numbers of the things are not in it, for a new session changes those alone.
     pub fn state(&self) -> [u8; 32] {
         *self.state.get_or_init(|| {
             let mut b = Vec::new();
@@ -212,7 +231,8 @@ impl Drawing {
                     gus_image::sha256::sha256(&b)
                 }));
             }
-            for (_, _, thing) in self.scene.chunks.iter().flat_map(|chunk| &chunk.things) { b.extend_from_slice(thing.digest()); }
+            for (_, _, thing) in self.scene.all() { b.extend_from_slice(thing.digest()); }
+            self.scene.put_tree(&mut b);
             gus_image::sha256::sha256(&b)
         })
     }
@@ -224,6 +244,8 @@ impl Drawing {
         let mut all = Gathered::new(room(bytes.len()));
         all.scene.take_paper(LAYOUT, &mut r, None, &mut all.room)?;
         all.scene.take_things(&mut r, None, &mut all.room)?;
+        match r.u8().ok()? { 0 => {} 1 => all.scene.take_tree(&mut r)?, _ => return None }
+        if !all.fits() { return None; }
         if r.is_done() { return Some(all.drawing()); }
         all.scene.back = Arc::new(take_pieces(&mut r, None, Some(&all.scene.paper), &mut all.room)?.into());
         let mut zeros = usize::from(all.scene.back.is_empty());
@@ -342,6 +364,7 @@ impl Thing {
                 b.extend_from_slice(&image.pixels().digest());
             } else { self.put_form(&mut b); }
             self.put_rest(&mut b);
+            self.note.put_all(&mut b);
             gus_image::sha256::sha256(&b)
         })
     }
@@ -362,6 +385,8 @@ impl Thing {
                     Some(())
                 });
             }
+            // No drawing has one among its things: it is a part of the tree.
+            Form::Group => b.push(10),
             Form::Stroke(points) => { b.push(0); put_points(points, b); }
             Form::Shape(tool, points) => { b.push(*tool); put_points(points, b); }
             Form::Letters(parts) => {

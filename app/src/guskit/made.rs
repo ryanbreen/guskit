@@ -27,7 +27,7 @@ impl Drawing {
         for piece in self.scene.paper.values().chain(self.scene.back.values()) {
             match &**piece { Piece::One(paint, _) => add(*paint), Piece::Each(canvas) => canvas.made().into_iter().for_each(&mut add) }
         }
-        for ink in self.scene.chunks.iter().flat_map(|chunk| &chunk.things).flat_map(|(_, _, thing)| thing.inks()) { add(ink.paint); }
+        for ink in self.scene.things().flat_map(|(_, _, thing)| thing.inks()) { add(ink.paint); }
         made
     }
     /// Paint all with a texture that somebody changed that is painted with it as it was, or with any that it was before.
@@ -45,7 +45,8 @@ impl Drawing {
             }
         }
         let new: Vec<(Spot, Thing)> = self.scene.chunks.iter().enumerate().flat_map(|(c, chunk)| chunk.things.iter().enumerate().map(move |(i, thing)| ((c, i), thing)))
-            .filter_map(|(spot, (_, _, thing))| Some((spot, thing.swapped(is, to, edge)?))).collect();
+            // What somebody hid changes too, and what somebody locked stays as it is.
+            .filter(|(_, row)| !row.2.note.fast).filter_map(|(spot, (_, _, thing))| Some((spot, thing.swapped(is, to, edge)?))).collect();
         for (spot, thing) in new { self.scene.set(spot, thing); }
     }
 }

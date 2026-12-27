@@ -163,12 +163,15 @@ impl App {
         self.living.keep(&all, self.view.moves());
         self.screen.prepare(&mut self.living, &self.view, |kind| self.slosh.flows(kind, level))?;
         self.slosh.prepare(&mut self.living, &self.screen, &self.view)?;
+        let mut moving: Vec<Kind> = self.screen.kinds().chain(strokes.iter().map(|(kind, _)| *kind)).collect();
+        if self.panel.shows(Well::Texture) { moving.extend(&swatches); }
         for (kind, part) in strokes { self.living.prepare_texels(kind, &[part])?; }
         for kind in swatches { self.living.prepare(kind, &[swatch], s, false)?; }
         let mut progress = std::mem::take(&mut self.progress);
         let ready = progress.prepare(self.strokes(), texels(&self.view, self.view.window), level);
         self.progress = progress;
         ready?;
+        self.living.pace(moving.into_iter());
         self.jiggle.prepare(&mut self.living)
     }
 }
@@ -194,6 +197,31 @@ fn textured(fb: &mut Surface, app: &App, r: Rect, radius: i32, paint: Paint, s: 
             for part in parts { living::pattern(fb, &mut fills, (paint, 0), Clip { x: part.x + x, y: part.y + y, ..part }, (r.x - x * s, r.y - y * s), s); }
             fills.draw(fb);
         }
+    }
+}
+
+/// The pictures of the textures that do not move, for the list of them, side by side: a frame of what moves there copies them.
+pub struct Grains { color: [u8; 3], surface: Surface }
+impl Grains {
+    fn new(app: &App, size: Rect, s: i32) -> Result<Self, String> {
+        let (w, h) = (size.w / s + 1, size.h / s + 1);
+        let mut surface = Surface::new((w * s) as usize * app.layout.textures.len(), (h * s) as usize, libgfx::surface::Format::BGRX).map_err(|e| format!("texture list: {e}"))?;
+        surface.batch(|fb| for i in 0..app.layout.textures.len() as i32 {
+            let paint = Paint { texture: i as u8, color: app.color() };
+            if paint.texture == 0 || kind(paint).is_some() { continue; }
+            // A part of the night that has stars of each kind.
+            let (x, y) = if paint.goes_far() { (101, 4051) } else { (0, 0) };
+            let mut fills = Fills::default();
+            living::pattern(fb, &mut fills, (paint, 0), Clip::new(x, y, w, h), ((i * w - x) * s, -y * s), s);
+            fills.draw(fb);
+        });
+        Ok(Self { color: app.color(), surface })
+    }
+    /// Draw one in a box with round corners.
+    fn draw(&self, fb: &mut Surface, i: usize, count: usize, r: Rect, radius: i32, s: i32) {
+        let left = (self.surface.width() / count * i) as i32;
+        let parts: Vec<_> = living::rounded(r.w / s, r.h / s, radius / s).into_iter().map(|p| (Clip::new(r.x + p.x * s, r.y + p.y * s, p.w * s, p.h * s), (left + p.x * s, p.y * s))).collect();
+        libgfx::blit::blit_parts(fb, &self.surface, &parts, 1);
     }
 }
 
@@ -256,6 +284,9 @@ pub(super) fn render(fb: &mut Surface, app: &mut App, menu: &MenuBar, font: &mut
         palette.wait().map_err(|e| format!("picker rendering: {e}"))?;
         app.palette = Some((app.hue, palette));
     }
+    if app.panel.shows(Well::Texture) && app.grains.as_ref().is_none_or(|grains| grains.color != app.color()) { app.grains = Some(Grains::new(app, l.textures[0], s)?); }
+    // While the maker is open, the drawing stands still, and the graphics card has its memory for the blob.
+    app.living.rest(app.maker.is_some());
     app.prepare()?;
     // The maker lies over all of it, so it is out of the app while the rest is drawn.
     let mut maker = app.maker.take();
@@ -325,12 +356,15 @@ pub(super) fn render(fb: &mut Surface, app: &mut App, menu: &MenuBar, font: &mut
     app.draw_text_marks(fb, accent);
     app.draw_corners(fb, accent);
     app.draw_way_back(fb, accent);
-    let under = |(x, y): Point| app.canvas().part_from(app.view.texels(Clip::new(app.view.spot((x, y)).0, app.view.spot((x, y)).1, 32 * s, 32 * s)), app.view.level());
+    app.draw_filter_sign(fb, theme);
+    let seen_now = app.seen(app.canvas());
+    let under = |(x, y): Point| seen_now.part_from(app.view.texels(Clip::new(app.view.spot((x, y)).0, app.view.spot((x, y)).1, 32 * s, 32 * s)), app.view.level());
     app.cursors.draw(fb, under, |fb, name, x, row, color| { draw_label(fb, font.as_mut(), LABEL_SIZE, name, x, row, color); });
     fb.pop_clip();
     let r = Rect::new(l.view.x, l.view.y - line, l.view.w, line);
     shapes::fill_rect(fb, r.x, r.y, r.w, r.h, edge);
     if seen(l.people) { app.draw_people(fb, theme); }
+    if l.layers.w > 0 && seen(l.layers) { app.draw_layers(fb, theme); }
     // The tabs name the drawings, and the row below says what last happened to the one in front, with the zoom at its end.
     if seen(l.tabs) { app.draw_tabs(fb, theme); }
     shapes::fill_rect(fb, l.view.x, l.tabs.bottom(), l.view.w, r.y - l.tabs.bottom(), side);
@@ -353,7 +387,10 @@ pub(super) fn render(fb: &mut Surface, app: &mut App, menu: &MenuBar, font: &mut
         let over = app.panel.over();
         for (i, paint, r) in app.swatches().filter(|(_, _, r)| seen(*r)) {
             let chosen = if i < panel::OWN { i == usize::from(app.texture) } else { paint == app.paint() };
-            swatch(fb, r, ground(paint), (chosen, over == Some(i)), &|fb, r| textured(fb, app, r, small - line, paint, s));
+            swatch(fb, r, ground(paint), (chosen, over == Some(i)), &|fb, r| match app.grains.as_ref().filter(|_| i < panel::OWN && i > 0 && kind(paint).is_none()) {
+                Some(grains) => grains.draw(fb, i, l.textures.len(), r, small - line, s),
+                None => textured(fb, app, r, small - line, paint, s),
+            });
         }
         app.draw_list(fb, font.as_mut(), theme, quiet, &seen);
     }
@@ -396,6 +433,7 @@ pub(super) fn render(fb: &mut Surface, app: &mut App, menu: &MenuBar, font: &mut
         fb.pop_clip();
     }
     app.draw_tooltip(fb, theme);
+
     menu.draw(fb, theme);
     if let Some(picker) = &app.picker { picker.draw(fb, theme); }
     if let Some(maker) = &mut maker { maker.draw(fb, damage, accent, theme); }

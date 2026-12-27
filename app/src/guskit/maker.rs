@@ -399,6 +399,7 @@ impl Maker {
         }
         if self.tug.is_none() { self.jiggle.held = self.hand; }
         self.jiggle.feel(now, &self.drawing, &self.view, std::iter::empty());
+        self.living.calm = if self.jiggle.busy() || self.tug.is_some() { 1 } else { living::CALM };
     }
     /// Bring the blob's picture up to date. Returns the parts of the window that changed.
     pub fn show(&mut self) -> Result<Vec<Clip>, String> { self.screen.follow(&self.drawing, Vec::new(), &self.view) }
@@ -406,6 +407,12 @@ impl Maker {
     /// How long until the next frame of a tug, or of a wobble.
     pub fn wake(&self, now: Instant) -> Option<Duration> { self.jiggle.wake(now).or(self.tug.map(|_| Duration::ZERO)) }
     pub fn go_on(&mut self, now: Instant) -> Option<Clip> { self.jiggle.go_on(now, &self.view).filter(|r| !r.is_empty()) }
+    /// Make all of it again, after a frame that the graphics card refused.
+    pub fn start_over(&mut self) {
+        self.screen = self.screen.again();
+        self.living.yield_room();
+        (self.face, self.starts, self.patterns) = Default::default();
+    }
     /// Have all ready that the next frame copies.
     pub fn prepare(&mut self, theme: &Theme) -> Result<(), String> {
         let level = self.view.level();
@@ -413,6 +420,7 @@ impl Maker {
         let kinds: Vec<living::Kind> = self.screen.kinds().chain(self.jiggle.kinds()).collect();
         self.living.keep(&kinds, false);
         self.screen.prepare(&mut self.living, &self.view, |_| false)?;
+        self.living.pace(self.screen.kinds());
         self.jiggle.prepare(&mut self.living)?;
         if self.stale || self.face.is_none() { self.paint_face(theme)?; self.stale = false; }
         Ok(())

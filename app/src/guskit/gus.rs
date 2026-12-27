@@ -1,7 +1,8 @@
 //! A drawing as a `.gus` file, and back. docs/guskit-format.md has the format byte by byte.
 //!
 //! After four bytes that name the format and its version come parts, each with its type, its length, and a checksum: where
-//! somebody looked, a small picture, the textures that people made, the paper, its background, the things (`super::scene::pack`), and one that ends the file. A reader
+//! somebody looked, a small picture, the textures that people made, the paper, its background, the things (`super::scene::pack`),
+//! the tree of layers (`super::scene::tree`), and one that ends the file. A reader
 //! passes over a part that it does not know, unless the part says that it must be known.
 //!
 //! What a file unpacks to and how many pixels it gives are limited by how long it is (`allowed`), so that a small file from
@@ -23,6 +24,9 @@ const BACK: &[u8; 4] = b"BACK";
 /// The textures that people made and that the drawing uses. One without them would show gray in their place, so a Gus Kit that
 /// does not know it says that it needs the newer one.
 const MADE: &[u8; 4] = b"TXTR";
+/// The groups, the names, what is hidden and locked, and who made and changed each thing. An older Gus Kit would show what is
+/// hidden, and a save by it would lose the groups, so with any of that it must know the part. Without, it opens the file.
+const TREE: &[u8; 4] = b"TREE";
 /// Says that Gus Kit wrote this copy of unsaved work by itself. A save over it has none, so the next run knows a copy that
 /// somebody opened and saved from one that is still what it was.
 const COPY: &[u8; 4] = b"COPY";
@@ -90,6 +94,7 @@ pub fn write(drawing: &Drawing, look: Look, copy: bool) -> Result<Vec<u8>, Error
     part(PAPER, MUST, drawing.paper_to_bytes());
     if let Some(back) = drawing.back_to_bytes() { part(BACK, 0, back); }
     for things in drawing.things_to_bytes(LARGE) { part(THINGS, MUST, things); }
+    if let Some((tree, must)) = drawing.tree_to_bytes() { part(TREE, if must { MUST } else { 0 }, tree); }
     let (bytes, pixels) = allowed(file.len());
     let missing = (unpacked - bytes).max(drawing.pixels() - pixels);
     if missing > 0 { put(SPACE, 0, &vec![0; missing as usize / 64 + 1], &mut file); }
@@ -131,7 +136,7 @@ pub fn read(file: &[u8]) -> Result<Opened, Trouble> {
         length += HEAD + part.body.len() + 4;
         // Damage, or something after the end.
         if !part.sound || done.is_some() { whole = false; continue; }
-        let mine = [VIEW, MADE, PAPER, BACK, THINGS, DONE].into_iter().find(|kind| part.kind == *kind).filter(|_| part.how & !(MUST | PACKED) == 0);
+        let mine = [VIEW, MADE, PAPER, BACK, THINGS, TREE, DONE].into_iter().find(|kind| part.kind == *kind).filter(|_| part.how & !(MUST | PACKED) == 0);
         let Some(kind) = mine else {
             newer |= part.how & MUST != 0;
             continue;
@@ -146,10 +151,13 @@ pub fn read(file: &[u8]) -> Result<Opened, Trouble> {
             PAPER => { whole &= !std::mem::replace(&mut paper, true); all.paper(&body).is_none() }
             BACK => { whole &= all.back(&body).is_some(); false }
             THINGS => all.things(&body).is_none(),
+            // It can be right and not fit, where some of the things are lost.
+            TREE => { let fits = all.tree(&body).is_some(); whole &= fits || part.how & MUST != 0; !fits && part.how & MUST != 0 }
             _ => { done = Some(word(&body)); false }
         };
         if all.room < 0 { return Err(Trouble::TooLarge); }
     }
+    if !all.fits() { return Err(Trouble::TooLarge); }
     whole &= length == file.len() && paper && done.is_some();
     if whole && newer { return Err(Trouble::Newer); }
     whole &= done == Some(Some(all.count() as u32));
