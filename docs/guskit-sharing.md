@@ -241,7 +241,7 @@ A pointer shows only while both of you look at the same drawing. Whoever goes to
 Everything stands at its true place on the drawing, whatever each person's view and zoom are. Somebody who is at work
 outside your view shows as a small arrow at the edge, with the name. A click on it goes there.
 
-A message says what is in the hand with one byte, and with another what a key struck last. A number that your Gus Kit does not know
+A message says what is in the hand with one byte, and with another what is over at once: a key that struck, or a bucket that poured. A number that your Gus Kit does not know
 is the plain pointer.
 
 None of this is part of the drawing: it is not in the session's log, not saved,

@@ -61,7 +61,7 @@ fn put(tool: usize, texture: Paint, size: f32, gain: f32, pan: f32) -> Option<Cu
 }
 
 /// What a key of the typewriter sounds like.
-fn key(kind: Struck) -> Key { match kind { Struck::Letter => Key::Letter, Struck::Space => Key::Space, Struck::Back => Key::Back, Struck::Return => Key::Return, Struck::Bell => Key::Bell } }
+fn key(kind: Struck) -> Option<Key> { Some(match kind { Struck::Letter => Key::Letter, Struck::Space => Key::Space, Struck::Back => Key::Back, Struck::Return => Key::Return, Struck::Bell => Key::Bell, Struck::Pour => return None }) }
 
 /// Something that moves, as the window sees it now.
 struct Mover {
@@ -244,7 +244,10 @@ impl App {
             let then = Some(Cue::Lands { sound, size: body.size, gain, pan });
             movers.push(Mover { key, sound, at: body.at, size: 12.0 * (1.0 + 2.0 * body.wet), gain, travel: Some(body.way), then, held: body.held.is_some() });
         }
-        for (kind, at) in strikes { self.sounds.play(Cue::Strikes { key: key(kind), gain: OTHERS, pan: aside(at.0 as f32) }); }
+        for (kind, at, paint) in strikes {
+            let (gain, pan) = (OTHERS, aside(at.0 as f32));
+            if let Some(cue) = key(kind).map_or_else(|| put(FILL, paint, 0.0, gain, pan), |key| Some(Cue::Strikes { key, gain, pan })) { self.sounds.play(cue); }
+        }
         for (owner, at) in splashes { self.sounds.play(Cue::Splash { gain: if owner == OWN { 1.0 } else { OTHERS }, pan: aside(at.0 as f32) }); }
         self.sounds.look(movers, view.middle().1 as f32 / 100.0, aside);
     }
@@ -259,7 +262,7 @@ impl App {
         Some(Mover { key: 2 << 32 | u64::from(owner), sound, at, size: (extent / 8.0).clamp(4.0, 40.0), gain, travel: None, then, held: true })
     }
     /// A key of this user's typewriter struck.
-    pub fn hear_strike(&mut self, kind: Struck, gain: f32) { self.sounds.play(Cue::Strikes { key: key(kind), gain, pan: 0.0 }); }
+    pub fn hear_strike(&mut self, kind: Struck, gain: f32) { if let Some(key) = key(kind) { self.sounds.play(Cue::Strikes { key, gain, pan: 0.0 }); } }
     /// What this user drew is on the drawing now.
     pub fn hear_put(&mut self) {
         if let Some(cue) = put(self.tool, self.paint(), 60.0, 1.0, 0.0) { self.sounds.play(cue); }

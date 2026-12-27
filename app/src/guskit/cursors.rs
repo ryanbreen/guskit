@@ -185,7 +185,7 @@ pub struct Cursors {
     /// Whether a change of `mine` came too soon after the last message.
     waiting: bool,
     /// What the others struck since that was last asked, and where.
-    strikes: Vec<(Struck, Point)>,
+    strikes: Vec<(Struck, Point, Paint)>,
 }
 impl Cursors {
     pub fn of(named: Vec<(String, [u8; 3])>) -> Self { Self { named, ..Self::default() } }
@@ -194,7 +194,7 @@ impl Cursors {
     /// What the others hold.
     pub fn carried(&self) -> impl Iterator<Item = &Carried> { self.others.values().map(|cursor| &cursor.carried) }
     /// What they struck on their typewriters.
-    pub fn strikes(&mut self) -> Vec<(Struck, Point)> { std::mem::take(&mut self.strikes) }
+    pub fn strikes(&mut self) -> Vec<(Struck, Point, Paint)> { std::mem::take(&mut self.strikes) }
     /// Somebody's color.
     pub fn color(&self, peer: u8) -> [u8; 3] { self.others.get(&peer).map_or(color_at(peer.into()), |cursor| cursor.color) }
     /// What to tell the others now that this user's presence is `mine`: nothing while it is as it
@@ -260,7 +260,8 @@ impl Cursors {
             if let Some((kind, at)) = hold::struck(presence.beat).filter(|_| presence.beat != was.beat).zip(presence.at) {
                 let spot = view.spot(at);
                 if matches!(kind, Struck::Letter | Struck::Bell) && view.has(spot.0, spot.1) { cursor.typing.strike(now, spot); }
-                self.strikes.push((kind, at));
+                if kind == Struck::Pour { cursor.carried.pour(now); }
+                self.strikes.push((kind, at, presence.paint.into()));
             }
             add(stroke(&was, paper).change(&cursor.stroke(paper)).map(|part| view.damage(part)));
         }

@@ -31,7 +31,7 @@ Gus Kit remembers it in the line `sounds=off` or `sounds=on` of `~/.config/breen
 - What is heard of slime and lava goes by what moves in them and not by the hand: it is wet where they are squashed, and
   each time all of it runs up against a side there is a slap. So a shape whose slime still sloshes is heard after the hand has stopped.
 - Slime and lava sound for as long as they move. Everything else is silent as soon as the hand is still.
-- A fill pours out of its bucket, with some glugs. Undo and Redo each have a small sound, and so has a press of Pull beside every piece.
+- A fill pours out of its bucket, with some glugs, and so does somebody else's. Undo and Redo each have a small sound, and so has a press of Pull beside every piece.
 - A quick hand sounds louder and brighter than a slow one, a wide brush lower than a narrow one, and the left side of
   the drawing a little more to the left.
 - [Text](guskit-text.md) sounds like a typewriter: the strike of a letter, a duller one for Space, the ratchet for Backspace, the

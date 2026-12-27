@@ -320,7 +320,8 @@ pub fn bucket(scale: f32, tip: i32, paint: Paint) -> Picture {
         let zinc = V(0.84, 0.87, 0.90) * (0.90 + 0.16 * flower);
         Look { color: blend(zinc, paint.at(p.0 * scale, p.1 * scale), runs), metal: 0.62 * (1.0 - runs), shine: 0.3, sharp: 30.0 }
     };
-    let (w, h) = ((98.0 * scale) as i32, (94.0 * scale) as i32);
+    // Tipped it throws a longer shadow.
+    let (w, h) = ((mix(98.0, 122.0, part) * scale) as i32, (mix(94.0, 118.0, part) * scale) as i32);
     draw(scale, (w, h), ((12.0 * scale) as i32, (14.0 * scale) as i32), 92.0, 0.8, far, look)
 }
 

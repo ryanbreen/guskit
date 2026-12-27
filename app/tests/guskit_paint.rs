@@ -958,13 +958,14 @@ fn a_tool_redraws_what_it_covers_and_leaves_nothing_behind() {
     let lava = Paint { texture: 4, color: [220, 60, 20] };
     let shown = |at: Point, hold: u8, beat: u8, points: &[Point]| Presence { at: Some(at), hold, beat, paint: lava.into(), points: points.to_vec(), ..Presence::default() };
     let (mut now, mut plain) = (Instant::now(), None);
-    let mut tools = 0;
+    let (mut tools, mut tipped) = (0, [false; 2]);
     for hold in (0..=9).chain([200, 255, 0]) {
         for i in 0..6 {
             let at = (300 + 23 * i, 150 + 9 * i);
-            // It works in the middle of its way, and strikes a letter at each step.
+            // It works in the middle of its way, strikes a letter at each step, and the bucket pours there once.
             let points: &[Point] = if (2..4).contains(&i) { &[(300, 150), (420, 200)] } else { &[] };
-            guest.show(shown(at, hold, if hold == 9 { (Struck::Letter as u8) << 5 | i as u8 } else { 0 }, points));
+            guest.show(shown(at, hold, match (hold, i) { (9, _) => (Struck::Letter as u8) << 5 | i as u8, (4, 2..) => (Struck::Pour as u8) << 5 | 1, _ => 0 }, points));
+            if i == 2 { app.hold.own.pour(now); }
             carry(&mut guest, 1, &mut host, 7); carry(&mut host, 7, &mut guest, 1);
             for ms in [40, 200] {
                 now += Duration::from_millis(ms);
@@ -981,12 +982,16 @@ fn a_tool_redraws_what_it_covers_and_leaves_nothing_behind() {
                 let there = [app.hold.own.shows(), app.cursors.carried().any(hold::Carried::shows)];
                 assert_eq!(there, [Tool::of(hold).is_some(); 2], "tool {hold}, step {i}, {ms} ms");
                 tools += usize::from(there[0]);
+                let tips = |mut keys: Box<dyn Iterator<Item = hold::Key> + '_>| keys.any(|key| matches!(key, hold::Key::Bucket(tip, _) if tip > 0));
+                let now_tips = [tips(Box::new(app.hold.own.keys())), tips(Box::new(app.cursors.carried().flat_map(hold::Carried::keys)))];
+                assert!((2..5).contains(&i) || now_tips == [false; 2], "the bucket tips at step {i}");
+                for (all, now) in tipped.iter_mut().zip(now_tips) { *all |= now; }
             }
         }
         // At its last place, long after: only the plain pointer is there.
         if Tool::of(hold).is_none() { assert!(plain.get_or_insert_with(|| kept.pixels.clone()) == &kept.pixels, "tool {hold} is no plain pointer"); }
     }
-    assert_eq!(tools, 8 * 12);
+    assert_eq!((tools, tipped), (8 * 12, [true; 2]));
     host.closed(7, "disconnected");
     app.cursors.step(now, &mut host.model, &app.view, &mut app.hold.rack, |_| 0);
     app.damage = None;

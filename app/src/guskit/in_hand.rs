@@ -56,13 +56,20 @@ impl App {
     pub fn pointer_shows(&self) -> bool { !self.hold.own.shows() }
     /// Where the next letter of the text that is being written lands, on the drawing: a little before the caret.
     pub fn lands(&self) -> Option<(i32, i32)> { self.text.as_ref().map(|text| { let r = text.place(); (r.x - r.h / 5, r.y + r.h * 11 / 20) }) }
+    /// The bucket pours, and the others are told.
+    pub fn pour(&mut self) {
+        self.beats(Struck::Pour);
+        self.hold.own.pour(Instant::now());
+    }
+    /// Count one more of what happens in a moment, for the message that goes out next.
+    fn beats(&mut self, kind: Struck) { self.hold.beat = (kind as u8) << 5 | (self.hold.beat + 1) & 31; }
     /// A key did something to the text: it is seen and heard, and the others are told. A key that is held is no machine gun.
     pub fn strike(&mut self, kind: Struck) {
         let (now, held) = (Instant::now(), self.hold.repeats);
         self.hold.writes = true;
         if self.hold.struck.is_some_and(|at| now.duration_since(at) < if held { REPEATS } else { APART }) { return; }
         self.hold.struck = Some(now);
-        self.hold.beat = (kind as u8) << 5 | (self.hold.beat + 1) & 31;
+        self.beats(kind);
         if matches!(kind, Struck::Letter | Struck::Bell) {
             let at = self.lands().map(|at| self.view.spot(at)).filter(|at| self.view.has(at.0, at.1));
             if let Some(at) = at { self.hold.typing.strike(now, at); }
@@ -107,6 +114,16 @@ mod tests {
         assert_eq!(tool(&app, false, Shape::Hand), Some(Tool::Pushes));
         app.travel.space = false;
         assert_eq!(tool(&app, false, Shape::Arrow), Some(Tool::Pulls));
+    }
+
+    /// A fill is done at its press, and the others are told that the bucket pours.
+    #[test]
+    fn a_fill_pours_once() {
+        let mut app = canvas_area_app(1);
+        let (v, mut pointer) = (app.layout.view, Pointer::new());
+        app.tool = FILL;
+        pointer.click(&mut app, (v.x + 300, v.y + 200));
+        assert_eq!((app.hold.beat, app.undo_depth()), (6 << 5 | 1, 1));
     }
 
     /// Each key strikes, and one that is held some times a second. All of the letters are there at once in any case.

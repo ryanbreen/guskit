@@ -8,7 +8,7 @@ outside crates.
 Gus Kit is extensively tested by my son, and it passes his eye test. He and I
 are its entire global power user community. We hold user group meetings.
 
-![Gus Kit with the Slime Monster template open](docs/images/slime-monster.png)
+![A hand pulls at the slime monster in Gus Kit](docs/images/slime-monster.png)
 
 The Slime Monster, one of the pictures you can start from. The slime moves.
 

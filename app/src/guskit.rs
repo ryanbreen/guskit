@@ -1513,7 +1513,7 @@ impl App {
         if !input.mouse_pressed || !self.takes_strokes() { return; }
         let Some(point) = self.point(x, y) else { return };
         // A fill is at its press alone, and done then.
-        if self.tool == FILL { let ops = self.ops(&[point]); self.put(ops); return; }
+        if self.tool == FILL { let ops = self.ops(&[point]); if !ops.is_empty() { self.pour(); } self.put(ops); return; }
         if self.tool != ERASER { self.see_own(); }
         (self.stroke, self.aim) = (Some(vec![point]), point);
     }

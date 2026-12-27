@@ -45,10 +45,10 @@ impl Tool {
     }
 }
 impl Tool { pub fn is_hand(self) -> bool { matches!(self, Self::Pulls | Self::Points | Self::Grips | Self::Pushes) } }
-/// What a key did to the text that is being written, by its number in `Presence::beat`.
+/// What is over at once: what a key did to the text that is being written, or that the bucket pours. By its number in `Presence::beat`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Struck { Letter = 1, Space, Back, Return, Bell }
-impl Struck { fn of(number: u8) -> Option<Self> { [Self::Letter, Self::Space, Self::Back, Self::Return, Self::Bell].into_iter().find(|kind| *kind as u8 == number) } }
+pub enum Struck { Letter = 1, Space, Back, Return, Bell, Pour }
+impl Struck { fn of(number: u8) -> Option<Self> { [Self::Letter, Self::Space, Self::Back, Self::Return, Self::Bell, Self::Pour].into_iter().find(|kind| *kind as u8 == number) } }
 
 /// One picture, by what it shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -228,6 +228,9 @@ impl Carried {
     /// How long until it goes on by itself.
     pub fn wake(&self, now: Instant) -> Option<Duration> { self.goes_on.then(|| self.moved.map_or(FRAME, |at| (at + FRAME).saturating_duration_since(now))) }
 
+    /// The bucket pours from now on.
+    pub fn pour(&mut self, now: Instant) { if self.tool == Some(Tool::Bucket) { self.since = Some(now); } }
+
     /// Go on to `now`, with what its person does. Returns the part of the window that changed.
     pub fn step(&mut self, now: Instant, doing: Option<Doing>, rack: &mut Rack, view: Clip) -> Option<Clip> {
         let before = self.bounds();
@@ -248,8 +251,8 @@ impl Carried {
         let goes = self.moved.map_or(1.0, |at| now.saturating_duration_since(at).as_secs_f32());
         if doing.down != self.down {
             self.down = doing.down;
-            // A hand that held nothing yet has nothing to let go.
-            self.since = (if doing.tool == Tool::Bucket { doing.down } else { !doing.down && self.grip > 0.8 }).then_some(now);
+            // A hand that held nothing yet has nothing to let go, and a bucket pours to its end.
+            if doing.tool != Tool::Bucket { self.since = (!doing.down && self.grip > 0.8).then_some(now); }
         }
         // News of the pointer come as fast as they like; its speed is that over a while.
         if goes >= 0.007 {

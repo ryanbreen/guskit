@@ -37,6 +37,20 @@ milliseconds, and until then the nearest picture that is there does. They stay o
 for no pointer over its window (`Shape::Hidden`). It asks after the first frame with the tool, and asks for the pointer again before the first one without it,
 so there is never a moment with neither. The shape belongs to the window: when the pointer leaves it, or the program ends, the desktop has its own pointer at once.
 
+Measured in an ARM64 virtual machine with four processors and a screen of 1280 by 800, against the program without tools:
+
+| | Without | With |
+|---|---|---|
+| From a move of the pointer to the frame that shows it, with nothing drawn | 1.5 ms | 4.0 ms |
+| The same while a pencil draws | 4.1 ms | 4.6 ms |
+| Processor, with a tool at rest | 0.0% | 0.0% |
+| Processor, brush strokes without a pause | 10% | 13% |
+| Processor, a pull of a large slime | 48% | 53% |
+| Processor, a pull on a page of 24 slimes | 24% | 39% |
+
+In 93 to 96 of 100 of the desktop's frames the tool is at the very pixel where the desktop has its pointer. A pull costs more because the hand
+moves with each message about the pointer, and what flows under it is drawn again for that. The slime itself moves as often as before.
+
 To look at every picture on a Mac:
 
 ```sh
