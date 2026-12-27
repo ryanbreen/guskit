@@ -6,7 +6,7 @@
 #[path = "../app/src/guskit/sounds/synth.rs"]
 mod synth;
 
-use synth::{Cue, Hand, Sound, Synth, RATE, STEP};
+use synth::{Cue, Hand, Key, Sound, Synth, RATE, STEP};
 
 /// What somebody drags, and how that sounds when it is let go.
 const DRAGGED: [(&str, Sound); 11] = [
@@ -101,6 +101,24 @@ fn once(cue: Cue) -> Take {
     take.play(0.9);
     take
 }
+const KEYS: [(&str, Key); 5] = [("letter", Key::Letter), ("space", Key::Space), ("back", Key::Back), ("return", Key::Return), ("bell", Key::Bell)];
+/// Somebody writes a line, quick and uneven, with a mistake, a bell near its end, and the carriage.
+fn typed() -> Take {
+    let mut take = Take::new();
+    for (i, key) in "tthe qwick<<<<uick brown fox jumps*r\n".chars().skip(1).enumerate() {
+        take.synth.play(Cue::Strikes { key: match key { ' ' => Key::Space, '<' => Key::Back, '*' => Key::Bell, '\n' => Key::Return, _ => Key::Letter }, gain: 1.0, pan: 0.0 });
+        take.play(0.085 + 0.05 * (i as f32 * 2.3).sin().abs());
+    }
+    take.play(1.6);
+    take
+}
+/// An eraser that rubs a word out: short ways there and back on one spot.
+fn rubbed() -> Take {
+    let mut take = Take::new();
+    take.moves(hand(Sound::Eraser, 21.0), 2.4, |t| [400.0 + 45.0 * (22.0 * t).sin() + 12.0 * t, 300.0 + 4.0 * (3.0 * t).sin()]);
+    take.play(0.4);
+    take
+}
 fn all() -> Vec<(String, Take)> {
     let mut all: Vec<(String, Take)> = TOOLS.iter().map(|&(name, sound, size)| (name.into(), drawn(sound, size))).collect();
     all.extend(DRAGGED.iter().map(|&(name, sound)| (format!("drag-{name}"), dragged(sound))));
@@ -110,6 +128,8 @@ fn all() -> Vec<(String, Take)> {
     for (name, sound) in DRAGGED { all.push((format!("lands-{name}"), once(lands(sound)))); }
     for (name, sound) in [("paper", Sound::Paper), ("slime", Sound::Slime), ("bricks", Sound::Brick)] { all.push((format!("pour-{name}"), once(Cue::Pours { sound, gain: 1.0, pan: 0.0 }))); }
     for (name, cue) in [("splash", Cue::Splash { gain: 1.0, pan: 0.0 }), ("undo", Cue::Undo { gain: 1.0 }), ("redo", Cue::Redo { gain: 1.0 })] { all.push((name.into(), once(cue))); }
+    for (name, key) in KEYS { let mut take = once(Cue::Strikes { key, gain: 1.0, pan: 0.0 }); take.play(1.0); all.push((format!("key-{name}"), take)); }
+    all.extend([("typed".into(), typed()), ("rubbed".into(), rubbed())]);
     all
 }
 

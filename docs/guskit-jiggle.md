@@ -1,7 +1,7 @@
 # Pulling slime and lava in Gus Kit
 
-The **Pull** tool (H), the hand among the tools, stretches a piece of slime or lava. Press on one and drag, and it
-goes along with the pointer. It draws out into a neck, the rest of the piece leans after it, and a large piece comes along
+The **Pull** tool (H), the hand among the tools, stretches a piece of slime or lava. Press on one and drag, and a
+[hand](guskit-tools.md) closes on it, and it goes along. It draws out into a neck, the rest of the piece leans after it, and a large piece comes along
 whole. Let go, and it flows back, a little past its place, until it rests as it was drawn.
 Slime is soft and moves for three or four seconds. Lava is thick, comes along slowly, and rests in about one. A slow pull
 flows, and a fast one snaps back. A press beside every piece makes a small splash. All of it can be heard

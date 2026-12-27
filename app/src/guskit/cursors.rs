@@ -6,9 +6,12 @@
 //! once with its person. `step` gives the part of the window that this changed, and nothing while
 //! nothing moves.
 //!
+//! Whoever holds a tool is seen with that in place of the pointer (`super::hold`). It goes on as smoothly between two
+//! messages.
+//!
 //! One that is outside the view has an arrow at the view's edge that points to it, with the name, for as long as its person
 //! is in the session.
-use super::{canvas::{shape::Style, textures::Paint, Canvas, Point}, jiggle::Pull, layout::LINES, libgfx, shapes, stroke::Stroke, union, view::{Look, View}, Clip, Color, Rect, Surface};
+use super::{canvas::{shape::Style, textures::Paint, Canvas, Point}, hold::{self, Carried, Doing, Rack, Struck, Tool, Typing}, jiggle::Pull, layout::LINES, libgfx, shapes, stroke::Stroke, union, view::{Look, View}, Clip, Color, Rect, Surface};
 use libcollab::wire::{Change, Id, Presence};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -35,6 +38,8 @@ const NAME: usize = 24;
 const ARROW: (i32, i32) = (12, 18);
 const ARROW_OUTLINE: [[f32; 2]; 7] = [[0.0, 0.0], [0.0, 14.0], [3.2, 11.2], [5.6, 16.6], [8.0, 15.5], [5.7, 10.3], [10.0, 10.0]];
 
+/// How far the fingers of a hand reach to the left of its point, and above that.
+const HAND: (i32, i32) = (50, 114);
 /// The label's room beside its text, and the opacity, of 255, of each of the two fills under it: one
 /// alone lets too much of a white drawing through for a white name.
 const LABEL_PAD: i32 = 6;
@@ -57,13 +62,16 @@ pub struct Shown {
     label: Rect,
     /// Where an arrow at the view's edge points, for one outside the view.
     away: Option<(f32, f32)>,
+    /// Whether the tool in the hand shows, and so no pointer.
+    tool: bool,
 }
 impl Shown {
     fn bounds(&self, s: i32) -> Clip {
         let (x, y) = self.tip;
         if self.away.is_some() { return union(around(self.tip, s), Clip::new(self.label.x, self.label.y, self.label.w, self.label.h)); }
         // The pointer's white edge lies a unit outside it, and the ring's two.
-        let parts = [Clip::new(x - s, y - s, (ARROW.0 + 2) * s, (ARROW.1 + 2) * s), Clip::new(self.label.x, self.label.y, self.label.w, self.label.h)];
+        let pointer = if self.tool { Clip::new(x, y, 1, 1) } else { Clip::new(x - s, y - s, (ARROW.0 + 2) * s, (ARROW.1 + 2) * s) };
+        let parts = [pointer, Clip::new(self.label.x, self.label.y, self.label.w, self.label.h)];
         let ring = self.ring.map(|r| Clip::new(x - r - 2 * s, y - r - 2 * s, 2 * r + 4 * s, 2 * r + 4 * s));
         parts.into_iter().chain(ring).reduce(union).unwrap_or(parts[0])
     }
@@ -83,11 +91,14 @@ struct Cursor {
     /// When it last moved, or left the image; `None` before it was first there.
     moved: Option<Instant>,
     shown: Option<Shown>,
+    /// What is in the hand, and the bar that strikes what this person writes.
+    carried: Carried,
+    typing: Typing,
 }
 impl Cursor {
     fn new(now: Instant, name: &str, color: [u8; 3]) -> Self {
         let name = name.chars().map(|c| if c.is_control() { '\u{fffd}' } else { c }).take(NAME).collect();
-        Self { name, color, width: None, presence: Presence::default(), from: (0.0, 0.0), to: (0.0, 0.0), since: now, glide: GLIDE[0], moved: None, shown: None }
+        Self { name, color, width: None, presence: Presence::default(), from: (0.0, 0.0), to: (0.0, 0.0), since: now, glide: GLIDE[0], moved: None, shown: None, carried: Carried::default(), typing: Typing::default() }
     }
     fn stroke(&self, paper: Paint) -> Stroke<'_> { stroke(&self.presence, paper) }
     fn at(&self, now: Instant) -> (f32, f32) {
@@ -97,6 +108,8 @@ impl Cursor {
     /// Its opacity now, of `LEVELS`.
     fn level(&self, now: Instant) -> u32 {
         let Some(moved) = self.moved else { return 0 };
+        // A hand that holds something stays with it.
+        if !self.presence.points.is_empty() || self.presence.held.is_some() { return LEVELS; }
         let still = if self.presence.at.is_some() { STILL } else { Duration::ZERO };
         let faded = now.duration_since(moved).saturating_sub(still).min(FADE);
         LEVELS - LEVELS * faded.as_millis() as u32 / FADE.as_millis() as u32
@@ -126,7 +139,7 @@ impl Cursor {
             let far = (dx.abs() * w as f32 + dy.abs() * h as f32) / 2.0 + (AWAY * s) as f32;
             let inside = |at: i32, by: f32, size: i32, from: i32, room: i32| ((at as f32 - by * far) as i32 - size / 2).clamp(from + s, (from + room - size - s).max(from + s));
             let label = Rect::new(inside(tip.0, dx, w, view.x, view.w), inside(tip.1, dy, h, view.y, view.h), w, h);
-            return Some(Shown { tip, level: LEVELS, ring: None, label, away: Some((dx, dy)) });
+            return Some(Shown { tip, level: LEVELS, ring: None, label, away: Some((dx, dy)), tool: false });
         }
         let level = self.level(now);
         if level == 0 { return None; }
@@ -136,8 +149,25 @@ impl Cursor {
         let ring = (width >= LINES[0]).then_some(place.long(width) / 2);
         // The label keeps inside the view, on the pointer's other side at its right and its foot.
         let beside = |tip: i32, by: i32, size: i32, end: i32| if tip + by * s + size > end { tip - 4 * s - size } else { tip + by * s };
-        let label = Rect::new(beside(tip.0, LABEL_AT.0, w, view.x + view.w).max(view.x), beside(tip.1, LABEL_AT.1, h, view.y + view.h), w, h);
-        Some(Shown { tip, level, ring, label, away: None })
+        let tool = self.carried.shows();
+        // A tool lies where the label would, which then is before it, or above it at the view's left edge.
+        let label = if tool {
+            let (left, up) = if Tool::of(self.presence.hold).is_some_and(Tool::is_hand) { HAND } else { (LABEL_AT.0, LABEL) };
+            let before = tip.0 - left * s - w;
+            if before >= view.x { Rect::new(before, (tip.1 - h / 2).max(view.y), w, h) } else { Rect::new(tip.0.max(view.x), (tip.1 - up * s - h).max(view.y), w, h) }
+        } else { Rect::new(beside(tip.0, LABEL_AT.0, w, view.x + view.w).max(view.x), beside(tip.1, LABEL_AT.1, h, view.y + view.h), w, h) };
+        Some(Shown { tip, level, ring, label, away: None, tool })
+    }
+    /// What it does with a tool inside the view, if it holds one that this Gus Kit knows.
+    fn doing(&self, now: Instant, place: &View) -> Option<Doing> {
+        let (tool, p) = (Tool::of(self.presence.hold)?, &self.presence);
+        if self.level(now) < LEVELS { return None; }
+        let (x, y) = self.at(now);
+        let spot = place.exact_spot((x + 0.5, y + 0.5));
+        let at = (spot.0.floor() as i32, spot.1.floor() as i32);
+        if !place.has(at.0, at.1) { return None; }
+        let far = p.points.first().zip(p.points.last()).map_or(0.0, |(a, b)| { let (a, b) = (place.spot(*a), place.spot(*b)); ((b.0 - a.0) as f32).hypot((b.1 - a.1) as f32) / place.scale as f32 });
+        Some(Doing { tool, at, down: !p.points.is_empty() || p.held.is_some(), far, paint: p.paint.into(), color: self.color, other: true })
     }
 }
 
@@ -154,9 +184,17 @@ pub struct Cursors {
     sent: Option<Instant>,
     /// Whether a change of `mine` came too soon after the last message.
     waiting: bool,
+    /// What the others struck since that was last asked, and where.
+    strikes: Vec<(Struck, Point)>,
 }
 impl Cursors {
     pub fn of(named: Vec<(String, [u8; 3])>) -> Self { Self { named, ..Self::default() } }
+    /// The color of somebody by name, or by the number in the session.
+    pub fn color_of(&self, name: &str, number: usize) -> [u8; 3] { hold::color_of(&self.named, name, number) }
+    /// What the others hold.
+    pub fn carried(&self) -> impl Iterator<Item = &Carried> { self.others.values().map(|cursor| &cursor.carried) }
+    /// What they struck on their typewriters.
+    pub fn strikes(&mut self) -> Vec<(Struck, Point)> { std::mem::take(&mut self.strikes) }
     /// Somebody's color.
     pub fn color(&self, peer: u8) -> [u8; 3] { self.others.get(&peer).map_or(color_at(peer.into()), |cursor| cursor.color) }
     /// What to tell the others now that this user's presence is `mine`: nothing while it is as it
@@ -187,7 +225,8 @@ impl Cursors {
             if arrived && shown.away.is_some() { return None; }
             Some(if arrived && now < fades { fades } else { frame })
         });
-        news.into_iter().chain(moving).min().map(|due| due.saturating_duration_since(now))
+        let works = self.others.values().flat_map(|cursor| [cursor.carried.wake(now), cursor.typing.wake(now)]).flatten().map(|wait| (now + wait).max(frame));
+        news.into_iter().chain(moving).chain(works).min().map(|due| due.saturating_duration_since(now))
     }
 
     /// Measure the names again, in what may be a new font.
@@ -195,7 +234,7 @@ impl Cursors {
 
     /// Take in what came from the others, and move their pointers on; returns the part of the
     /// window that changed. `measure` gives a name's width.
-    pub fn step(&mut self, now: Instant, model: &mut super::collab::Model, view: &View, mut measure: impl FnMut(&str) -> i32) -> Option<Clip> {
+    pub fn step(&mut self, now: Instant, model: &mut super::collab::Model, view: &View, rack: &mut Rack, mut measure: impl FnMut(&str) -> i32) -> Option<Clip> {
         let news = std::mem::take(&mut model.moved);
         if self.others.is_empty() && news.is_empty() { return None; }
         let (paper, scale) = (model.canvas.base(), view.scale);
@@ -204,17 +243,25 @@ impl Cursors {
         let mut add = |clip: Option<Clip>| if let Some(clip) = clip { damage = Some(damage.map_or(clip, |d| union(d, clip))); };
         let gone: Vec<u8> = self.others.keys().copied().filter(|peer| !model.pointers.contains_key(peer)).collect();
         for cursor in gone.into_iter().filter_map(|peer| self.others.remove(&peer)) {
+            let mut cursor = cursor;
             add(cursor.shown.map(|shown| shown.bounds(scale)));
+            add(cursor.carried.step(now, None, rack, view.window));
+            add(cursor.typing.drop_now(view.window));
             add(cursor.stroke(paper).bounds().map(|part| view.damage(part)));
         }
         for peer in &news {
             let Some(presence) = model.pointers.get(peer) else { continue };
             let cursor = self.others.entry(*peer).or_insert_with(|| {
                 let name = model.peers.get(peer).map_or("", |name| name);
-                Cursor::new(now, name, self.named.iter().find(|(known, _)| known == name).map_or(color_at((*peer).into()), |(_, color)| *color))
+                Cursor::new(now, name, hold::color_of(&self.named, name, (*peer).into()))
             });
             let was = cursor.presence.clone();
             cursor.take(now, presence);
+            if let Some((kind, at)) = hold::struck(presence.beat).filter(|_| presence.beat != was.beat).zip(presence.at) {
+                let spot = view.spot(at);
+                if matches!(kind, Struck::Letter | Struck::Bell) && view.has(spot.0, spot.1) { cursor.typing.strike(now, spot); }
+                self.strikes.push((kind, at));
+            }
             add(stroke(&was, paper).change(&cursor.stroke(paper)).map(|part| view.damage(part)));
         }
         let due = self.stepped.is_none_or(|last| now.duration_since(last) >= FRAME);
@@ -222,6 +269,9 @@ impl Cursors {
             (self.stepped, self.place) = (Some(now), Some(view.look()));
             for cursor in self.others.values_mut() {
                 if cursor.width.is_none() { cursor.width = Some(measure(&cursor.name)); }
+                let doing = cursor.doing(now, view);
+                add(cursor.carried.step(now, doing, rack, view.window));
+                add(cursor.typing.step(now, rack, view.window));
                 let next = cursor.show(now, view);
                 if next == cursor.shown { continue; }
                 for shown in [cursor.shown, next].into_iter().flatten() { add(Some(shown.bounds(scale))); }
@@ -252,11 +302,13 @@ impl Cursors {
 
     /// Draw the pointers over the drawing, and with `text` each name. `image` gives the pixels of the drawing right of a
     /// place and below it.
-    pub fn draw(&self, fb: &mut Surface, image: impl Fn(Point) -> Canvas, mut text: impl FnMut(&mut Surface, &str, i32, Clip, Color)) {
+    pub fn draw(&self, fb: &mut Surface, rack: &Rack, image: impl Fn(Point) -> Canvas, mut text: impl FnMut(&mut Surface, &str, i32, Clip, Color)) {
         if self.place.is_none() { return; }
         let s = self.scale;
+        // The names lie over everybody's tools.
+        for cursor in self.others.values() { cursor.carried.draw(fb, rack); cursor.typing.draw(fb, rack); }
         for cursor in self.others.values() {
-            let Some(Shown { tip: (x, y), level, ring, label, away }) = cursor.shown else { continue };
+            let Some(Shown { tip: (x, y), level, ring, label, away, tool }) = cursor.shown else { continue };
             let color = cursor.color;
             if let Some(way) = away {
                 draw_arrow(fb, (x, y), way, s, rgb(color));
@@ -275,7 +327,7 @@ impl Cursors {
                     libgfx::smooth::outline(fb, key, x - d / 2, y - d / 2, d, d, circles, faded(c));
                 }
             }
-            for (dx, dy, c) in [(-s, 0, [255; 3]), (s, 0, [255; 3]), (0, -s, [255; 3]), (0, s, [255; 3]), (0, 0, color)] {
+            for (dx, dy, c) in [(-s, 0, [255; 3]), (s, 0, [255; 3]), (0, -s, [255; 3]), (0, s, [255; 3]), (0, 0, color)].into_iter().filter(|_| !tool) {
                 let arrow = || vec![ARROW_OUTLINE.iter().map(|p| p.map(|v| v * s as f32)).collect()];
                 libgfx::smooth::outline(fb, KEY | s as u64, x + dx, y + dy, ARROW.0 * s, ARROW.1 * s, arrow, faded(c));
             }

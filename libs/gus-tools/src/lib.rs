@@ -1,0 +1,83 @@
+//! What a hand in Gus Kit holds, as pictures: the hand itself with its arm and its sleeve, a pencil and its rubber end,
+//! a brush, a bucket, and the bar of a typewriter. All of it is shapes and light, worked out for the screen it is for,
+//! and none of it a picture that somebody made. It needs no Breenix, so a host can look at it too (`tests/look.rs`).
+//!
+//! `make` takes some tens of milliseconds, so the program does that on a thread of its own and keeps what comes out.
+#![forbid(unsafe_code)]
+mod clay;
+mod gear;
+mod hand;
+mod sleeve;
+
+pub use clay::Picture;
+pub use gear::{Paint, LEANS, SWINGS, TIPS};
+use clay::V;
+use hand::{At, Pose};
+
+/// The edge of the view that an arm comes from. Both arms lie to the lower right of the hand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Side { Below, Right }
+impl Side {
+    /// How far one length of the sleeve goes, to the right and down, on a screen with `s` pixels to a unit.
+    pub fn step(self, s: i32) -> (i32, i32) { match self { Self::Below => (84 * s, 215 * s), Self::Right => (170 * s, 150 * s) } }
+}
+/// What a hand does. A pull goes from `Hovers` through `Closes` to `Holds`, on to `Pulls` and `Strains` the farther it goes, and over
+/// `Opens` and `Lets` back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Grasp { Hovers, Closes, Nears, Holds, Pulls, Strains, Opens, Lets, Points, Pushes }
+impl Grasp {
+    pub const ALL: [Self; 10] = [Self::Hovers, Self::Holds, Self::Closes, Self::Nears, Self::Pulls, Self::Strains, Self::Opens, Self::Lets, Self::Points, Self::Pushes];
+    fn pose(self) -> Pose {
+        const fn pose(fingers: [[f32; 4]; 4], thumb: [f32; 3], tip: [f32; 3], [roll, pitch, side]: [f32; 3], at: At) -> Pose { Pose { fingers, thumb, tip, roll, pitch, side, at } }
+        const HOVERS: Pose = pose([[20.0, -9.0, 26.0, 12.0], [22.0, -1.0, 30.0, 14.0], [27.0, 6.0, 33.0, 16.0], [30.0, 15.0, 36.0, 18.0]], [-0.74, 0.62, -0.25], [-20.0, -36.0, -12.0], [24.0, 22.0, -8.0], At::Grip);
+        const HOLDS: Pose = pose([[47.0, -1.0, 40.0, 17.0], [50.0, -2.0, 45.0, 19.0], [56.0, 0.0, 51.0, 22.0], [61.0, 3.0, 53.0, 24.0]], [-0.56, 0.78, -0.57], [-6.0, -7.0, -11.0], [31.0, 27.0, -5.0], At::Grip);
+        const STRAINS: Pose = pose([[57.0, 0.0, 48.0, 28.0], [59.0, -2.0, 54.0, 30.0], [64.0, -1.0, 60.0, 32.0], [69.0, 1.0, 62.0, 32.0]], [-0.52, 0.80, -0.60], [-6.0, -6.0, -11.0], [35.0, 22.0, 3.0], At::Grip);
+        const LETS: Pose = pose([[8.0, -13.0, 16.0, 8.0], [9.0, -2.0, 18.0, 10.0], [12.0, 9.0, 20.0, 12.0], [14.0, 21.0, 22.0, 14.0]], [-0.84, 0.52, -0.08], [-34.0, -50.0, -4.0], [18.0, 16.0, -6.0], At::Grip);
+        const POINTS: Pose = pose([[14.0, -4.0, 14.0, 8.0], [66.0, -1.0, 84.0, 46.0], [72.0, 2.0, 86.0, 48.0], [76.0, 5.0, 84.0, 46.0]], [-0.50, 0.80, -0.55], [14.0, -52.0, -26.0], [22.0, 4.0, -10.0], At::Index);
+        const PUSHES: Pose = pose([[4.0, -10.0, 8.0, 4.0], [4.0, -2.0, 8.0, 4.0], [5.0, 7.0, 9.0, 5.0], [6.0, 17.0, 10.0, 6.0]], [-0.86, 0.50, -0.05], [-40.0, -58.0, -2.0], [6.0, 4.0, 0.0], At::Middle);
+        match self {
+            Self::Hovers => HOVERS, Self::Closes => HOVERS.toward(&HOLDS, 0.4), Self::Nears => HOVERS.toward(&HOLDS, 0.75), Self::Holds => HOLDS,
+            Self::Pulls => HOLDS.toward(&STRAINS, 0.5), Self::Strains => STRAINS, Self::Opens => HOLDS.toward(&LETS, 0.55), Self::Lets => LETS, Self::Points => POINTS, Self::Pushes => PUSHES,
+        }
+    }
+}
+
+/// One picture. `lean` goes from `-LEANS` to `LEANS`, `tip` from 0 to `TIPS`, and `swing` from 0 to `SWINGS`.
+#[derive(Clone, Copy)]
+pub enum Piece<'a> {
+    Hand { grasp: Grasp, side: Side },
+    /// The cuff of a sleeve in a color, and one length of its cloth. Both begin at the hand's `wrist`, and the next length a `Side::step` on.
+    Cuff { color: [u8; 3], side: Side },
+    Cloth { color: [u8; 3], side: Side },
+    Pencil { lean: i32, lead: [u8; 3], lacquer: [u8; 3] },
+    Eraser { lean: i32, lacquer: [u8; 3] },
+    Brush { lean: i32, paint: Paint<'a>, lacquer: [u8; 3] },
+    Bucket { tip: i32, paint: Paint<'a> },
+    Typebar { swing: i32 },
+}
+/// A picture whose point of work is `picture.at`, and how far from that the wrist of a hand is.
+pub struct Made { pub picture: Picture, pub wrist: (i32, i32) }
+impl Piece<'_> {
+    /// Draw it for a screen with `s` pixels to a unit. A hand is as large as a small one that lies on the screen, and the
+    /// things are larger than they are, as from nearer.
+    pub fn make(&self, s: i32) -> Made {
+        let (own, near) = (1.1 * s as f32, 2.2 * s as f32);
+        let picture = match *self {
+            Self::Hand { grasp, side } => {
+                let step = side.step(s);
+                let way = V(step.0 as f32, step.1 as f32, 0.0).unit();
+                let (size, at) = match side { Side::Below => ((360 * s, 500 * s), (110 * s, 130 * s)), Side::Right => ((470 * s, 470 * s), (120 * s, 130 * s)) };
+                let (picture, wrist) = hand::picture(&grasp.pose(), way, own, size, at);
+                return Made { picture: picture.trimmed(), wrist };
+            }
+            Self::Cuff { color, side } => sleeve::cuff(color, side.step(s), own),
+            Self::Cloth { color, side } => sleeve::cloth(color, side.step(s), own),
+            Self::Pencil { lean, lead, lacquer } => gear::pencil(near, lean, lead, lacquer),
+            Self::Eraser { lean, lacquer } => gear::eraser(near, lean, lacquer),
+            Self::Brush { lean, paint, lacquer } => gear::brush(near, lean, paint, lacquer),
+            Self::Bucket { tip, paint } => gear::bucket(near, tip, paint),
+            Self::Typebar { swing } => gear::typebar(near, swing),
+        };
+        Made { picture, wrist: (0, 0) }
+    }
+}

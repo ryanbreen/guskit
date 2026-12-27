@@ -35,7 +35,7 @@ fn a_presence_reaches_the_others_unlogged_and_a_wrong_one_nobody() {
     let mut h = small();
     for conn in 1..=3 { join(&mut h, conn); }
     let thing = Id { peer: 0, local: 1 };
-    let presence = Presence { at: Some((3, 2)), tool: 1, width: 5, style: 0, paint: PLAIN, points: vec![(0, 0), (3, 2)], held: Some((thing, Change::Place { to: Area::new(-3, 1, 5, 5), shift: (0, 0) })) };
+    let presence = Presence { at: Some((3, 2)), tool: 1, width: 5, style: 0, paint: PLAIN, points: vec![(0, 0), (3, 2)], held: Some((thing, Change::Place { to: Area::new(-3, 1, 5, 5), shift: (0, 0) })), hold: 5, beat: 0 };
     let shown = |conn, peer, presence: &Presence| Output::Presence { conn, peer, data: encode(&Message::Presence { peer, presence: presence.clone() }).unwrap() };
     let seen = frame(1, Message::Seen { peer: 1 });
     // Whoever it says it is from, it is from its own connection.

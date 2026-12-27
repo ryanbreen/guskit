@@ -7,13 +7,13 @@
 #[path = "sounds/synth.rs"]
 mod synth;
 
-use super::{canvas::{brew, recipe::Knob, textures::Paint}, jiggle::OWN, layers, settings, App, Point, ERASER, FILL, PULL, REDO, SELECT, SIDEBAR, SOUNDS, TEXT, UNDO};
+use super::{canvas::{brew, recipe::Knob, textures::Paint}, hold::Struck, jiggle::OWN, layers, settings, App, Point, ERASER, FILL, PULL, REDO, SELECT, SIDEBAR, SOUNDS, TEXT, UNDO};
 use libbreenix::audio::Output;
 use libcollab::wire::{Change, Id};
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
-use synth::{Cue, Hand, Sound, Synth, STEP};
+use synth::{Cue, Hand, Key, Sound, Synth, STEP};
 
 /// How loud what somebody else does is, beside what this user does.
 const OTHERS: f32 = 0.35;
@@ -59,6 +59,9 @@ fn put(tool: usize, texture: Paint, size: f32, gain: f32, pan: f32) -> Option<Cu
         _ => Some(Cue::Lands { sound: of(texture), size, gain: gain * 0.7, pan }),
     }
 }
+
+/// What a key of the typewriter sounds like.
+fn key(kind: Struck) -> Key { match kind { Struck::Letter => Key::Letter, Struck::Space => Key::Space, Struck::Back => Key::Back, Struck::Return => Key::Return, Struck::Bell => Key::Bell } }
 
 /// Something that moves, as the window sees it now.
 struct Mover {
@@ -206,6 +209,7 @@ impl App {
     pub fn hear(&mut self) {
         let splashes = self.jiggle.splashes();
         let made = self.maker_sways();
+        let strikes = self.cursors.strikes();
         if !self.sounds.on { return; }
         let view = self.view;
         let aside = move |x: f32| aside(view.exact_spot((x, 0.0)).0 - view.window.x as f32, view.window.w as f32);
@@ -240,6 +244,7 @@ impl App {
             let then = Some(Cue::Lands { sound, size: body.size, gain, pan });
             movers.push(Mover { key, sound, at: body.at, size: 12.0 * (1.0 + 2.0 * body.wet), gain, travel: Some(body.way), then, held: body.held.is_some() });
         }
+        for (kind, at) in strikes { self.sounds.play(Cue::Strikes { key: key(kind), gain: OTHERS, pan: aside(at.0 as f32) }); }
         for (owner, at) in splashes { self.sounds.play(Cue::Splash { gain: if owner == OWN { 1.0 } else { OTHERS }, pan: aside(at.0 as f32) }); }
         self.sounds.look(movers, view.middle().1 as f32 / 100.0, aside);
     }
@@ -253,6 +258,8 @@ impl App {
         let then = Some(Cue::Lands { sound, size: extent, gain: gain * 0.6, pan: aside(at[0]) });
         Some(Mover { key: 2 << 32 | u64::from(owner), sound, at, size: (extent / 8.0).clamp(4.0, 40.0), gain, travel: None, then, held: true })
     }
+    /// A key of this user's typewriter struck.
+    pub fn hear_strike(&mut self, kind: Struck, gain: f32) { self.sounds.play(Cue::Strikes { key: key(kind), gain, pan: 0.0 }); }
     /// What this user drew is on the drawing now.
     pub fn hear_put(&mut self) {
         if let Some(cue) = put(self.tool, self.paint(), 60.0, 1.0, 0.0) { self.sounds.play(cue); }

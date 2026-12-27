@@ -10,7 +10,7 @@ description = "A drawing app for Breenix"
 
 # The oldest Breenix commit that has what Gus Kit uses. `bdev sync-userland` stops at an older machine.
 [package.metadata]
-breenix = "9a4de8fe9c446a632b0d4defd8138e16dbe4ddf5"
+breenix = "af4a388514dc13ecc8861327d75439c14850cc2c"
 
 [workspace]
 
@@ -29,6 +29,7 @@ path = "src/collab_lan_join.rs"
 
 [dependencies]
 gus-image = { path = "../libs/gus-image" }
+gus-tools = { path = "../libs/gus-tools" }
 libcollab = { path = "../libs/libcollab" }
 bgl = { path = "../../libs/bgl" }
 breengel = { path = "../../libs/breengel" }
@@ -50,6 +51,9 @@ lto = "thin"
 opt-level = "z"
 
 [profile.release.package.gus-image]
+opt-level = 3
+
+[profile.release.package.gus-tools]
 opt-level = 3
 
 [profile.release.package.libimg]

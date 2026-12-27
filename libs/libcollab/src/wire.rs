@@ -199,11 +199,17 @@ pub struct Presence {
     pub points: Vec<Point>,
     /// The thing in hand, and how it is now.
     pub held: Option<(Id, Change)>,
+    /// What the hand is seen with, by a number that the program gives it: 0 is the plain pointer, and so is one that the
+    /// receiver does not know.
+    pub hold: u8,
+    /// What the hand did last that is over at once, as a key that strikes: its kind in the upper three bits, and a
+    /// number in the others that is another one each time.
+    pub beat: u8,
 }
 impl Default for Presence {
     /// Nobody there, with nothing in hand.
     fn default() -> Self {
-        Self { at: None, tool: 0, width: 1, style: 0, paint: Paint { texture: 0, color: [0; 3] }, points: Vec::new(), held: None }
+        Self { at: None, tool: 0, width: 1, style: 0, paint: Paint { texture: 0, color: [0; 3] }, points: Vec::new(), held: None, hold: 0, beat: 0 }
     }
 }
 
@@ -539,7 +545,7 @@ fn put_message(v: &Message, b: &mut Vec<u8>) -> u8 {
         Message::Bye => 12,
         Message::Presence { peer, presence: p } => {
             b.push(*peer);
-            b.extend_from_slice(&[u8::from(p.at.is_some()) | u8::from(p.held.is_some()) << 1, p.tool, p.width, p.style]);
+            b.extend_from_slice(&[u8::from(p.at.is_some()) | u8::from(p.held.is_some()) << 1, p.tool, p.width, p.style, p.hold, p.beat]);
             put_paint(p.paint, b);
             if let Some(at) = p.at { put_point(at, b); }
             put_points(&p.points, b);
@@ -722,13 +728,13 @@ fn get_drawop(r: &mut Reader<'_>) -> Result<DrawOp, DecodeError> {
     })
 }
 fn get_presence(r: &mut Reader<'_>) -> Result<Presence, DecodeError> {
-    let [has, tool, width, style] = r.array()?;
+    let [has, tool, width, style, hold, beat] = r.array()?;
     if has > 3 { return Err(DecodeError::BadValue); }
     let paint = r.paint()?;
     let at = if has & 1 != 0 { Some(r.point()?) } else { None };
     let points = r.points(MAX_POINTS)?;
     let held = if has & 2 != 0 { Some((r.id()?, r.change()?)) } else { None };
-    Ok(Presence { at, tool, width, style, paint, points, held })
+    Ok(Presence { at, tool, width, style, paint, points, held, hold, beat })
 }
 fn get_message(tag: u8, r: &mut Reader<'_>) -> Result<Message, DecodeError> {
     Ok(match tag {

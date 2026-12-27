@@ -185,7 +185,7 @@ the paper, and one that takes more is not laid down. The largest window's takes 
 Who joins begins where the host looks at that moment, at the host's zoom. From then on each person looks where they like
 ([The endless canvas](guskit-canvas.md)), and the size of one window means nothing to another.
 
-Both sides need the same version of the session protocol, which is 13
+Both sides need the same version of the session protocol, which is 14
 (`libs/libcollab/src/host.rs`). When one of them is older, the join is refused
 and the joining Gus Kit says which side needs the newer one.
 
@@ -227,17 +227,22 @@ does, and again once a minute while they go on, by the name they joined with and
 ## Where the others point
 
 Over the image you see a pointer for everybody else in the session, in that
-person's color and with their name beside it. Somebody whose tool draws a line of
+person's color and with their name beside it. When a tool is in their hand, you see
+[that](guskit-tools.md) in place of the pointer: a hand in a sleeve of their color that pulls, a brush, or
+a bucket. It moves on evenly between two messages. Where they write a text, the letters strike. Somebody whose tool draws a line of
 5 pixels or more also has a ring as large as what it paints. A stroke or a shape
 shows while it is drawn, a polygon from its first corner on, and the finished one
 takes its place. A fill shows once it is done.
-A pointer that rests for three seconds fades, as does one that leaves the
+A pointer that rests for three seconds fades, unless its hand holds something, as does one that leaves the
 image, and it goes at once when its person leaves the session.
 
 A pointer shows only while both of you look at the same drawing. Whoever goes to another tab takes it along.
 
 Everything stands at its true place on the drawing, whatever each person's view and zoom are. Somebody who is at work
 outside your view shows as a small arrow at the edge, with the name. A click on it goes there.
+
+A message says what is in the hand with one byte, and with another what a key struck last. A number that your Gus Kit does not know
+is the plain pointer.
 
 None of this is part of the drawing: it is not in the session's log, not saved,
 not undone, and not sent to somebody who joins later. Each Gus Kit sends at most

@@ -47,9 +47,11 @@ impl App {
         let stroke = self.drawing().and_then(|points| self.stroke_of(points).bounds()).map(|r| view.damage(r));
         // A polygon's corners have marks round them, and a text has a frame.
         let marks = self.polygon.iter().flat_map(|p| p.points()).map(|&p| { let ((x, y), r) = (view.spot(p), (MARK + 1) * s); Clip::new(x - r, y - r, 2 * r + 1, 2 * r + 1) });
-        let text = self.text.as_ref().map(|text| view.damage(text.bounds(view.units(PAD + 2))));
+        let text = self.text_bounds();
         stroke.into_iter().chain(marks).chain(text).reduce(union).map(|r| overlap(r, view.window)).filter(|r| !r.is_empty())
     }
+    /// The part of the window that the text that is being written takes, with its frame.
+    pub(super) fn text_bounds(&self) -> Option<Clip> { self.text.as_ref().map(|text| self.view.damage(text.bounds(self.view.units(PAD + 2)))) }
     pub(super) fn stroke_points(&self) -> usize { self.stroke.as_ref().map_or(0, Vec::len) }
     /// What a stroke that had `from` points and only went on since then changed in the window: `None` for
     /// a shape, which changes as a whole.
@@ -116,6 +118,8 @@ impl App {
         for r in text.selected() { let r = overlap(view.part(r), view.window); if !r.is_empty() { shapes::shade(fb, r.x, r.y, r.w, r.h, accent, 96); } }
         // Each line lies between two white ones, to show on any color.
         let f = view.part(text.frame(view.units(PAD)));
+        // It gives a little when a letter lands.
+        let f = Clip { y: f.y + self.hold.jolt() * view.scale, ..f };
         let white = Color::rgb(255, 255, 255);
         for (by, color) in [(s, white), (-s, white), (0, accent)] {
             let r = Clip::new(f.x - by, f.y - by, f.w + 2 * by, f.h + 2 * by);
@@ -359,7 +363,9 @@ pub(super) fn render(fb: &mut Surface, app: &mut App, menu: &MenuBar, font: &mut
     app.draw_filter_sign(fb, theme);
     let seen_now = app.seen(app.canvas());
     let under = |(x, y): Point| seen_now.part_from(app.view.texels(Clip::new(app.view.spot((x, y)).0, app.view.spot((x, y)).1, 32 * s, 32 * s)), app.view.level());
-    app.cursors.draw(fb, under, |fb, name, x, row, color| { draw_label(fb, font.as_mut(), LABEL_SIZE, name, x, row, color); });
+    app.cursors.draw(fb, &app.hold.rack, under, |fb, name, x, row, color| { draw_label(fb, font.as_mut(), LABEL_SIZE, name, x, row, color); });
+    app.hold.typing.draw(fb, &app.hold.rack);
+    app.hold.own.draw(fb, &app.hold.rack);
     fb.pop_clip();
     let r = Rect::new(l.view.x, l.view.y - line, l.view.w, line);
     shapes::fill_rect(fb, r.x, r.y, r.w, r.h, edge);

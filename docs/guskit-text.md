@@ -9,6 +9,10 @@ typing. Return, the arrow keys, Home, End, Backspace, Shift with the arrows, a d
 cut, and paste work as in the desktop's text fields. A drag from inside the frame moves the text. A line goes on
 below once it is as long as the window was wide when the text was begun.
 
+Each letter lands as on a typewriter: its bar strikes the paper and falls back within a tenth of a second, the frame gives a
+little, and it is [heard](guskit-sounds.md). A bell rings when a line nears its end, and Return brings the carriage back. The
+letters never wait for any of it. Typing, a paste, and a key that is held are as quick as without.
+
 **Letters**, which takes the place of Size while Text is chosen, has twelve fonts, each name written in its own,
 and eight sizes from 16 to 240 pixels. The current color and texture apply, so letters can be brick, or lava that
 moves.
@@ -35,7 +39,7 @@ it stays open to be made smaller or given up, and until then no save, no close, 
 The receiver checks everything before it draws: the runs must fill exactly the area, and the texture must be a known one. Anything else ends the connection and changes nothing.
 
 The others see a text
-once it is done, not while it is written. The host puts it in its place among what the others draw. A save before
+once it is done. While it is written they see your pointer where the letters land, with the bar that strikes. The host puts it in its place among what the others draw. A save before
 the host's answer has the text too. An Undo takes the letters out of the session's log, so texts that were tried
 and taken back leave next to nothing there.
 

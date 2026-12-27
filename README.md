@@ -23,6 +23,8 @@ New from Template, with a page for coloring in at the end.
 - Anything can be made of slime, lava, wood, and other things, not only of a color.
   [Textures](docs/guskit-textures.md) · [Pulling slime](docs/guskit-jiggle.md) ·
   [Sounds](docs/guskit-sounds.md)
+- You see and hear the tool in your hand: a hand that grabs the slime, a pencil that rubs out,
+  a bucket that pours, and a typewriter for text. [The tool in your hand](docs/guskit-tools.md)
 - You can make your own slime: choose its colors, how it flows, how squishy it is, and what it
   sounds like, or draw a tile. [Make your own](docs/guskit-own-textures.md)
 - What you drew stays a thing that you can pick up, move, and make bigger, and so does text.
@@ -78,6 +80,7 @@ itself are in Breenix, in its `gui-apps` suite.
 | `src/` | The app's own drawings, files, and sounds, as a library that builds without Breenix |
 | `libs/libcollab/` | What members of a shared canvas say to each other |
 | `libs/gus-image/` | PNG and BMP files |
+| `libs/gus-tools/` | The pictures of the tools in your hand |
 | `docs/` | How each part works |
 | `tests/` | Tests that need no Breenix |
 
