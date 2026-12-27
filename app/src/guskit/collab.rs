@@ -1,5 +1,5 @@
 //! Gus Kit's sequenced canvas and bounded session driver.
-use super::{canvas::{shape::{self, Style}, textures::{edge, Paint}, History, Point}, scene::Drawing};
+use super::{canvas::{brew, shape::{self, Style}, textures::{edge, Paint}, History, Point}, scene::Drawing};
 use libcollab::{
     host::{Event, HostCore, Output, VERSION},
     peer::{PeerCore, Response},
@@ -47,6 +47,8 @@ pub struct Model {
     pub sight: Sight,
     /// How many bytes of the host's drawing come.
     bytes: u32,
+    /// What textures that people made others have changed them to, until the app takes it: the last few.
+    pub swapped: Vec<Paint>,
 }
 impl Model {
     fn new(role: &'static str, name: &str, canvas: Drawing) -> Self {
@@ -73,6 +75,7 @@ impl Model {
             changes: 0,
             ahead: OnceCell::new(),
             bytes: 0,
+            swapped: Vec::new(),
         }
     }
     fn receive(&mut self, msg: Message) -> Result<(), &'static str> {
@@ -144,6 +147,7 @@ impl Model {
             while self.marks.back().is_some_and(|mark| mark.0 > first) { self.marks.pop_back(); }
             self.canvas = self.drawn(self.peer.log(), self.peer.live(), first).ok_or("protocol")?;
         } else if let Some((id, op)) = apply {
+            if let DrawOp::Swap { to, .. } = &op { if Some(id.peer) != self.id && self.swapped.len() < 16 { self.swapped.push((*to).into()); } }
             self.canvas.act(id, &op);
             let done = self.peer.log().len();
             if done.is_multiple_of(STEP) {
@@ -253,6 +257,15 @@ pub fn whole(drawing: &Drawing) -> Vec<DrawOp> {
     let rest = |part: u32| if part as usize != last { Rest::More } else { Rest::Paper };
     parts.zip(0..).map(|(bytes, part)| DrawOp::Put { gesture: 0, part, rest: rest(part), bytes: bytes.into() }).collect()
 }
+/// What an operation paints with.
+fn paints(op: &DrawOp) -> Vec<Paint> {
+    let look = |look: &Look| look.line.into_iter().chain(look.inside).chain(look.edge.map(|(_, paint)| paint)).map(Paint::from).collect();
+    match op {
+        DrawOp::Stroke { look: of, .. } | DrawOp::Shape { look: of, .. } | DrawOp::Change { change: wire::Change::Look(of), .. } => look(of),
+        DrawOp::Fill { paint, .. } | DrawOp::Letters { paint, .. } | DrawOp::Swap { to: paint, .. } => vec![(*paint).into()],
+        _ => Vec::new(),
+    }
+}
 /// The operations of a finished gesture: one, unless a stroke has more points than an operation carries. The session
 /// gives them their gesture.
 pub fn stroke(tool: usize, width: i32, style: Style, paint: Paint, points: &[Point]) -> Vec<DrawOp> {
@@ -288,6 +301,8 @@ pub struct Core {
     pub closing: BTreeSet<u32>,
     /// What this user last showed the host.
     shown: Presence,
+    /// The textures that people made of which this side told the others.
+    told: BTreeSet<(u8, [u8; 3])>,
 }
 impl Core {
     pub fn host(name: &str, mut canvas: Drawing) -> Self {
@@ -305,6 +320,7 @@ impl Core {
             arrived: 0,
             closing: BTreeSet::new(),
             shown: Presence::default(),
+            told: BTreeSet::new(),
         };
         core.model
             .receive(Message::SyncChunk {
@@ -335,6 +351,7 @@ impl Core {
             arrived: 0,
             closing: BTreeSet::new(),
             shown: Presence::default(),
+            told: BTreeSet::new(),
         }
     }
     pub fn connect(&mut self, conn: u32) {
@@ -344,8 +361,16 @@ impl Core {
         }
     }
     pub fn submit_stroke(&mut self, ops: Vec<DrawOp>) {
+        for op in &ops { for paint in paints(op) { self.tell_of(paint); } }
         let gesture = self.model.submitted.len() as u32 + 1;
         for op in ops { self.submit(op.of(gesture)); }
+    }
+    /// Tell the others what the paint of a texture that somebody made stands for, once.
+    fn tell_of(&mut self, paint: Paint) {
+        if self.model.state == "disconnected" || !paint.is_own() || self.told.contains(&(paint.texture, paint.color)) { return; }
+        let Some(recipe) = brew::recipe(paint) else { return };
+        self.told.insert((paint.texture, paint.color));
+        self.submit(DrawOp::Texture { paint: paint.into(), bytes: recipe.to_bytes().into() });
     }
     /// This side leaves: a host's guests hear that the drawing is closed, and a guest's host that the guest is gone.
     pub fn leave(&mut self) {
@@ -377,6 +402,7 @@ impl Core {
         history
     }
     pub fn submit(&mut self, op: DrawOp) -> u32 {
+        for paint in paints(&op) { self.tell_of(paint); }
         let id = self.model.peer.submit(op.clone());
         self.model.submitted.push(id);
         self.model.ahead.take();
@@ -408,6 +434,7 @@ impl Core {
     /// Tell the others where this user points and what is being drawn. It goes when the network
     /// takes it, unless a newer one is there by then.
     pub fn show(&mut self, presence: Presence) {
+        if self.host.is_some() || self.model.state == "connected" { self.tell_of(presence.paint.into()); }
         if let Some(host) = &self.host {
             let out = host.presence(presence);
             self.outputs(out);

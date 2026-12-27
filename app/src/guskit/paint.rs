@@ -9,17 +9,18 @@
 //! The drawing itself is on the screen that `super::screen` keeps. What is being drawn goes over it there, and the marks,
 //! the pointers, and the arrows over that, in the window's own pixels, as large at every zoom.
 use super::{
-    canvas::{materials, shape::Style, textures::{Paint, TEXTURES}}, chrome, cursors::{overlap, LABEL_SIZE}, draw_label, libgfx, living::{self, Fills, Kind},
-    jiggle::OWN, layout::{LINES, SIZES}, node, panel::{Chosen, Well}, scene::Thing, select, shapes, stroke::Stroke, union, view::{View, BLOCK}, App, CachedFont, Clip, Color, MenuBar, Point, Rect, Surface, Theme,
+    canvas::{brew, materials, shape::Style, textures::Paint}, chrome, cursors::{overlap, LABEL_SIZE}, draw_label, libgfx, living::{self, Fills, Kind},
+    jiggle::OWN, layout::{LINES, SIZES}, node, panel::{self, Chosen, Well}, scene::Thing, select, shapes, stroke::Stroke, union, view::{View, BLOCK}, App, CachedFont, Clip, Color, MenuBar, Point, Rect, Surface, Theme,
     text::{Face, PAD}, ttf_font::{draw_text, text_width}, ERASER,
 };
 
+use super::maker::Maker;
 use libcollab::wire::Area;
 
 impl App {
     pub(super) fn color(&self) -> [u8; 3] { self.selected_color.unwrap_or_else(|| node::hsv_to_rgb(self.hue, self.sat, self.val)) }
     /// What the tools paint with now.
-    pub(super) fn paint(&self) -> Paint { Paint { texture: self.texture, color: self.color() } }
+    pub(super) fn paint(&self) -> Paint { let color = if brew::is_own(self.texture) { self.key } else { self.color() }; Paint { texture: self.texture, color } }
     /// The tool in use, how wide its line is, and the style of its shapes. A texture shows on a line of
     /// some width alone, so a thinner one is as wide as the smallest size, and until somebody chooses a
     /// style, a shape is an outline in a plain color and filled with a texture.
@@ -134,11 +135,16 @@ impl App {
     /// progress, and among the open textures.
     pub(super) fn moving(&self) -> Vec<Clip> {
         let strokes = self.strokes().filter(|s| kind(s.paint).is_some()).filter_map(|s| s.bounds()).map(|r| self.view.damage(r));
-        let swatches = self.panel.shows(Well::Texture).then(|| (0..TEXTURES.len()).filter(|&i| kind(self.swatch(i)).is_some()).map(|i| clip(self.layout.textures[i])));
+        if let Some(maker) = &self.maker { return maker.moving().to_vec(); }
+        let swatches = self.panel.shows(Well::Texture).then(|| self.swatches().filter(|(_, paint, _)| kind(*paint).is_some()).map(|(_, _, r)| clip(r)));
         self.screen.moving().iter().copied().chain(strokes).chain(swatches.into_iter().flatten()).filter(|r| !r.is_empty()).collect()
     }
-    /// A texture's swatch: the texture in the color chosen.
-    fn swatch(&self, i: usize) -> Paint { Paint { texture: i as u8, color: self.color() } }
+    /// The swatches among the open textures, with their numbers and their places: the built-in ones, in the color chosen, and those on this page that
+    /// people made.
+    fn swatches(&self) -> impl Iterator<Item = (usize, Paint, Rect)> + '_ {
+        let own = self.panel.own().iter().map(|(paint, _)| *paint).zip(self.layout.own).enumerate().map(|(i, (paint, r))| (panel::OWN + i, paint, r));
+        self.layout.textures.into_iter().enumerate().map(|(i, r)| (i, Paint { texture: i as u8, color: self.color() }, r)).chain(own)
+    }
     /// Have the pictures ready that this frame copies: of what moves on the drawing, and of what the strokes in progress
     /// and the open textures paint with; and the shapes in progress themselves.
     fn prepare(&mut self) -> Result<(), String> {
@@ -151,8 +157,8 @@ impl App {
         // and stands still, is as large.
         let (well, swatch) = (self.layout.texture_well, self.layout.textures[0]);
         let swatch = Clip::new(0, 0, well.w.max(swatch.w) / s + 1, well.h.max(swatch.h) / s + 1);
-        let shown = if self.panel.shows(Well::Texture) { 0..TEXTURES.len() } else { 0..0 };
-        let swatches: Vec<Kind> = shown.filter_map(|i| kind(self.swatch(i))).chain(kind(self.paint())).collect();
+        let shown = self.panel.shows(Well::Texture).then(|| self.swatches()).into_iter().flatten();
+        let swatches: Vec<Kind> = shown.filter_map(|(_, paint, _)| kind(paint)).chain(kind(self.paint())).collect();
         let all: Vec<Kind> = self.screen.kinds().chain(self.jiggle.kinds()).chain(strokes.iter().map(|(kind, _)| *kind)).chain(swatches.iter().copied()).collect();
         self.living.keep(&all, self.view.moves());
         self.screen.prepare(&mut self.living, &self.view, |kind| self.slosh.flows(kind, level))?;
@@ -171,10 +177,10 @@ const MARK: i32 = 7;
 /// The kind of a paint that moves.
 pub(super) fn kind(paint: Paint) -> Option<Kind> {
     let material = paint.material();
-    (material != 0).then(|| (material, materials::base(material, paint.color), (0, 0)))
+    (material != 0).then(|| (material, materials::dye(material, paint.color), (0, 0)))
 }
 /// The color that a texture's swatch lies on, which its smooth corners show.
-fn ground(paint: Paint) -> [u8; 3] { kind(paint).map_or(paint.color, |(_, base, _)| base) }
+fn ground(paint: Paint) -> [u8; 3] { if paint.material() == 0 { paint.color } else { paint.color() } }
 /// A rectangle with round corners that shows a texture, pixel for pixel as the image would.
 fn textured(fb: &mut Surface, app: &App, r: Rect, radius: i32, paint: Paint, s: i32) {
     if paint.texture == 0 { return; }
@@ -251,6 +257,10 @@ pub(super) fn render(fb: &mut Surface, app: &mut App, menu: &MenuBar, font: &mut
         app.palette = Some((app.hue, palette));
     }
     app.prepare()?;
+    // The maker lies over all of it, so it is out of the app while the rest is drawn.
+    let mut maker = app.maker.take();
+    let ready = maker.as_mut().map_or(Ok(()), |maker| maker.prepare(theme));
+    if let Err(why) = ready { app.maker = maker; return Err(why); }
     let color = app.color();
     // The palette's controls change only with a choice: retain them, as the picker is, so a
     // frame copies them once rather than drawing each button again.
@@ -294,6 +304,9 @@ pub(super) fn render(fb: &mut Surface, app: &mut App, menu: &MenuBar, font: &mut
     let mut screen = std::mem::take(&mut app.screen);
     fb.batch(|fb| for damage in frames {
     if let Some(damage) = damage { fb.push_clip(damage); }
+    // What moves in the maker changes nothing round it.
+    let inside = |maker: &&mut Maker| maker.is_retained() && damage.is_some_and(|d| { let p = maker.stage(); d.x >= p.x && d.y >= p.y && d.x + d.w <= p.x + p.w && d.y + d.h <= p.y + p.h });
+    if let Some(maker) = maker.as_mut().filter(inside) { maker.draw_stage(fb, damage, accent); fb.pop_clip(); continue; }
     let seen = |r: Rect| damage.is_none_or(|d| !overlap(clip(r), d).is_empty());
     // The image sits on the chrome's empty-content backdrop; the palette continues the title bar.
     fb.clear(rgb(look.empty_content));
@@ -337,10 +350,12 @@ pub(super) fn render(fb: &mut Surface, app: &mut App, menu: &MenuBar, font: &mut
         fill(fb, inner.inset(line));
     };
     if app.panel.shows(Well::Texture) {
-        for (i, r) in l.textures.into_iter().enumerate().filter(|(_, r)| seen(*r)) {
-            let paint = app.swatch(i);
-            swatch(fb, r, ground(paint), (i == usize::from(app.texture), app.panel.over() == Some(i)), &|fb, r| textured(fb, app, r, small - line, paint, s));
+        let over = app.panel.over();
+        for (i, paint, r) in app.swatches().filter(|(_, _, r)| seen(*r)) {
+            let chosen = if i < panel::OWN { i == usize::from(app.texture) } else { paint == app.paint() };
+            swatch(fb, r, ground(paint), (chosen, over == Some(i)), &|fb, r| textured(fb, app, r, small - line, paint, s));
         }
+        app.draw_list(fb, font.as_mut(), theme, quiet, &seen);
     }
     if app.panel.shows(Well::Letters) {
         let marks = |i: usize, chosen: usize, r: Rect| (i == chosen, r, app.panel.over());
@@ -383,10 +398,11 @@ pub(super) fn render(fb: &mut Surface, app: &mut App, menu: &MenuBar, font: &mut
     app.draw_tooltip(fb, theme);
     menu.draw(fb, theme);
     if let Some(picker) = &app.picker { picker.draw(fb, theme); }
+    if let Some(maker) = &mut maker { maker.draw(fb, damage, accent, theme); }
     app.draw_modal(fb, theme);
     if damage.is_some() { fb.pop_clip(); }
     });
-    app.screen = screen;
+    (app.screen, app.maker) = (screen, maker);
     app.select.marked = app.marks_bounds();
     Ok(())
 }

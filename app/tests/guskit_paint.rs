@@ -300,6 +300,19 @@ mod slosh {
         pub fn draw(&self, _: &mut Surface, _: Kind, _: &[Clip], _: Point) -> bool { false }
     }
 }
+/// Nobody makes a texture.
+mod maker {
+    use super::{Clip, Color, Surface, Theme};
+    pub struct Maker;
+    impl Maker {
+        pub fn moving(&self) -> &[Clip] { &[] }
+        pub fn prepare(&mut self, _: &Theme) -> Result<(), String> { Ok(()) }
+        pub fn is_retained(&self) -> bool { false }
+        pub fn stage(&self) -> Clip { unreachable!() }
+        pub fn draw_stage(&mut self, _: &mut Surface, _: Option<Clip>, _: Color) {}
+        pub fn draw(&mut self, _: &mut Surface, _: Option<Clip>, _: Color, _: &Theme) {}
+    }
+}
 fn draw_label(
     _: &mut Surface,
     _: Option<&mut CachedFont>,
@@ -353,6 +366,8 @@ struct App {
     select: select::Select,
     hands: Vec<(Id, Thing)>,
     texture: u8,
+    key: [u8; 3],
+    maker: Option<maker::Maker>,
     living: living::Living,
     jiggle: jiggle::Jiggle,
     slosh: slosh::Slosh,
@@ -394,6 +409,8 @@ impl App {
             select: select::Select::default(),
             hands: Vec::new(),
             texture: 0,
+            key: [0; 3],
+            maker: None,
             living: living::Living::default(),
             jiggle: jiggle::Jiggle::default(),
             slosh: slosh::Slosh,
@@ -430,6 +447,7 @@ impl App {
     fn draw_way_back(&self, _: &mut Surface, _: Color) {}
     fn draw_controls(&self, _: &mut Surface, _: &Theme) {}
     fn draw_popover(&self, _: &mut Surface, _: &Theme) {}
+    fn draw_list(&self, _: &mut Surface, _: Option<&mut CachedFont>, _: &Theme, _: Color, _: &dyn Fn(Rect) -> bool) {}
     fn draw_people(&self, _: &mut Surface, _: &Theme) {}
     fn draw_tooltip(&self, _: &mut Surface, _: &Theme) {}
 }
@@ -997,8 +1015,8 @@ fn only_what_moves_asks_for_frames_and_each_shows_all_of_it() {
         let mut expected = vec![Color::WHITE; WIDTH * HEIGHT];
         image.each_run(None, |run| expected[run.y * WIDTH + run.x..][..run.width].fill(Color::rgb(run.color[0], run.color[1], run.color[2])));
         for (number, color) in [(1, None), (2, Some(slime.color))] {
-            let material = canvas::materials::of(number).unwrap();
-            let mut look = material.moment(app.living.frame());
+            let material = canvas::materials::of(number, [0; 3]).unwrap();
+            let mut look = material.clone().moment(app.living.frame());
             let mut pieces = 0;
             image.living_runs(|run| if run.material == number {
                 pieces += 1;

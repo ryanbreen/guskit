@@ -18,6 +18,8 @@ pub type Paper<'a> = &'a dyn Fn(Clip) -> Canvas;
 #[derive(PartialEq)]
 pub struct Piece {
     pub material: u8,
+    /// The color of the place where it was found, which for a texture that somebody made says which one it is.
+    pub color: [u8; 3],
     /// The part of the image it takes.
     pub area: Clip,
     /// Whether each pixel of `area` goes with it: its own, and what lies enclosed in it, like the
@@ -48,6 +50,7 @@ impl Piece {
             .filter(|&(_, x, y)| x >= 0 && y >= 0 && (x as usize) < w && (y as usize) < h && materials[y as usize * w + x as usize] != 0)
             .min().map(|(_, x, y)| (x as usize, y as usize))?;
         let material = materials[y * w + x];
+        let color = canvas.color(x, y);
 
         // The pixels that touch, corners too.
         let mut mine = vec![false; w * h];
@@ -91,7 +94,7 @@ impl Piece {
         let others = rows(&|i| (cells[i] && materials[(top + i / aw) * w + left + i % aw] != material).then_some((0, [0; 3], (0, 0)))).into_iter().flat_map(|(_, parts)| parts).collect();
         let round = surroundings(canvas, area, &cells, paper);
         let under = rows(&|i| cells[i].then(|| round[i]));
-        Some(Self { material, area, cells, counts, parts, others, under })
+        Some(Self { material, color, area, cells, counts, parts, others, under })
     }
     /// How many of its pixels lie in a part of the image.
     pub fn count(&self, r: Clip) -> u32 {

@@ -3,7 +3,7 @@
 Gus Kit never loses a drawing to a save, a new drawing, or a closed window.
 
 A drawing is saved as a file of its own, `cat.gus`. It has all of the drawing: the paper, every shape, text, and picture in its
-order, the textures, and where you looked. No size of a picture limits it, and it opens again as it was. [The format of a .gus
+order, the textures, those that people made too, and where you looked. No size of a picture limits it, and it opens again as it was. [The format of a .gus
 file](guskit-format.md) describes it byte by byte. A PNG is a picture of a drawing for other programs, and Gus Kit exports one when
 you ask for it.
 

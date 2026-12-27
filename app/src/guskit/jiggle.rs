@@ -8,7 +8,7 @@
 //! none, nothing here has a time at which it is due.
 //!
 //! All of it happens on a part of the drawing round the view (`Scope`), by the texels that the view shows it by.
-use super::{bend::Bend, canvas::{materials::{self, Bubble, LAVA}, Canvas}, cursors::overlap, lattice::{Field, Grid, Lattice, Stir, STEP}, libgfx, living::{Fills, Kind, Living}, piece::{Paper, Piece}, relief::Relief, screen::moving_parts, shapes, union, view::View, Clip, Color, Drawing, Point, Surface};
+use super::{bend::Bend, canvas::{materials::{self, Bubble, LAVA}, textures::Paint, Canvas}, cursors::overlap, lattice::{Field, Grid, Lattice, Stir, Stuff, STEP}, libgfx, living::{Fills, Kind, Living}, piece::{Paper, Piece}, relief::Relief, screen::moving_parts, shapes, union, view::View, Clip, Color, Drawing, Point, Surface};
 use libcollab::wire::Area;
 use std::time::{Duration, Instant};
 
@@ -30,10 +30,13 @@ pub struct Pull { pub owner: u8, pub press: Point, pub at: Point }
 /// The user's own number: the others' are the session's.
 pub const OWN: u8 = u8::MAX;
 
-/// A piece that somebody holds or that flows, as it is heard: which one it is, who holds it, where it is, how far what
+/// A piece that somebody holds or that flows, as it is heard: which one it is, a paint that leaves such a one, who holds it, where it is, how far what
 /// moves in it has come so far, its size across, how much it is pushed together, and how hard it ran up against its sides
 /// since the last look.
-pub struct Sway { pub id: u32, pub lava: bool, pub held: Option<u8>, pub at: [f32; 2], pub way: f32, pub size: f32, pub wet: f32, pub slaps: Vec<f32> }
+pub struct Sway { pub id: u32, pub paint: Paint, pub held: Option<u8>, pub at: [f32; 2], pub way: f32, pub size: f32, pub wet: f32, pub slaps: Vec<f32> }
+
+/// A paint that leaves such a material.
+pub fn paint_of(material: u8, color: [u8; 3]) -> Paint { Paint::moving(material, color).unwrap_or(Paint::plain(color)) }
 
 struct Body {
     id: u32,
@@ -48,7 +51,7 @@ impl Body {
     fn new(canvas: &Canvas, at: Point, id: u32, paper: Paper) -> Option<Self> {
         let piece = Piece::at(canvas, at, paper)?;
         let (area, size) = (piece.area, piece.size() as f32);
-        let mut lattice = Lattice::new(piece.material == LAVA, Grid::over(area, size), size, false, |r| piece.count(r) as f32);
+        let mut lattice = Lattice::new(Stuff::of(piece.material, piece.color), Grid::over(area, size), size, false, |r| piece.count(r) as f32);
         // Where the scope ends the piece goes on.
         let ((w, h), near) = (canvas.dimensions(), lattice.step);
         let cut = [area.x == 0, area.y == 0, area.x + area.w == w as i32, area.y + area.h == h as i32];
@@ -293,7 +296,7 @@ impl Jiggle {
             let (area, off) = (body.piece.area, body.lattice.stir().1);
             let hands = || body.lattice.hands.iter().map(|hand| hand.owner);
             Sway {
-                id: body.id, lava: body.piece.material == LAVA, held: hands().find(|o| *o == OWN).or_else(|| hands().next()),
+                id: body.id, paint: paint_of(body.piece.material, body.piece.color), held: hands().find(|o| *o == OWN).or_else(|| hands().next()),
                 at: { let at = [area.x as f32 + area.w as f32 / 2.0 + off[0], area.y as f32 + area.h as f32 / 2.0 + off[1]]; scope.map_or(at, |scope| scope.place(at)) },
                 way: body.stir.way * by, size: (body.piece.size() as f32).sqrt() * by, wet: body.stir.wet, slaps: std::mem::take(&mut body.stir.slaps),
             }

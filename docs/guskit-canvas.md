@@ -63,7 +63,7 @@ the view goes, and looks the same on every computer, because a texture's pixel i
 A line across a shape divides it, however large the shape is: each part is filled alone, and both go along with the shape.
 In a picture from elsewhere, Fill stays inside the picture, also when what it fills there is as white as the paper round it.
 
-Slime and lava as paper move, and only what shows of them is drawn.
+Slime, lava, and what people made as paper move, and only what shows of them is drawn.
 
 The search for an edge goes by pieces of 128 by 128 pixels. A piece with nothing in it is one step, and beyond the last thing
 drawn there is only paper, so where the view is makes no difference. A region of more than 8 million pixels goes on by its

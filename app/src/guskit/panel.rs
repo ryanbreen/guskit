@@ -13,7 +13,7 @@ use libbui::widget::{icon_button::IconButton, popover::{Popover, PopoverEvent}, 
 use libbui::{shortcut::Shortcut, tree::Node, InputState, KeyInput, Rect, Theme, WidgetEvent};
 use libgfx::{color::Color, surface::Surface};
 use super::canvas::{shape::{self, Style}, textures::{Paint, TEXTURES}};
-use super::layout::{Layout, LINES, SIZES as LETTERS, WIDTHS};
+use super::layout::{Layout, LINES, OWNS, SIZES as LETTERS, WIDTHS};
 use super::NAMES;
 
 /// Each tool's label and key, and its drawing.
@@ -58,9 +58,16 @@ impl Chosen {
 }
 
 /// What a click, a drag, or a key chose. A width is in pixels. A swatch is one of the presets, then a recent color, and a
-/// texture is one of `TEXTURES`. A font and a size of letters are the popover's, by their places.
+/// texture is one of `TEXTURES`, or `Own`, which somebody made: `Make` opens the maker (`super::maker`) for a new one, and
+/// `Change` with one to change. A font and a size of letters are the popover's, by their places.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Choice { Tool(usize), Size(usize), Width(i32), Style(Style), Hue(u16), Shade(u8, u8), Swatch(usize), Texture(usize), Font(usize), Letters(usize) }
+pub enum Choice { Tool(usize), Size(usize), Width(i32), Style(Style), Hue(u16), Shade(u8, u8), Swatch(usize), Texture(usize), Own(Paint), Make, Change(Paint), Font(usize), Letters(usize) }
+
+/// Where the parts of the list of textures are among those that the pointer can be on: the built-in ones, then these.
+pub const OWN: usize = TEXTURES.len();
+pub const MAKE: usize = OWN + OWNS;
+pub const PAGES: usize = MAKE + 1;
+pub const CHANGE: usize = PAGES + 2;
 
 /// The tool or the size a letter or a digit chooses: the keys the tooltips show.
 pub fn shortcut(ascii: u8) -> Option<Choice> {
@@ -122,6 +129,9 @@ pub struct Panel {
     /// chosen: their well then has the place of the brush sizes.
     letters: Option<(usize, usize)>,
     popover: Option<(Well, Popover)>,
+    /// The textures that people made, with what they are called, and which page of them shows.
+    own: Vec<(Paint, String)>,
+    page: usize,
     held: Option<Part>,
     /// The swatch under the pointer.
     over: Option<usize>,
@@ -139,7 +149,7 @@ impl Panel {
             slide: (false, false),
             styles: core::array::from_fn(|i| IconButton::new(l.logical(l.styles[i]), STYLES[i].1, STYLES[i].2)),
             wells: [(l.well, "Color"), (l.texture_well, "Texture"), (l.letters_well, "Letters")].map(|(r, name)| IconButton::new(l.logical(r), name, |_, _, _| {})),
-            letters: None, popover: None, held: None, over: None, tooltip: Tooltip::new(l.client), down: false,
+            letters: None, popover: None, own: Vec::new(), page: 0, held: None, over: None, tooltip: Tooltip::new(l.client), down: false,
         }
     }
     /// Follow a new layout, the open popover with it.
@@ -159,6 +169,11 @@ impl Panel {
     }
 
     pub fn is_open(&self) -> bool { self.popover.is_some() }
+    pub fn set_own(&mut self, own: Vec<(Paint, String)>) { self.own = own; self.page = self.page.min(self.pages() - 1); }
+    /// The textures that people made on the page that shows, and how many pages there are and which one this is.
+    pub fn own(&self) -> &[(Paint, String)] { self.own.get(self.page * OWNS..).map_or(&[], |rest| &rest[..rest.len().min(OWNS)]) }
+    pub fn pages(&self) -> usize { self.own.len().div_ceil(OWNS).max(1) }
+    pub fn page(&self) -> usize { self.page }
     pub fn shows(&self, well: Well) -> bool { self.popover.as_ref().is_some_and(|(of, _)| *of == well) }
     /// The swatch under the pointer.
     pub fn over(&self) -> Option<usize> { self.over }
@@ -202,11 +217,21 @@ impl Panel {
         let well = *well;
         if popover.update(input) == PopoverEvent::Closed { self.close(); return None; }
         let under = |rects: &[Rect], more: &[Rect]| rects.iter().chain(more).position(|r| r.contains(at.0, at.1));
-        let swatch = match well { Well::Color => under(&l.presets, &l.recent), Well::Texture => under(&l.textures, &[]), Well::Letters => under(&l.fonts, &l.letters) };
+        let shown = self.own.len().saturating_sub(self.page * OWNS).min(OWNS);
+        let swatch = match well {
+            Well::Color => under(&l.presets, &l.recent),
+            // A pencil lies on its texture.
+            Well::Texture => under(&l.changes[..shown], &[]).map(|i| CHANGE + i).or_else(|| under(&l.textures, &l.own[..shown])).or_else(|| under(&[l.make], if self.own.len() > OWNS { &l.pages } else { &[] }).map(|i| MAKE + i)),
+            Well::Letters => under(&l.fonts, &l.letters),
+        };
         let hint = |r: &Rect, text| Hint { control: l.logical(*r), text, shortcut: Shortcut::NONE };
         match well {
             Well::Color => {}
-            Well::Texture => self.tooltip.update(input, TEXTURES.iter().zip(&l.textures).map(|(t, r)| hint(r, t.name))),
+            Well::Texture => {
+                let own = self.own.iter().skip(self.page * OWNS).zip(&l.own).zip(&l.changes);
+                let own = own.flat_map(|(((_, name), r), pencil)| [hint(pencil, "Change it, or make another one like it"), hint(r, name)]);
+                self.tooltip.update(input, TEXTURES.iter().zip(&l.textures).map(|(t, r)| hint(r, t.name)).chain(own));
+            }
             Well::Letters => self.tooltip.update(input, LETTER_NAMES.iter().zip(&l.letters).map(|(name, r)| hint(r, name))),
         }
         if input.mouse_pressed {
@@ -222,7 +247,13 @@ impl Panel {
             Part::Swatch(i) if !input.mouse_released || swatch != Some(i) => None,
             Part::Swatch(i) => Some(match well {
                 Well::Color => Choice::Swatch(i),
-                Well::Texture => { self.close(); Choice::Texture(i) }
+                Well::Texture if (PAGES..CHANGE).contains(&i) => { let n = self.pages(); self.page = if i == PAGES { self.page + n - 1 } else { self.page + 1 } % n; return None; }
+                Well::Texture => {
+                    let own = |i: usize| self.own.get(self.page * OWNS + i).map(|(paint, _)| *paint);
+                    let choice = match i { MAKE => Choice::Make, OWN..MAKE => Choice::Own(own(i - OWN)?), i if i >= CHANGE => Choice::Change(own(i - CHANGE)?), i => Choice::Texture(i) };
+                    self.close();
+                    choice
+                }
                 Well::Letters => i.checked_sub(l.fonts.len()).map_or(Choice::Font(i), Choice::Letters),
             }),
         }
@@ -323,7 +354,7 @@ fn dot(fb: &mut Surface, size: usize, r: Rect, color: Color) {
 type Shape = Vec<[f32; 2]>;
 
 /// The icon of a tool, or of a style after those, on a sixteen-unit grid in the logical square `r`.
-fn icon(fb: &mut Surface, tool: usize, r: Rect, color: Color) {
+pub fn icon(fb: &mut Surface, tool: usize, r: Rect, color: Color) {
     let s = fb.ui_scale() as i32;
     let side = r.w * s;
     let k = side as f32 / 16.0;
@@ -383,12 +414,52 @@ fn drawing(tool: usize) -> Vec<Shape> {
         20 => vec![round(1.8, 1.8, 12.4, 12.4, 2.0), hole(round(3.5, 3.5, 9.0, 9.0, 0.6))],
         21 => vec![round(1.8, 1.8, 12.4, 12.4, 2.0)],
         22 => vec![round(1.8, 1.8, 12.4, 12.4, 2.0), hole(round(3.3, 3.3, 9.4, 9.4, 0.8)), round(4.8, 4.8, 6.4, 6.4, 0.4)],
+        30..=46 => made(tool),
+        // Turning back a page, and on.
+        47 => vec![stroke([10.6, 2.6], [5.4, 8.0], 2.2), stroke([5.4, 8.0], [10.6, 13.4], 2.2)],
+        48 => vec![stroke([5.4, 2.6], [10.6, 8.0], 2.2), stroke([10.6, 8.0], [5.4, 13.4], 2.2)],
         // Eraser: a block, its rubber end bare, on the line it clears.
         _ => vec![
             slant(&[[1.9, -3.1], [13.1, -3.1], [14.1, -2.1], [14.1, 2.1], [13.1, 3.1], [1.9, 3.1], [0.9, 2.1], [0.9, -2.1]]),
             hole(slant(&[[2.4, -1.7], [5.4, -1.7], [5.4, 1.7], [2.4, 1.7]])),
             stroke([8.6, 14.3], [14.4, 14.3], 1.4),
         ],
+    }
+}
+
+/// The icons of the maker: of its sliders, of the ways that a texture moves, of what is on it, and of its sound.
+fn made(what: usize) -> Vec<Shape> {
+    // A star with four points, and a drop.
+    let star = |x: f32, y: f32, r: f32| solid((0..8).map(|i| { let (a, r) = (i as f32 * 45.0, if i % 2 == 0 { r } else { r * 0.34 }); [x + r * a.to_radians().cos(), y + r * a.to_radians().sin()] }).collect());
+    let ring = |x: f32, y: f32, r: f32| [circle(x, y, r), hole(circle(x, y, r - 1.4))];
+    let arrow = |turn: fn(f32, f32) -> [f32; 2]| [([2.4, 8.0], [12.4, 8.0]), ([8.6, 3.6], [13.2, 8.0]), ([8.6, 12.4], [13.2, 8.0])].map(|([a, b], [c, d])| stroke(turn(a, b), turn(c, d), 2.0));
+    match what {
+        // Size: a small one and a large one.
+        30 => vec![circle(3.4, 11.4, 2.2), circle(10.4, 8.0, 4.9)],
+        // Fast: two marks that go on.
+        31 => [2.6, 8.2].into_iter().flat_map(|x| [stroke([x, 3.4], [x + 4.8, 8.0], 2.0), stroke([x + 4.8, 8.0], [x, 12.6], 2.0)]).collect(),
+        // Bumpy: three hills.
+        32 => [3.4, 8.0, 12.6].into_iter().map(|x| { let mut hill: Shape = arc(x, 10.6, 2.5, 180.0, 180.0).collect(); hill.extend([[x + 2.5, 12.8], [x - 2.5, 12.8]]); solid(hill) }).collect(),
+        33 => vec![star(6.8, 8.6, 6.2), star(13.0, 3.4, 2.6)],
+        // Glow: a sun.
+        34 => core::iter::once(circle(8.0, 8.0, 3.2)).chain((0..8).map(|i| { let a = (i as f32 * 45.0).to_radians(); stroke([8.0 + 4.9 * a.cos(), 8.0 + 4.9 * a.sin()], [8.0 + 6.6 * a.cos(), 8.0 + 6.6 * a.sin()], 1.5) })).collect(),
+        35 => [(3.4, 4.0), (8.6, 3.2), (13.0, 5.6), (5.6, 8.4), (10.6, 9.2), (3.2, 12.6), (8.0, 13.2), (13.0, 13.0)].into_iter().map(|(x, y)| circle(x, y, 1.6)).collect(),
+        // Squishy: a flat blob under a hand's push.
+        36 => vec![round(1.6, 9.0, 12.8, 5.0, 2.5), stroke([8.0, 1.6], [8.0, 6.2], 1.7), stroke([5.6, 4.4], [8.0, 6.8], 1.7), stroke([10.4, 4.4], [8.0, 6.8], 1.7)],
+        // High: a note.
+        37 => vec![circle(4.6, 12.0, 2.4), stroke([6.3, 11.8], [6.3, 2.8], 1.5), stroke([6.3, 2.8], [11.8, 4.8], 2.2)],
+        // It sways: a wave.
+        38 => { let at = |i: i32| { let x = 1.8 + i as f32 * 1.03; [x, 8.0 + 3.0 * (i as f32 * 0.55).sin()] }; (0..12).map(|i| stroke(at(i), at(i + 1), 2.0)).collect() }
+        39 => arrow(|x, y| [y, x]).into(),
+        40 => arrow(|x, y| [y, 16.0 - x]).into(),
+        41 => arrow(|x, y| [x, y]).into(),
+        // Nothing on it.
+        42 => vec![circle(8.0, 8.0, 6.0), hole(circle(8.0, 8.0, 4.4)), stroke([4.4, 11.6], [11.6, 4.4], 1.6)],
+        43 => [ring(6.0, 9.8, 4.4), ring(12.2, 5.4, 2.7)].into_iter().flatten().collect(),
+        44 => vec![circle(8.0, 10.4, 3.9), solid(vec![[8.0, 1.8], [11.6, 8.9], [4.4, 8.9]])],
+        45 => vec![star(5.0, 5.4, 4.0), star(11.6, 10.6, 4.0), star(12.4, 3.4, 2.0), star(4.4, 13.0, 1.8)],
+        // Its sound: a loudspeaker.
+        _ => vec![solid(vec![[1.8, 5.8], [4.6, 5.8], [8.6, 2.4], [8.6, 13.6], [4.6, 10.2], [1.8, 10.2]]), stroke([11.0, 5.8], [11.0, 10.2], 1.6), stroke([13.6, 3.8], [13.6, 12.2], 1.6)],
     }
 }
 

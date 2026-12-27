@@ -23,6 +23,8 @@ New from Template, with a page for coloring in at the end.
 - Anything can be made of slime, lava, wood, and other things, not only of a color.
   [Textures](docs/guskit-textures.md) · [Pulling slime](docs/guskit-jiggle.md) ·
   [Sounds](docs/guskit-sounds.md)
+- You can make your own slime: choose its colors, how it flows, how squishy it is, and what it
+  sounds like, or draw a tile. [Make your own](docs/guskit-own-textures.md)
 - What you drew stays a thing that you can pick up, move, and make bigger, and so does text.
   [Selecting](docs/guskit-select.md) · [Text](docs/guskit-text.md)
 - The canvas goes on in every direction, and each drawing has a tab.

@@ -2,7 +2,8 @@
 
 **Texture**, under Color in the side panel, chooses what the tools paint with: plain (the default), crayon,
 chalk, spray paint, bricks, stripes, dots, grass, wood, lava, slime, or night sky. Lava and slime move. Choosing a texture
-or a color leaves the tool as it is.
+or a color leaves the tool as it is. Above them is the button for [slime and other textures of your own](guskit-own-textures.md), and below
+them are those that people made.
 
 | Tool | With a texture |
 |---|---|
@@ -40,8 +41,8 @@ Each piece of the drawing that is made for the view holds a second layer beside 
 (0 stays still), and there is no layer while nothing moves. The pixel under a material holds the color it was painted with.
 
 How a material looks is a function of place, color, and time (`guskit/materials.rs`). It is drawn for the screen and never
-stored: under green slime painted with black the drawing holds black, and so do a file and a session. A new material is one
-entry in `MATERIALS` and one function, which knows nothing of the shape it fills. It draws a square tile that repeats
+stored: under green slime painted with black the drawing holds black, and so do a file and a session. A new built-in material is one
+entry in `BUILT` and one function, which knows nothing of the shape it fills. It draws a square tile that repeats
 without a seam, in the pictures that the 256 moments of a loop show, 60 of them a second.
 
 Lava has a tile of 256 by 256 pixels with a picture for each moment. Each tile on the canvas is a quarter or a half of
@@ -76,7 +77,7 @@ there is one, a frame copies its shape over the skin, and none of them repeat.
 
 ## In a session
 
-A drawing operation carries the texture with the color. One that this Gus Kit does not know is refused before it is used. Each side runs its own clock, so the lava is the same shape on both but not at the same moment.
+A drawing operation carries the texture with the color. A built-in one that this Gus Kit does not know is refused before it is used. Each side runs its own clock, so the lava is the same shape on both but not at the same moment.
 
 ## In a file
 

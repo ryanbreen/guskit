@@ -13,7 +13,7 @@
 //! steps of one length, which is short beside the fastest swing that there can be, and every speed, distance, and pressure
 //! has a limit, so nothing makes it fly apart. The masses are never let go of from their places: once nothing moves
 //! it, a piece comes to rest just where it was drawn.
-use super::{relief::Swell, union, Clip};
+use super::{canvas::{brew, materials::LAVA as LAVA_NUMBER, recipe::Knob, textures::Paint}, relief::Swell, union, Clip};
 
 pub type V = [f32; 2];
 /// The length of a way. Every step takes thousands of them, and this is one instruction, where
@@ -46,7 +46,8 @@ const NEAR: f32 = 0.5;
 const SLOW: f32 = 6.0;
 
 /// How a material behaves.
-struct Stuff {
+#[derive(Clone, Copy)]
+pub struct Stuff {
     /// How fast it swings about its place, in radians a second.
     home: f32,
     /// How much of its speed it loses in a second, slowly and at 1000 pixels a second.
@@ -69,6 +70,23 @@ struct Stuff {
 /// Slime stretches, flows, and wobbles in soft waves. Lava is heavy: it creeps, hardly springs, and settles sooner.
 const SLIME: Stuff = Stuff { home: 4.2, loss: 2.1, drag: 0.6, band: 800.0, thick: 9.0, gives: 0.5, sooner: 0.6, mends: 0.45, follow: 0.016, keeps: 0.5 };
 const LAVA: Stuff = Stuff { home: 7.0, loss: 13.0, drag: 1.0, band: 300.0, thick: 22.0, gives: 0.15, sooner: 1.0, mends: 0.2, follow: 0.10, keeps: 0.22 };
+
+/// What somebody made, from stiff, which springs back at once, to runny, which hangs about for long. All of them lie between
+/// numbers with which no piece ever gets away from the hand that holds it, or shakes.
+const MADE: [Stuff; 5] = [
+    Stuff { home: 13.0, loss: 3.4, drag: 0.8, band: 1500.0, thick: 11.0, gives: 5.0, sooner: 0.2, mends: 0.15, follow: 0.016, keeps: 0.2 },
+    Stuff { home: 8.0, loss: 5.0, drag: 0.9, band: 900.0, thick: 15.0, gives: 1.2, sooner: 0.4, mends: 0.25, follow: 0.035, keeps: 0.3 },
+    Stuff { home: 6.0, loss: 2.8, drag: 0.7, band: 900.0, thick: 11.0, gives: 0.8, sooner: 0.5, mends: 0.35, follow: 0.018, keeps: 0.4 },
+    SLIME,
+    Stuff { home: 3.1, loss: 1.6, drag: 0.5, band: 560.0, thick: 8.0, gives: 0.35, sooner: 0.75, mends: 0.7, follow: 0.016, keeps: 0.7 },
+];
+impl Stuff {
+    /// How a material behaves that a canvas has in a color.
+    pub fn of(material: u8, color: [u8; 3]) -> Self {
+        if material == LAVA_NUMBER { return LAVA; }
+        brew::recipe(Paint { texture: material, color }).map_or(SLIME, |recipe| MADE[usize::from(recipe.get(Knob::Squish))])
+    }
+}
 
 /// A hand on the piece.
 pub struct Hand {
@@ -114,7 +132,7 @@ impl Grid {
 }
 
 pub struct Lattice {
-    stuff: &'static Stuff,
+    stuff: Stuff,
     /// The place of the first mass, and the distance from one to the next.
     pub origin: V,
     pub step: f32,
@@ -146,7 +164,7 @@ pub struct Lattice {
 impl Lattice {
     /// The masses of a piece, of which `holds` says how much of a part of the image is its own, from 0 to 1. With `walls` it
     /// cannot leave its edge.
-    pub fn new(lava: bool, grid: Grid, pixels: f32, walls: bool, holds: impl Fn(Clip) -> f32) -> Self {
+    pub fn new(stuff: Stuff, grid: Grid, pixels: f32, walls: bool, holds: impl Fn(Clip) -> f32) -> Self {
         let Grid { origin, step, cols, rows } = grid;
         let across = cols + 1;
         let holds: Vec<f32> = (0..cols * rows).map(|i| holds(grid.square(i))).collect();
@@ -179,7 +197,7 @@ impl Lattice {
         };
         let walls = if walls { masses.iter().filter_map(wall).collect() } else { Vec::new() };
         Self {
-            stuff: if lava { &LAVA } else { &SLIME }, origin, step, across, down: rows + 1, off: vec![[0.0; 2]; count], speed: vec![[0.0; 2]; count],
+            stuff, origin, step, across, down: rows + 1, off: vec![[0.0; 2]; count], speed: vec![[0.0; 2]; count],
             gave: [vec![[0.0; 2]; count], vec![[0.0; 2]; count]], squares, masses, fixed: Vec::new(), bands, walls, along: vec![[0.0; 2]; count], force: vec![[0.0; 2]; count], bent: vec![[0.0; 2]; count], grip: (pixels.sqrt() * 0.12).clamp(12.0, 52.0), hands: Vec::new(),
         }
     }

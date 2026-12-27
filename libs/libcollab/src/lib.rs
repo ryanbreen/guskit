@@ -64,6 +64,8 @@ pub(crate) fn forget(log: &mut [wire::Message], undone: &[usize]) {
 /// What one Undo takes back: all operations of one gesture of one user, or an operation without a gesture alone.
 pub fn gesture_key(message: &wire::Message) -> Option<(u8, bool, u64)> {
     match message {
+        // What a paint stands for stays known: somebody else can have used it meanwhile.
+        wire::Message::Apply { op: wire::DrawOp::Texture { .. }, .. } => None,
         wire::Message::Apply { peer, global, op, .. } => Some(match op.gesture() {
             Some(gesture) => (*peer, true, u64::from(gesture)),
             None => (*peer, false, *global),

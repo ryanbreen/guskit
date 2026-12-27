@@ -6,7 +6,7 @@ extern crate alloc;
 #[path = "../src/guskit/collab.rs"] mod collab;
 #[path = "../../tests/fixtures/guskit_ops.rs"] mod ops;
 #[path = "../src/guskit/node.rs"] mod node;
-use canvas::{shape::{Shape, Style}, textures::{Paint, TEXTURES}, Canvas};
+use canvas::{brew, recipe, shape::{Shape, Style}, textures::{Paint, TEXTURES}, Canvas};
 use collab::Core;
 use libcollab::{coverage, queue::{SendError, Transport, QUEUE_LIMIT}, wire::{encode, Area, Change, DrawOp, Id, Message, Point, Sight, BEFORE, MAX_POINTS}};
 use scene::Drawing;
@@ -434,13 +434,20 @@ fn a_first_copy_that_is_none_ends_the_join() {
     assert_eq!(peer.model.state, "disconnected");
 }
 
+/// A paint of one of three textures that somebody made, as one of the sides has just changed it.
+fn own(dice: &mut ops::Dice) -> Paint {
+    let mut recipe = recipe::first(dice.next(4) as usize);
+    recipe.family = 7000 + dice.next(3);
+    brew::make(recipe).1
+}
 /// Everybody's hands at once: each draws, erases, pours, moves, resizes, recolors, removes, and takes back, on things
-/// that another one may have in hand or have removed, and what they send meets on its way. Whoever joins in the middle,
+/// that another one may have in hand or have removed, and what they send meets on its way. In the last of the drawings they paint with textures
+/// that people made, and change the same ones at the same time. Whoever joins in the middle,
 /// all of them have the same pixels and the same things when it is quiet.
 #[test]
 fn whatever_two_sides_do_at_once_they_and_who_joins_later_have_the_same_drawing() {
     let size = (120, 90);
-    for seed in 0..60 {
+    for seed in 0..80 {
         // Some of them draw on both sides of 0, and some far away.
         let corner = [(0, 0), (-60, -45), (-1_000_000, 70_000)][seed as usize % 3];
         let mut dice = ops::Dice(seed * 31 + 7, seed % 2 == 0, corner);
@@ -460,7 +467,20 @@ fn whatever_two_sides_do_at_once_they_and_who_joins_later_have_the_same_drawing(
             if sides[n].model.state == "connected" {
                 match dice.next(12) {
                     0 | 1 => { sides[n].submit(DrawOp::Undo); }
-                    _ => { let op = ops::some_op(&mut dice, size, sides[n].model.whole()); sides[n].submit_stroke(vec![op]); }
+                    2 if seed >= 60 => { let to = own(&mut dice); sides[n].submit_stroke(vec![DrawOp::Swap { gesture: 0, to: to.into(), edge: [[0, 0, 0], [200, 30, 30]] }]); }
+                    _ => {
+                        let mut op = ops::some_op(&mut dice, size, sides[n].model.whole());
+                        if seed >= 60 {
+                            let paint = own(&mut dice);
+                            match &mut op {
+                                DrawOp::Stroke { look, tool, .. } if *tool != 6 => look.line = Some(paint.into()),
+                                DrawOp::Shape { look, .. } | DrawOp::Change { change: Change::Look(look), .. } => look.inside = Some(paint.into()),
+                                DrawOp::Fill { paint: of, .. } => *of = paint.into(),
+                                _ => {}
+                            }
+                        }
+                        sides[n].submit_stroke(vec![op]);
+                    }
                 }
             }
             // What one of them sends waits, and so does what comes back.

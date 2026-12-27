@@ -3,7 +3,7 @@
 //! else: every side of a shared drawing computes the same bytes, and strokes side by side join
 //! without a seam. What moves (`Texture::material`) is painted in its base color, and
 //! `super::materials` says how it looks from one moment to the next.
-use super::{materials, Color, Vec};
+use super::{brew, materials, Color, Vec};
 use core::ops::Range;
 use std::sync::Mutex;
 
@@ -49,26 +49,32 @@ impl Paint {
     pub fn plain(color: Color) -> Self { Self { texture: PLAIN, color } }
     /// The paint that leaves such a material in such a color.
     pub fn moving(material: u8, color: Color) -> Option<Self> {
+        if brew::is_own(material) { return Some(Self { texture: material, color }); }
         (0..TEXTURES.len() as u8).map(|texture| Self { texture, color }).find(|paint| material != 0 && paint.material() == material)
     }
     pub fn is_plain(&self) -> bool { self.texture == PLAIN }
+    /// Whether somebody made the texture (`super::recipe`). Its color is then a part of its name.
+    pub fn is_own(&self) -> bool { brew::is_own(self.texture) }
+    /// Its color for the eye.
+    pub fn color(&self) -> Color { materials::base(self.material(), self.color) }
     fn look(&self) -> &'static Look { &TEXTURES[usize::from(self.texture).min(TEXTURES.len() - 1)].look }
     /// The material it leaves on the canvas; 0 for one that does not move.
-    pub fn material(&self) -> u8 { if let Look::Moves(material) = self.look() { *material } else { 0 } }
+    pub fn material(&self) -> u8 { if self.is_own() { self.texture } else if let Look::Moves(material) = self.look() { *material } else { 0 } }
     /// An area filled with it as `Canvas::seen` finds it.
     pub fn seen(&self) -> (Self, u8) { let material = self.material(); (if material == 0 { *self } else { Self::plain(self.fill(0, 0)) }, material) }
     /// The one color of an area filled with it, unless that differs from place to place.
-    pub fn solid(&self) -> Option<Color> { (self.is_plain() || self.material() != 0).then(|| self.fill(0, 0)) }
+    pub fn solid(&self) -> Option<Color> { if self.is_own() { return Some(self.color); } (self.is_plain() || self.material() != 0).then(|| self.fill(0, 0)) }
     /// Whether a line of it thins out toward its edge, so that a pixel shows by its distance (`shows`).
-    pub fn thins(&self) -> bool { matches!(self.look(), Look::Spray(_)) }
+    pub fn thins(&self) -> bool { !self.is_own() && matches!(self.look(), Look::Spray(_)) }
     /// How far from its path a line of that width reaches, doubled.
     pub fn reach(&self, width: i32) -> i32 { if self.thins() { 2 * width + 2 } else { width } }
     /// Whether a line of it leaves specks of the paper bare.
-    pub fn leaves_specks(&self) -> bool { matches!(self.look(), Look::Grain(_) | Look::Spray(_)) }
+    pub fn leaves_specks(&self) -> bool { !self.is_own() && matches!(self.look(), Look::Grain(_) | Look::Spray(_)) }
     /// Whether it leaves the paper bare at `(x, y)`, however wide the line is.
     pub fn leaves(&self, x: i32, y: i32) -> bool { self.leaves_specks() && bare(x, y) }
     /// The pixel at `(x, y)` of an area filled with it.
     pub fn fill(&self, x: i32, y: i32) -> Color {
+        if self.is_own() { return self.color; }
         match self.look() {
             Look::Still(shade) => shade(x, y, self.color),
             Look::Grain(shade) | Look::Spray(shade) => if bare(x, y) { tint(self.color, 150) } else { shade(x, y, self.color) },
@@ -80,11 +86,12 @@ impl Paint {
     /// looked at there alone.
     pub fn from_afar(&self, x: i32, y: i32, far: u8) -> Color { if self.goes_far() { night((x, y), far, self.color, FULL) } else { self.fill(x, y) } }
     /// Whether it is more than one color from however far off.
-    pub fn goes_far(&self) -> bool { matches!(self.look(), Look::Night) }
+    pub fn goes_far(&self) -> bool { !self.is_own() && matches!(self.look(), Look::Night) }
     /// The color of an area filled with it that is seen from so far off that no pattern shows: the mean of it all.
     pub fn mean(&self) -> Color {
         /// Of the paints that were asked for, which are a few.
         static KNOWN: Mutex<Vec<(Paint, Color)>> = Mutex::new(Vec::new());
+        if self.is_own() { return self.color(); }
         if let Some(color) = self.solid() { return color; }
         let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((_, color)) = known.iter().find(|(paint, _)| paint == self) { return *color; }

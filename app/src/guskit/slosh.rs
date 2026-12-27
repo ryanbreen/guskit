@@ -10,7 +10,7 @@
 //! A thing in which something flows is shown with patterns that have a name of its own (`Thing::named`). So the window has
 //! the exact parts in which it shows, whatever lies over it, and fills those with what is here (`Slosh::draw`): the skin,
 //! moved by a lattice with walls (`lattice`), and on it the bubbles, each as round as ever.
-use super::{bend::{Bend, Copy, BLOCK}, canvas::materials::LAVA, cursors::overlap, jiggle::{Sway, OWN}, lattice::{Field, Grid, Lattice, Stir, STEP, V}, libgfx, relief::Relief, living::{unnamed, Kind, Living, NAMED}, scene::{Drawing, Thing}, screen::Screen, union, view::View, Clip, Point, Surface};
+use super::{bend::{Bend, Copy, BLOCK}, canvas::materials::LAVA, cursors::overlap, jiggle::{paint_of, Sway, OWN}, lattice::{Field, Grid, Lattice, Stir, Stuff, STEP, V}, libgfx, relief::Relief, living::{unnamed, Kind, Living, NAMED}, scene::{Drawing, Thing}, screen::Screen, union, view::View, Clip, Point, Surface};
 use libcollab::wire::{Area, Id};
 use std::{collections::BTreeSet, time::{Duration, Instant}};
 
@@ -70,14 +70,14 @@ fn at_home(thing: &Thing, a: Area) -> Clip { let (x, y) = thing.shift(); Clip::n
 fn wide(r: Clip) -> [V; 2] { [[r.x as f32, r.y as f32], [(r.x + r.w) as f32, (r.y + r.h) as f32]] }
 
 /// `due`: the field is not as the lattice is.
-struct Body { material: u8, lattice: Lattice, field: Field, due: bool, rests: bool, stir: Stir, size: f32 }
+struct Body { material: u8, color: [u8; 3], lattice: Lattice, field: Field, due: bool, rests: bool, stir: Stir, size: f32 }
 impl Body {
     fn new(thing: &Thing, material: u8, old: Option<Grid>) -> Option<Self> {
-        let lies = Lies::new(thing, material)?;
+        let (lies, color) = (Lies::new(thing, material)?, thing.color_of(material));
         let (area, pixels, (x, y)) = (at_home(thing, thing.bounds()), lies.pixels(), thing.shift());
         let grid = old.map_or_else(|| Grid::over(area, pixels), |old| old.moved(area, pixels));
-        let lattice = Lattice::new(material == LAVA, grid, pixels, true, |r| lies.part(Clip::new(r.x + x, r.y + y, r.w, r.h)));
-        Some(Self { material, lattice, field: Field::default(), due: true, rests: true, stir: Stir::default(), size: pixels.sqrt() })
+        let lattice = Lattice::new(Stuff::of(material, color), grid, pixels, true, |r| lies.part(Clip::new(r.x + x, r.y + y, r.w, r.h)));
+        Some(Self { material, color, lattice, field: Field::default(), due: true, rests: true, stir: Stir::default(), size: pixels.sqrt() })
     }
 }
 struct Flow {
@@ -236,7 +236,7 @@ impl Slosh {
             let (a, owner) = (flow.thing.place(), if flow.own { OWN } else { 0 });
             let (count, held) = (flow.count, flow.held.then_some(owner));
             flow.bodies.iter_mut().map(move |body| Sway {
-                id: count, lava: body.material == LAVA, held, at: [a.x as f32 + a.w as f32 / 2.0, a.y as f32 + a.h as f32 / 2.0], way: body.stir.way, size: body.size,
+                id: count, paint: paint_of(body.material, body.color), held, at: [a.x as f32 + a.w as f32 / 2.0, a.y as f32 + a.h as f32 / 2.0], way: body.stir.way, size: body.size,
                 wet: body.stir.wet, slaps: std::mem::take(&mut body.stir.slaps),
             })
         })

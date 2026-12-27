@@ -125,6 +125,10 @@ use text::{Faces, Text, Wrote};
 #[path = "guskit/templates.rs"] mod templates;
 #[path = "guskit/sheet.rs"] mod sheet;
 use sheet::{Answer, Sheet};
+#[path = "guskit/maker.rs"] mod maker;
+use maker::Maker;
+#[path = "guskit/tub.rs"] mod tub;
+use tub::Tub;
 #[path = "guskit/shelf.rs"] mod shelf;
 use shelf::Errand;
 use canvas::shape::{regular, Style, POLYGON};
@@ -228,7 +232,7 @@ impl SessionDialog {
 struct Picking { files: breengel::folders::Reader, last: Option<Vec<u8>>, held: Held, regular: bool, down: bool, chord: Option<String>, picks: Picks, glimpses: glimpse::Glimpses }
 /// The colours the colour popover shows: the hue, the saturation and the value chosen, the
 /// chosen swatch, the recent colors, and the texture; and the letters' font and size.
-type Colors = (u16, u8, u8, Option<[u8; 3]>, [[u8; 3]; 8], u8, (usize, usize));
+type Colors = (u16, u8, u8, Option<[u8; 3]>, [[u8; 3]; 8], (canvas::textures::Paint, usize), (usize, usize));
 
 struct App {
     layout: Layout,
@@ -245,8 +249,8 @@ struct App {
     tool: usize, hue: u16, sat: u8, val: u8,
     /// How wide each tool's line is, and the style of its shapes, once somebody chose one.
     widths: [i32; NAMES.len()], styles: [Option<Style>; NAMES.len()],
-    /// A number in `TEXTURES`.
-    texture: u8,
+    /// A number in `TEXTURES`, or that of one that somebody made, whose paint then has `key` for its color. The color chosen stays beside it.
+    texture: u8, key: [u8; 3],
     /// The text that is being written, the fonts, and the one and the size chosen, by their places in
     /// the popover.
     text: Option<Text>, faces: Faces, font: usize, letters: usize,
@@ -258,6 +262,8 @@ struct App {
     selected_color: Option<[u8; 3]>, recent: [[u8; 3]; 8], quit: bool,
     /// The templates to start from, while they are shown, and their pictures, with one's own templates.
     sheet: Option<Sheet>, pictures: sheet::Pictures,
+    /// Where somebody makes a texture, while it is open, and the ones made so far.
+    maker: Option<Maker>, tub: Tub,
     /// The unsaved-changes question, while one is open.
     confirm: Option<unsaved::Question>,
     /// The palette's buttons, the colour well's popover, and the tooltip.
@@ -309,10 +315,10 @@ impl App {
         let drawing = Drawing::default();
         Self {
             layout, window, view: View::new(part_of(layout.view), layout.scale), screen: Screen::default(), travel: Travel::default(), pointed: (-1, -1), stage: None, damage: None,
-            clean: drawing.state(), history: History::new(drawing), tool: 0, hue: 0, sat: 0, val: 0, widths: FIRST_WIDTHS, styles: Default::default(), texture: 0,
+            clean: drawing.state(), history: History::new(drawing), tool: 0, hue: 0, sat: 0, val: 0, widths: FIRST_WIDTHS, styles: Default::default(), texture: 0, key: [0; 3],
             text: None, faces: Faces::default(), font: 0, letters: 3, stroke: None, aim: (0, 0), polygon: None,
             selected_color: None, recent: [[0, 0, 0], [255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0], [255, 0, 255], [0, 255, 255], [128, 128, 128]], quit: false,
-            sheet: None, pictures: sheet::Pictures::default(), confirm: None, panel: Panel::new(&layout), file: None, known: None,
+            sheet: None, pictures: sheet::Pictures::default(), maker: None, tub: Tub::default(), confirm: None, panel: Panel::new(&layout), file: None, known: None,
             message: String::new(), said: String::new(), picker: None, picking: Picking::default(), file_io: file_io::State::default(), asking: None, picked: false, seen: None, keeper: Keeper::default(), book: None, tabs: Tabs::default(), hidden: false, looked: None,
             palette: None, controls: None, living: Living::default(), progress: Progress::default(), jiggle: Jiggle::default(), slosh: slosh::Slosh::default(), sounds: Sounds::default(),
             select: Select::default(), hands: Vec::new(), session: None, joining: None, cursors: Cursors::default(), tree_stale: true, session_dialog: None, group: None,
@@ -333,6 +339,7 @@ impl App {
         if let Some(d) = &mut self.session_dialog { d.dialog.layout(window); }
         if let Some(q) = &mut self.confirm { q.dialog.layout(window); }
         if let Some(sheet) = &mut self.sheet { sheet.lay_out(window, &self.pictures.own, Theme::active()); }
+        if let Some(maker) = &mut self.maker { maker.lay_out(window, Theme::active()); }
         if let Some((d, _)) = &mut self.pictures.own.asking { d.layout(window); }
         if let Some(asking) = &mut self.asking { asking.dialog.layout(window); }
     }
@@ -359,6 +366,7 @@ impl App {
         let drawing = self.picture();
         let mut parts = self.screen.follow(&drawing, self.slosh.shown(self.hands.clone()), &self.view)?;
         if !self.living.is_away() { parts.extend(self.slosh.damage(&self.view)); }
+        if let Some(maker) = &mut self.maker { parts.extend(maker.show()?); }
         parts.extend(self.point_back());
         Ok(parts)
     }
@@ -400,20 +408,20 @@ impl App {
         let Some(id) = self.select.id else { return };
         let Some(paint) = self.whole().thing(id).map(|thing| thing.paint()) else { return self.deselect() };
         if !matches!(self.select.changes(), Some((_, Change::Look(_)))) && paint != self.paint() {
-            self.show_color(paint.color);
+            if paint.is_own() { self.key = paint.color; } else { self.show_color(paint.color); }
             self.texture = paint.texture;
         }
     }
     /// Select a thing. The palette shows its color until something else is chosen.
     fn select_thing(&mut self, id: Id) {
         self.deselect();
-        self.select.own = Some((self.hue, self.sat, self.val, self.selected_color, self.texture));
+        self.select.own = Some((self.hue, self.sat, self.val, self.selected_color, self.texture, self.key));
         self.select.id = Some(id);
         self.check_selection();
     }
     /// Let go of the selected thing. This user's own color comes back, unless another one was chosen for the thing.
     fn deselect(&mut self) {
-        if let Some((hue, sat, val, color, texture)) = self.select.own.take() { (self.hue, self.sat, self.val, self.selected_color, self.texture) = (hue, sat, val, color, texture); }
+        if let Some((hue, sat, val, color, texture, key)) = self.select.own.take() { (self.hue, self.sat, self.val, self.selected_color, self.texture, self.key) = (hue, sat, val, color, texture, key); }
         self.select.id = None;
         self.select.put_back();
     }
@@ -506,7 +514,7 @@ impl App {
             Choice::Size(i) => select::widened(&thing, layout::LINES[i]),
             Choice::Width(width) => select::widened(&thing, width),
             Choice::Style(style) => select::styled(&thing, style),
-            Choice::Hue(_) | Choice::Shade(..) | Choice::Swatch(_) | Choice::Texture(_) => {
+            Choice::Hue(_) | Choice::Shade(..) | Choice::Swatch(_) | Choice::Texture(_) | Choice::Own(_) => {
                 self.select.own = None;
                 select::painted(&thing, paint)
             }
@@ -557,7 +565,7 @@ impl App {
     /// user's to lose.
     fn dirty(&self) -> bool { self.unsaved_at(self.tabs.front) }
     /// Whether a picker or a dialog lies over the drawing.
-    fn covered(&self) -> bool { self.picker.is_some() || self.session_dialog.is_some() || self.sheet.is_some() || self.confirm.is_some() || self.asking.is_some() || self.pictures.own.asking.is_some() }
+    fn covered(&self) -> bool { self.picker.is_some() || self.session_dialog.is_some() || self.sheet.is_some() || self.maker.is_some() || self.confirm.is_some() || self.asking.is_some() || self.pictures.own.asking.is_some() }
     /// Keep a drawing's unsaved state, if it has one: before another comes to the front, and while
     /// it is drawn on once a minute.
     fn keep_at(&mut self, i: usize) { if self.unsaved_at(i) { self.copy_at(i); } }
@@ -619,6 +627,7 @@ impl App {
         if let [i] = unsaved[..] { self.turn_to(i); }
         // The question takes the session form's place, so the dialog shown is the one that
         // takes the keyboard and the pointer.
+        self.close_maker();
         (self.session_dialog, self.sheet, self.picker) = (None, None, None);
         let file = |i: usize| self.file_at(i).and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned());
         self.confirm = Some(unsaved::Question::ask(unsaved::About {
@@ -820,7 +829,7 @@ impl App {
     fn draw_tooltip(&self, fb: &mut Surface, theme: &Theme) { self.panel.tooltip.draw(fb, theme); }
     /// What a choice in the palette, or the pointer over it, changes on the screen.
     fn look(&self) -> panel::Look<Colors> {
-        let colors = (self.hue, self.sat, self.val, self.selected_color, self.recent, self.texture, (self.font, self.letters));
+        let colors = (self.hue, self.sat, self.val, self.selected_color, self.recent, (self.paint(), self.panel.page()), (self.font, self.letters));
         self.panel.look(self.panel.controls(self.chosen(), self.paint()), colors, self.layout.size_card, Theme::active())
     }
     fn action(&mut self, action: u16) {
@@ -1169,6 +1178,7 @@ impl App {
         let picture = self.picture();
         self.jiggle.beat = self.living.wake(now);
         self.jiggle.feel(now, &picture, &self.view, self.cursors.pulls());
+        if let Some(maker) = &mut self.maker { maker.feel(now); }
         self.slosh.feel(now, self.living.wake(now), &picture, &self.hands, self.select.hold.as_ref().map(|hold| hold.id));
     }
     /// The stroke goes on to `point`, or the shape's other end does, with Shift where it stays regular.
@@ -1217,7 +1227,7 @@ impl App {
     /// Draw those on the drawing: one step of undo.
     fn put(&mut self, ops: Vec<DrawOp>) {
         if ops.is_empty() { return; }
-        self.hear_put();
+        if !matches!(ops[..], [DrawOp::Swap { .. }]) { self.hear_put(); }
         self.own_again();
         if let Some(session) = &mut self.session { return session.core.submit_stroke(ops); }
         let mut image = self.canvas().clone();
@@ -1291,6 +1301,8 @@ impl App {
         }
     }
     fn remember_color(&mut self) {
+        // One that somebody made has its own colors.
+        if self.paint().is_own() { return; }
         let color = self.color();
         if color != [255; 3] && !self.recent.contains(&color) { self.recent.copy_within(0..7, 1); self.recent[0] = color; }
     }
@@ -1357,6 +1369,9 @@ impl App {
             Choice::Font(i) => if i < self.faces.list().len() { self.font = i; },
             Choice::Letters(i) => self.letters = i,
             Choice::Texture(i) => self.texture = i as u8,
+            Choice::Own(paint) => (self.texture, self.key) = (paint.texture, paint.color),
+            Choice::Make => return self.open_maker(None),
+            Choice::Change(paint) => return self.open_maker(Some(paint)),
             Choice::Hue(hue) => (self.hue, self.selected_color) = (hue, None),
             Choice::Shade(sat, val) => (self.sat, self.val, self.selected_color) = (sat, val, None),
             Choice::Swatch(i) => {
@@ -1374,6 +1389,7 @@ impl App {
         let open = self.panel.is_open();
         let chosen = self.chosen();
         if let Some(choice) = self.panel.pointer(chosen, input, (x, y), &self.layout, Theme::active()) { self.choose(choice); }
+        if !open && self.panel.shows(Well::Texture) { self.list_textures(); }
         if open { return; }
         if self.tool == TEXT { return self.write_at(input, x, y); }
         if self.tool == PULL { return self.pull_at(input, x, y); }
@@ -1461,9 +1477,15 @@ fn publish(win: &mut Window, app: &App, menu: &MenuBar, font_size: f32) {
     children.extend(menu.tree_nodes("menu", Some("root"), logical, Theme::active()).into_iter().map(scaled));
     children.extend(app.panel.nodes(chosen, logical, Theme::active()).into_iter().map(scaled));
     children.push(node::well(l.well.as_tree_rect(), app.color(), app.panel.shows(Well::Color)));
-    children.push(node::texture_well(l.texture_well.as_tree_rect(), TEXTURES[usize::from(app.texture)].name, app.panel.shows(Well::Texture)));
+    children.push(node::texture_well(l.texture_well.as_tree_rect(), &canvas::brew::recipe(app.paint()).map_or_else(|| TEXTURES.get(usize::from(app.texture)).map_or("A texture", |t| t.name).into(), |recipe| recipe.name), app.panel.shows(Well::Texture)));
     if app.panel.shows(Well::Texture) {
-        children.extend(TEXTURES.iter().zip(l.textures).enumerate().map(|(i, (t, r))| node::texture(r.as_tree_rect(), i, t.name, i == usize::from(app.texture))));
+        children.extend(TEXTURES.iter().zip(l.textures).enumerate().map(|(i, (t, r))| node::texture(r.as_tree_rect(), &format!("texture-{i}"), t.name, i == usize::from(app.texture))));
+        children.push(node::texture(l.make.as_tree_rect(), "texture-make", "Make your own slime", false));
+        for (i, (paint, name)) in app.panel.own().iter().enumerate() {
+            children.push(node::texture(l.own[i].as_tree_rect(), &format!("texture-own-{i}"), name, *paint == app.paint()));
+            children.push(node::texture(l.changes[i].as_tree_rect(), &format!("texture-change-{i}"), "Change it, or make another one like it", false));
+        }
+        if app.panel.pages() > 1 { for (r, name) in l.pages.into_iter().zip(["back", "on"]) { children.push(node::texture(r.as_tree_rect(), &format!("texture-page-{name}"), name, false)); } }
     }
     if app.tool == TEXT {
         let (list, open) = (app.faces.list(), app.panel.shows(Well::Letters));
@@ -1490,6 +1512,7 @@ fn publish(win: &mut Window, app: &App, menu: &MenuBar, font_size: f32) {
     children.extend(app.people_nodes().into_iter().map(scaled));
     children.extend(app.tab_nodes().into_iter().map(scaled));
     children.extend(app.sheet_nodes());
+    if let Some(maker) = &app.maker { children.extend(maker.nodes()); }
     if let Some(dialog) = &app.session_dialog { children.extend(dialog.nodes(&app.message, app.logical_window(), l.scale)); }
     if let Some(q) = app.confirm.as_ref().filter(|q| q.shown()) { children.extend(node::dialog(q.dialog.tree_nodes("confirm", Some("root"), app.logical_window()), "confirm", &[], libjson::json!({"error": q.dialog.error()}), l.scale)); }
     if let Some((d, _)) = &app.pictures.own.asking { children.extend(node::dialog(d.tree_nodes("template", Some("root"), app.logical_window()), "template", &[], libjson::json!({"error": d.error()}), l.scale)); }
@@ -1545,6 +1568,15 @@ fn handle(app: &mut App, menu: &mut MenuBar, delivered: &breengel::Delivered) ->
                 if input.key == libbui::Key::Space && dialog.focused_button().is_none() { input.key = libbui::Key::Char; }
                 let event = dialog.key(&input);
                 app.answer(event);
+            } else if let Some(maker) = &mut app.maker {
+                let Some(input) = delivered.event.key_input() else { return Handled::NoChange };
+                // Plain typing arrives again as Event::Text, which feeds it once.
+                if matches!(input.key, libbui::Key::Char | libbui::Key::Space) {
+                    if libbui::shortcut::types_text(&input) { return Handled::NoChange; }
+                    app.picking.chord = Some(input.text.into());
+                }
+                let answer = maker.key(&input);
+                app.maker_answer(answer);
             } else if let Some(sheet) = &mut app.sheet {
                 let Some(input) = delivered.event.key_input() else { return Handled::NoChange };
                 let answer = sheet.key(&input, Theme::active());
@@ -1594,6 +1626,10 @@ fn handle(app: &mut App, menu: &mut MenuBar, delivered: &breengel::Delivered) ->
             let event = app.dialog_mut().map_or(DialogEvent::None, |d| d.key(&input));
             app.answer(event);
         },
+        Event::Text { ref text } if app.maker.is_some() => {
+            if app.picking.chord.take().is_some_and(|c| c == *text) || text.chars().all(char::is_control) { return Handled::NoChange; }
+            if let Some(maker) = &mut app.maker { maker.key(&libbui::KeyInput::text(text)); }
+        },
         Event::Text { ref text } if app.picker.is_some() => {
             // Control text follows Tab, Return and Control chords, and a Command chord's letter
             // follows its key press: neither is typing.
@@ -1624,6 +1660,7 @@ fn handle(app: &mut App, menu: &mut MenuBar, delivered: &breengel::Delivered) ->
             let moved = app.dialog_mut().and_then(Dialog::form_mut).is_some_and(|form| form.wheel(delta_x, delta_y));
             if !moved { return Handled::NoChange; }
         },
+        Event::Scroll { .. } if app.maker.is_some() => return Handled::NoChange,
         Event::Scroll { delta_x, delta_y } if app.sheet.is_some() => if !app.sheet.as_mut().is_some_and(|sheet| sheet.wheel(delta_x, delta_y)) { return Handled::NoChange; },
         Event::Timer { id: CARDS, .. } => if !app.sheet.as_mut().is_some_and(|sheet| sheet.tick(delivered.time_ns / 1_000_000)) { return Handled::NoChange; },
         Event::MouseButton { button: breengel::buttons::LEFT, pressed, x, y } => {
@@ -1631,6 +1668,7 @@ fn handle(app: &mut App, menu: &mut MenuBar, delivered: &breengel::Delivered) ->
             if let Some(dialog) = app.dialog_mut() { let event = dialog.update(&input); app.answer(event); return Handled::Redraw; }
             // While its save runs, a shown question ignores the pointer, and so does the window behind it.
             if app.confirm.as_ref().is_some_and(|q| q.shown()) { return Handled::NoChange; }
+            if let Some(maker) = &mut app.maker { let answer = maker.pointer(&input, (x, y), Instant::now()); app.maker_answer(answer); return Handled::Redraw; }
             if let Some(sheet) = &mut app.sheet { let answer = sheet.pointer(&input, Theme::active()); app.sheet_answer(answer); return Handled::Redraw; }
             if let Some(picker) = &mut app.picker {
                 app.picking.down = pressed;
@@ -1656,6 +1694,12 @@ fn handle(app: &mut App, menu: &mut MenuBar, delivered: &breengel::Delivered) ->
                 return if dialog.last_update_redraw() { Handled::Redraw } else { Handled::NoChange };
             }
             if app.confirm.as_ref().is_some_and(|q| q.shown()) { return Handled::NoChange; }
+            if let Some(maker) = &mut app.maker {
+                let answer = maker.pointer(&InputState { mouse_down: down, ..input }, (x, y), Instant::now());
+                let redraw = maker.redraw;
+                app.maker_answer(answer);
+                return if redraw { Handled::Redraw } else { Handled::NoChange };
+            }
             if let Some(sheet) = &mut app.sheet {
                 sheet.pointer(&InputState { mouse_down: down, ..input }, Theme::active());
                 return if sheet.redraw { Handled::Redraw } else { Handled::NoChange };
@@ -1682,7 +1726,7 @@ fn handle(app: &mut App, menu: &mut MenuBar, delivered: &breengel::Delivered) ->
             }
         },
         // No row or button of a picker or a dialog is under a pointer outside the window.
-        Event::PointerLeave { .. } if !app.panel.down && !app.picking.down && (app.picker.is_some() || app.sheet.is_some() || app.dialog_mut().is_some()) => {
+        Event::PointerLeave { .. } if !app.panel.down && !app.picking.down && (app.picker.is_some() || app.sheet.is_some() || app.maker.is_some() || app.dialog_mut().is_some()) => {
             let (x, y) = app.outside();
             return handle(app, menu, &breengel::Delivered { event: Event::MouseMove { x, y }, ..delivered.clone() });
         }
@@ -1692,6 +1736,7 @@ fn handle(app: &mut App, menu: &mut MenuBar, delivered: &breengel::Delivered) ->
             let (before, drawn) = (app.look(), app.stroke.is_some() || app.select.drags() || app.select.changes().is_some());
             app.panel.leave();
             app.jiggle.held = None;
+            if let Some(maker) = &mut app.maker { maker.leave(); return Handled::Redraw; }
             if let Some(text) = &mut app.text { text.release(); }
             if let Some(polygon) = &mut app.polygon { polygon.let_go(); }
             // A stroke whose pointer is taken away ends where it is.
@@ -1745,6 +1790,8 @@ fn deliver(app: &mut App, menu: &mut MenuBar, delivered: &breengel::Delivered, r
 }
 fn dispatch_input(app: &mut App, menu: &mut MenuBar, delivered: &breengel::Delivered, redraw: &mut bool) -> Handled {
     let modal = menu.is_open() || app.covered();
+    // The maker alone changes while it is open, and nothing else lies over it.
+    let making = app.maker.is_some() && app.dialog_mut().is_none();
     let before = app.stroke_bounds();
     let drawn = app.stroke_points();
     let look = app.look();
@@ -1754,7 +1801,9 @@ fn dispatch_input(app: &mut App, menu: &mut MenuBar, delivered: &breengel::Deliv
     if handled == Handled::Redraw {
         app.bring_up();
         // What changed of the drawing itself, the screen finds (`App::show`).
-        let delta = if modal || menu.is_open() || app.covered() {
+        let delta = if let Some(maker) = app.maker.as_ref().filter(|_| making) {
+            Some(maker.panel())
+        } else if modal || menu.is_open() || app.covered() {
             None
         } else {
             let grown = if matches!(delivered.event, Event::MouseMove { .. }) { app.grown(drawn) } else { None };
@@ -1790,8 +1839,8 @@ fn present_frame(win: &mut Window, app: &mut App, menu: &MenuBar,
     if redraw && drawing.is_empty() && parts.iter().all(Clip::is_empty) || redraw && app.damage.is_none() { parts = vec![whole]; }
     parts.extend(drawing.into_iter().map(inside).filter(|r| !r.is_empty()));
     let (moving, now) = (app.moving(), Instant::now());
-    if !moving.is_empty() && app.living.advance(now) { parts.extend(moving.into_iter().map(inside)); }
-    if app.jiggle.wake(now).is_some_and(|wait| wait.is_zero()) { parts.extend(app.wobble(now).map(inside)); }
+    if !moving.is_empty() && app.beating().advance(now) { parts.extend(moving.into_iter().map(inside)); }
+    parts.extend(app.wobble_on(now).into_iter().map(inside));
     if parts.is_empty() { return Ok(()); }
     let parts = living::cover(parts, 4);
     // ACQUIRE's replay is repair of this back buffer, not new frame
@@ -1829,6 +1878,7 @@ fn main() {
     // The folder is looked into now, for the sheet to have its cards from the first time on.
     app.pictures.own = shelf::Shelf::new(home.join(shelf::FOLDER));
     app.pictures.own.refresh();
+    app.tub = Tub::new(home.join(tub::FOLDER));
     app.look_home();
     // What was open the last time is open again, unless this run is for one drawing alone.
     if !options.explicit_canvas && options.session.is_none() {
@@ -1867,7 +1917,7 @@ fn main() {
         if let Some(group) = app.group.as_ref().filter(|group| group.shown != sidebar) { sidebar = group.shown; menu.set_checked(SIDEBAR, sidebar); }
         // Its menus stay inside the client however the window is sized.
         menu.set_area(window);
-        if app.settle() | app.fill_sheet() { app.tree_stale = true; invalidate(&mut app, &mut redraw, None); }
+        if app.settle() | app.fill_sheet() | app.fill_tub() | app.follow_swaps() { app.tree_stale = true; invalidate(&mut app, &mut redraw, None); }
         // Nothing is taken in any more after the last copies were written (`all_kept`).
         if app.quit { break; }
         // The drawing in front can be another one now, and so can what the tabs say.
@@ -1887,9 +1937,9 @@ fn main() {
         app.feel(now);
         let (shown, trouble) = match app.show() { Ok(parts) => (parts, None), Err(e) => (Vec::new(), Some(e)) };
         app.tree_stale |= !shown.is_empty();
-        let (living, wobbles) = (!app.moving().is_empty(), app.jiggle.busy());
+        let (living, wobbles) = (!app.moving().is_empty(), app.wobbles(now).is_some());
         let moves = (living || wobbles) && !app.living.away(now, || win.hidden());
-        let due = living && app.living.due(now) || app.jiggle.wake(now).is_some_and(|wait| wait.is_zero());
+        let due = living && app.beating().due(now) || app.wobbles(now).is_some_and(|wait| wait.is_zero());
         let presentation_failed = if redraw || !shown.is_empty() || trouble.is_some() || moves && due {
             match trouble.map_or_else(|| present_frame(&mut win, &mut app, &menu, &mut font, font_size, redraw, shown), Err) {
                 Ok(()) => { if redraw { app.tree_stale = false; } app.start_file_io() }
@@ -1907,12 +1957,12 @@ fn main() {
         let connected = app.has_sockets();
         // A folder being read or made, a file being read or saved, or a sheet with pictures to draw wakes
         // the loop soon to show it.
-        let working = app.file_busy() || app.reads_again() || app.pictures.own.working() || app.sheet.as_ref().is_some_and(|sheet| !app.pictures.ready(sheet.picture_size(app.layout.scale))) || app.picker.as_ref().is_some_and(|picker| picker.loading() || app.picking.glimpses.working());
+        let working = app.file_busy() || app.reads_again() || app.pictures.own.working() || app.tub.working() || app.sheet.as_ref().is_some_and(|sheet| !app.pictures.ready(sheet.picture_size(app.layout.scale))) || app.picker.as_ref().is_some_and(|picker| picker.loading() || app.picking.glimpses.working());
         let wait = Duration::from_millis(if working { 16 } else { 100 });
         let now = Instant::now();
         // The first frame with something that moves has drawn it by now.
-        let next = (living && moves || !app.moving().is_empty() && !app.living.is_away()).then(|| app.living.wake(now));
-        let wobble = app.jiggle.wake(now).into_iter().chain(app.slosh.wake(now)).min().filter(|_| !app.living.is_away());
+        let next = (living && moves || !app.moving().is_empty() && !app.living.is_away()).then(|| app.beating().wake(now));
+        let wobble = app.wobbles(now).into_iter().chain(app.slosh.wake(now)).min().filter(|_| !app.living.is_away());
         let behind = app.screen.is_behind().then_some(Duration::ZERO);
         let wait = app.cursors.wake(now).into_iter().chain(next).chain(wobble).chain(behind).chain(app.go_wake(now)).fold(wait, Duration::min);
         let wait_ns = wait.as_nanos() as u64;
@@ -2013,6 +2063,7 @@ fn main() {
     // The user knows of what is lost here.
     if let Err(lost) = app.keeper.finish() { eprintln!("Gus Kit: {}", lost.why); }
     app.close_book();
+    app.tub.finish();
 }
 
 #[cfg(test)]
@@ -4927,6 +4978,65 @@ mod tests {
         }
         assert_eq!(app.canvas().seen().materials().map(|m| m.iter().filter(|&&m| m != 0).count()), Some(41 * 31));
         assert!(app.dirty() && app.undo_depth() == 1);
+    }
+
+    /// A slime is made with a few presses, paints, and is in the list of who made it, also the next time. What is changed later changes the
+    /// drawing only when its user says so, in one step that Undo takes back, and the file of before stays beside the new one.
+    #[test]
+    fn a_slime_of_one_s_own_is_made_used_changed_and_there_the_next_time() {
+        let home = std::env::temp_dir().join(format!("guskit-own-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let folder = home.join(tub::FOLDER);
+        let start = || { let mut app = canvas_area_app(1); app.tub = tub::Tub::new(folder.clone()); app };
+        let read = |app: &mut App| { app.fill_tub(); while app.tub.working() { app.fill_tub(); std::thread::yield_now(); } };
+        let files = || std::fs::read_dir(&folder).unwrap().flatten().filter(|e| e.path().is_file()).count();
+        let (mut app, mut pointer) = (start(), Pointer::new());
+        let press = |app: &mut App, pointer: &mut Pointer, key: &str| {
+            let nodes = app.maker.as_ref().unwrap().nodes();
+            let [x, y, w, h] = nodes.iter().find(|n| n.key == key).unwrap_or_else(|| panic!("no {key}")).bounds.map(|v| v as i32);
+            pointer.click(app, (x + w / 2, y + h / 2));
+        };
+        let l = app.layout;
+        pointer.click(&mut app, centre(l.texture_well));
+        pointer.click(&mut app, centre(l.make));
+        // One that nobody finished is there again.
+        press(&mut app, &mut pointer, "maker-surprise");
+        let made = app.maker.as_ref().unwrap().recipe.clone();
+        press(&mut app, &mut pointer, "maker-cancel");
+        assert!(app.maker.is_none() && !app.paint().is_own());
+        app.open_maker(None);
+        assert!(app.maker.as_ref().unwrap().recipe.is_like(&made));
+        press(&mut app, &mut pointer, "maker-save");
+        let old = app.paint();
+        assert!(old.is_own() && app.maker.is_none() && canvas::brew::recipe(old).unwrap().is_like(&made));
+        app.tool = 3;
+        for (pressed, at) in [(true, (20, 20)), (false, (60, 50))] { pointer.button(&mut app, pressed, (l.view.x + at.0, l.view.y + at.1)); }
+        let used = |app: &App| app.canvas().made().into_iter().collect::<Vec<_>>();
+        let key = |paint: canvas::textures::Paint| (paint.texture, paint.color);
+        assert_eq!(used(&app), [key(old)]);
+        read(&mut app);
+        assert!(files() == 1 && app.tub.all.len() == 1 && app.tub.all[0].paint == old);
+
+        // Changed for the tools alone, and then for the drawing, too.
+        app.open_maker(Some(old));
+        press(&mut app, &mut pointer, "maker-swatch-3");
+        press(&mut app, &mut pointer, "maker-save");
+        let new = app.paint();
+        assert!(new != old && new.family() == old.family() && used(&app) == [key(old)]);
+        read(&mut app);
+        app.open_maker(Some(new));
+        press(&mut app, &mut pointer, "maker-swatch-8");
+        press(&mut app, &mut pointer, "maker-repaint");
+        assert_eq!(used(&app), [key(app.paint())]);
+        app.action(UNDO);
+        assert_eq!(used(&app), [key(old)]);
+        app.tub.finish();
+        assert_eq!(files(), 1, "the ones before are in the folder with the versions");
+        let mut later = start();
+        read(&mut later);
+        assert!(later.tub.all.len() == 1 && later.tub.all[0].paint == app.paint());
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

@@ -8,7 +8,7 @@
 //! status line with the zoom's control at its end. The well opens the picker in a
 //! popover over the drawing: the hue bar, the saturation and value square, the preset swatches,
 //! and the recent colors, sized from the same grid. The texture well opens a popover of its own, with
-//! a swatch of each texture. While the Text tool is chosen, a well with the letters' font and size takes
+//! the button of the maker, a swatch of each texture, and one of each that people made, page by page. While the Text tool is chosen, a well with the letters' font and size takes
 //! the place of the brush sizes, and opens a third popover to choose them in. The toolkit places the popover beside the
 //! well and inside the window's current client, so a resize lays it out again; a client with no
 //! room for its full height gets a shorter one. Which part of the drawing shows in `view` is not decided here
@@ -56,6 +56,11 @@ const HUES: i32 = 360;
 /// A texture's swatch, in logical units, which are the image's pixels: large enough for two courses
 /// of bricks.
 const TEXTURE: (i32, i32) = (64, 48);
+/// How many of the textures that people made show at once, in how high a button the maker opens, and how large the pencil on
+/// one of them is.
+pub const OWNS: usize = 8;
+const MAKE_H: i32 = 44;
+const PENCIL: i32 = 22;
 /// A font's name and the height of a letter size's button, in logical units, and in how many columns
 /// the fonts stand.
 const FONT: (i32, i32) = (136, 32);
@@ -114,6 +119,13 @@ pub struct Layout {
     /// The popover that opens beside the texture well, and the swatches in it.
     pub texture_popover: Rect,
     pub textures: [Rect; TEXTURES.len()],
+    /// The button that opens the maker, what stands over the textures that people made, those, the pencils on them, and the two
+    /// buttons that turn their pages.
+    pub make: Rect,
+    pub own_label: Rect,
+    pub own: [Rect; OWNS],
+    pub changes: [Rect; OWNS],
+    pub pages: [Rect; 2],
     /// The popover that opens beside the well, and in it the hue bar, the square, a preview of
     /// the colour chosen, the preset swatches, and the recent colours.
     pub popover: Rect,
@@ -256,13 +268,20 @@ impl Layout {
         let recent = core::array::from_fn(|i| grid(y, i));
         let popover = r(popover.x, popover.y, popover.w, popover.h);
         let palette = r(x0, hue_y, bar, sv_y + picker.square - hue_y);
-        let lines = (TEXTURES.len() as i32 + COLUMNS - 1) / COLUMNS;
-        let size = (COLUMNS * (TEXTURE.0 + gap) - gap + 2 * step, lines * (TEXTURE.1 + gap) - gap + 2 * step);
+        let (lines, owns) = ((TEXTURES.len() as i32 + COLUMNS - 1) / COLUMNS, OWNS as i32 / COLUMNS);
+        let turn = header.max(24);
+        let size = (COLUMNS * (TEXTURE.0 + gap) - gap + 2 * step, MAKE_H + gap + (lines + owns) * (TEXTURE.1 + gap) + turn + gap - gap + 2 * step);
         let panel = beside_well("Texture", texture_anchor, size, client, top + head, theme).rect();
-        let textures = core::array::from_fn(|i| {
-            let (column, line) = (i as i32 % COLUMNS, i as i32 / COLUMNS);
-            r(panel.x + step + column * (TEXTURE.0 + gap), panel.y + step + line * (TEXTURE.1 + gap), TEXTURE.0, TEXTURE.1)
-        });
+        let (left_edge, wide) = (panel.x + step, size.0 - 2 * step);
+        let make = r(left_edge, panel.y + step, wide, MAKE_H);
+        let texture = |top: i32, i: usize| (left_edge + i as i32 % COLUMNS * (TEXTURE.0 + gap), top + i as i32 / COLUMNS * (TEXTURE.1 + gap));
+        let first = panel.y + step + MAKE_H + gap;
+        let textures = core::array::from_fn(|i| { let (x, y) = texture(first, i); r(x, y, TEXTURE.0, TEXTURE.1) });
+        let label = first + lines * (TEXTURE.1 + gap);
+        let own_label = r(left_edge, label, wide - 2 * (turn + gap), turn);
+        let pages = [2, 1].map(|n| r(left_edge + wide - n * turn - (n - 1) * gap, label, turn, turn));
+        let own = core::array::from_fn(|i| { let (x, y) = texture(label + turn + gap, i); r(x, y, TEXTURE.0, TEXTURE.1) });
+        let changes = core::array::from_fn(|i| { let (x, y) = texture(label + turn + gap, i); r(x + TEXTURE.0 - PENCIL - 2, y + 2, PENCIL, PENCIL) });
         let texture_popover = r(panel.x, panel.y, panel.w, panel.h);
         let ((font_w, font_h), lines) = (FONT, 12 / FONT_COLUMNS);
         let fonts_w = FONT_COLUMNS * (font_w + gap) - gap;
@@ -289,7 +308,7 @@ impl Layout {
             scale, grid: g, client: Rect::new(people, 0, client_w, client_h), people: r(-people, top, people, 4096),
             sidebar: r(0, top, side, 4096),
             tools_header, tools, sizes_header, sizes, slider, size_card, colors_header, well, styles_header, styles,
-            textures_header, texture_well, texture_popover, textures,
+            textures_header, texture_well, texture_popover, textures, make, own_label, own, changes, pages,
             letters_well, letters_popover, fonts, letters,
             popover, presets_label, presets, recent_label, recent, palette, hue, sv, preview,
             tabs: r(side, top, (client_w - side).max(0), strip),

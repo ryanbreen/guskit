@@ -35,9 +35,10 @@ pub fn well(bounds: [i64; 4], color: [u8; 3], open: bool) -> Node {
 pub fn texture_well(bounds: [i64; 4], texture: &str, open: bool) -> Node {
     node("texture-well", Role::Button, bounds, json!({"texture":texture,"open":open}))
 }
-/// The swatch of a texture, `texture-` and its number.
-pub fn texture(bounds: [i64; 4], number: usize, name: &str, chosen: bool) -> Node {
-    let mut n = node(&format!("texture-{number}"), Role::Button, bounds, Value::Null);
+/// The swatch of a texture, `texture-` and its number, or `texture-own-` and its place for one that somebody made, and the buttons
+/// beside them.
+pub fn texture(bounds: [i64; 4], key: &str, name: &str, chosen: bool) -> Node {
+    let mut n = node(key, Role::Button, bounds, Value::Null);
     n.name = name.into();
     if chosen { n.flags.push(Flag::Selected); }
     n

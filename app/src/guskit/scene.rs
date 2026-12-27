@@ -15,13 +15,14 @@
 //! thing is kept in pieces: what was poured between several things, a background (`Rest::Paper`), and the oldest things of
 //! a drawing that has more of them than `MOST` or takes more memory for them than `ROOM`. These look as before, and can no
 //! more be taken alone. A background is kept as it came, too, for what is erased on it (`back`).
-use super::canvas::{BARE, shape::{self, along, Path, Row, Within}, textures::Paint, Canvas, Color, Kept};
+use super::canvas::{brew, recipe::Recipe, BARE, shape::{self, along, Path, Row, Within}, textures::Paint, Canvas, Color, Kept};
 use libcollab::wire::{self, Area, Change, DrawOp, Id, Look, Point, Rest, BEFORE};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
 #[path = "pour.rs"] mod pour;
 #[path = "back.rs"] mod back;
+#[path = "made.rs"] mod made;
 #[path = "pack.rs"] pub mod pack;
 #[path = "tiles.rs"] pub mod tiles;
 #[path = "written.rs"] pub mod written;
@@ -370,6 +371,8 @@ impl Thing {
     }
     /// The materials that move in it, each once.
     pub fn materials(&self) -> BTreeSet<u8> { self.inks().map(|ink| ink.paint.material()).filter(|&m| m != 0).collect() }
+    /// The color of the first ink that has a material.
+    pub fn color_of(&self, material: u8) -> [u8; 3] { self.inks().find(|ink| ink.paint.material() == material).map_or([0; 3], |ink| ink.paint.color) }
     /// The same with the pattern of each material starting so much farther on, for the window to know it by (`living::NAMED`).
     pub fn named(&self, by: impl Fn(u8) -> i32) -> Self {
         let mut new = self.clone().renewed();
@@ -1306,6 +1309,8 @@ impl Drawing {
                 }
             }
             DrawOp::Put { part, rest, bytes, .. } => self.put(id, *part, *rest, bytes),
+            DrawOp::Texture { paint, bytes } => if let Some(recipe) = Recipe::from_bytes(bytes) { brew::learn((*paint).into(), recipe); },
+            DrawOp::Swap { to, edge, .. } => self.swap((*to).into(), *edge),
             DrawOp::Begin { .. } | DrawOp::Undo => {}
         }
         let _ = self.scene.press(MOST, ROOM, &mut { i64::MAX });

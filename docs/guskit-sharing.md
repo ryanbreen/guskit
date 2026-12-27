@@ -185,7 +185,7 @@ the paper, and one that takes more is not laid down. The largest window's takes 
 Who joins begins where the host looks at that moment, at the host's zoom. From then on each person looks where they like
 ([The endless canvas](guskit-canvas.md)), and the size of one window means nothing to another.
 
-Both sides need the same version of the session protocol, which is 11
+Both sides need the same version of the session protocol, which is 13
 (`libs/libcollab/src/host.rs`). When one of them is older, the join is refused
 and the joining Gus Kit says which side needs the newer one.
 
@@ -214,7 +214,7 @@ A session is about one drawing, and stays with it. New and New from Template ope
 A shape is the same pixels on every side ([Lines and shapes in Gus Kit](guskit-shapes.md)). Anybody can select, move,
 resize, and remove what is on the drawing, whoever drew it, and the others see it move
 ([Selecting, moving, and resizing](guskit-select.md#in-a-session)).
-Everybody sees the same textures, and lava and slime move on every side
+Everybody sees the same textures, also those that one of you made ([Make your own slime](guskit-own-textures.md)), and lava and slime move on every side
 ([Textures in Gus Kit](guskit-textures.md)). A text goes to the others as
 painted letters, so they need none of its fonts ([Text in Gus Kit](guskit-text.md)).
 

@@ -180,7 +180,7 @@ pub struct Select {
     /// The arrow key that moved it last: its release ends that step, and no other key's does.
     pub arrow: u32,
     /// The color and the texture that this user painted with before a chosen thing showed its own in the palette.
-    pub own: Option<(u16, u8, u8, Option<[u8; 3]>, u8)>,
+    pub own: Option<(u16, u8, u8, Option<[u8; 3]>, u8, [u8; 3])>,
     /// The part of the window that the box and the marks took on the last frame.
     pub marked: Option<Clip>,
 }
