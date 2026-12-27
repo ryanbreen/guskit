@@ -25,6 +25,8 @@ New from Template, with a page for coloring in at the end.
   [Sounds](docs/guskit-sounds.md)
 - What you drew stays a thing that you can pick up, move, and make bigger, and so does text.
   [Selecting](docs/guskit-select.md) · [Text](docs/guskit-text.md)
+- Everything you drew is in a tree of layers, with groups, and with who made and changed each.
+  [Layers](docs/guskit-layers.md)
 - The canvas goes on in every direction, and each drawing has a tab.
   [The canvas](docs/guskit-canvas.md) · [Tabs](docs/guskit-tabs.md)
 - A drawing is a `.gus` file. Saving over one keeps the old one, too.

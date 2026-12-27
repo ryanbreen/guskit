@@ -18,7 +18,8 @@ circles, polygons, texts, and the strokes of the pen and the brush.
 One drag is one step of Undo, and so is a removal, a choice in the panel, or an arrow key held down, also when Shift is
 let go before it.
 
-The topmost thing under the pointer is taken. An empty shape is taken by its edge, and by its inside when nothing else
+The topmost thing under the pointer is taken, but nothing that is hidden or locked in [the layers](guskit-layers.md), or that their filter
+hides. What is selected is chosen in that list, too. An empty shape is taken by its edge, and by its inside when nothing else
 is there. The selected shape can be dragged also where something lies over it; a press there that moves nothing selects
 what lies on top. A shape in the color of what it lies on is one of its own, and Undo takes back that one alone. A line
 whose end is dragged, or a shape that gets smaller, never disappears in what was erased from it: it stops at the last size
@@ -81,7 +82,7 @@ what Fill poured on paper between several shapes, and the backgrounds Saturn Nig
 
 ## The limit
 
-A drawing keeps 20,000 things, or as many as fit in 24 MiB. Past either, the lowest one becomes a part of the paper.
+A drawing keeps 20,000 things, or as many as fit in 24 MiB. Past either, the lowest one that shows becomes a part of the paper.
 No pixel changes, and it can no more be selected.
 
 Measured with 5,000 strokes (each of five points):

@@ -41,6 +41,9 @@ with it. The eraser bares the paper as it is, in its color or with its pattern.
 The edge of a letter is soft: its pixels have some of the letter's color and some of what lies under them. So a fill inside
 a letter goes on under that edge, to the middle of the letter, and a fill of the letter takes its edge along.
 
+A fill goes by what shows. What is hidden in [the layers](guskit-layers.md), or by their filter, neither stops it nor gets any of the
+color. What is locked stops it and keeps its own color.
+
 On a background, a picture that is part of the paper, a fill goes over all colors that change little by little from pixel to
 pixel, such as a whole sky ([Templates](guskit-templates.md#a-background)).
 
