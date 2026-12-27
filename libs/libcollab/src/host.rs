@@ -1,6 +1,6 @@
 //! Transport-independent host sequencing for collaboration sessions.
 extern crate alloc;
-use crate::{wire::{self, DrawOp, Message, Presence, Sight}, Live};
+use crate::{wire::{self, DrawOp, Id, Message, Presence, Sight}, Live};
 use alloc::{collections::BTreeMap, vec::Vec};
 
 /// The two sides of a session speak the same version, or the host refuses the join. Version 2 is
@@ -9,8 +9,13 @@ use alloc::{collections::BTreeMap, vec::Vec};
 /// templates of one's own, and version 7 for a drawing without an end. Version 8 is for any number of drawings, each with
 /// a session of its own, on one connection between two computers (`crate::line`). Version 9 is for the night sky as a
 /// texture, which an older copy would draw as another one, version 10 for a background that stays under what is erased, and version 11 for what a
-/// fill of a background goes over and what it goes along with.
-pub const VERSION: u16 = 11;
+/// fill of a background goes over and what it goes along with. Version 12 is for the tree of layers, with who made and
+/// changed each of them.
+pub const VERSION: u16 = 12;
+/// Why an operation is refused that the drawing has no room for.
+pub const NO_ROOM: &[u8] = b"no-room";
+/// How many seconds the time of what somebody does can be behind (`DrawOp::Sign`).
+const SIGNED: u32 = 60;
 
 /// Why a join with version `theirs` is refused, for its user to read.
 pub fn version_refusal(theirs: u16) -> Option<&'static [u8]> {
@@ -61,6 +66,10 @@ pub struct HostCore {
     live: Live,
     next_peer: u16,
     session_name: Option<Vec<u8>>,
+    /// The seconds since 1970, from whoever runs this one. Without a time nobody's name goes into the log.
+    pub now: u32,
+    /// When the log last said who somebody is.
+    signed: BTreeMap<u8, u32>,
 }
 
 impl Default for HostCore {
@@ -79,6 +88,8 @@ impl HostCore {
             live: Live::default(),
             next_peer: 1,
             session_name: None,
+            now: 0,
+            signed: BTreeMap::new(),
         }
     }
 
@@ -108,29 +119,29 @@ impl HostCore {
     }
 
     pub fn bytes(&mut self, conn: u32, data: &[u8]) -> Vec<Output> {
+        self.take(conn, data);
         let mut out = Vec::new();
-        let Some(c) = self.connections.get_mut(&conn) else {
-            return out;
-        };
-        c.input.extend_from_slice(data);
-        loop {
-            let decoded = match self.connections.get(&conn) {
-                Some(c) => wire::decode(&c.input),
-                None => break,
-            };
-            match decoded {
-                Ok(Some((message, used))) => {
-                    self.connections.get_mut(&conn).unwrap().input.drain(..used);
-                    self.message(conn, message, &mut out);
-                }
-                Ok(None) => break,
-                Err(_) => {
-                    self.disconnect(conn, b"decode", true, &mut out);
-                    break;
-                }
-            }
-        }
+        while let Some(more) = self.next(conn, |_, _| true) { out.extend(more); }
         out
+    }
+    /// Take in what came, for `next`.
+    pub fn take(&mut self, conn: u32, data: &[u8]) {
+        if let Some(c) = self.connections.get_mut(&conn) { c.input.extend_from_slice(data); }
+    }
+    /// Answer the next message of a connection, if all of it is here. `room` says whether the drawing has room for an
+    /// operation, once all that came before that is on it. One without is refused, so it is in nobody's log: what the log
+    /// has is done on every side, also when an Undo has all of it done again.
+    pub fn next(&mut self, conn: u32, room: impl FnOnce(Id, &DrawOp) -> bool) -> Option<Vec<Output>> {
+        let mut out = Vec::new();
+        match wire::decode(&self.connections.get(&conn)?.input) {
+            Ok(Some((message, used))) => {
+                self.connections.get_mut(&conn)?.input.drain(..used);
+                self.message(conn, message, room, &mut out);
+            }
+            Ok(None) => return None,
+            Err(_) => self.disconnect(conn, b"decode", true, &mut out),
+        }
+        Some(out)
     }
 
     /// The host closes the drawing: everybody hears so, behind all that was drawn, and keeps what is there.
@@ -155,18 +166,21 @@ impl HostCore {
         out
     }
 
-    pub fn submit(&mut self, op: DrawOp) -> Vec<Output> {
+    pub fn submit(&mut self, op: DrawOp) -> Vec<Output> { self.submit_if(op, |_, _| true) }
+    /// The same, if there is `room` for it (`next`).
+    pub fn submit_if(&mut self, op: DrawOp, room: impl FnOnce(Id, &DrawOp) -> bool) -> Vec<Output> {
         let mut out = Vec::new();
         self.host_local = self
             .host_local
             .checked_add(1)
             .expect("host local sequence exhausted");
-        if let Some(reason) = self.refusal(0, &op) {
+        if let Some(reason) = self.refusal(Id { peer: 0, local: self.host_local }, &op, room) {
             out.push(Output::Event(Event::Refused {
                 local: self.host_local,
                 reason: reason.to_vec(),
             }));
         } else {
+            self.sign(0, &op, &mut out);
             self.admit(0, self.host_local, op, &mut out);
         }
         out
@@ -189,7 +203,7 @@ impl HostCore {
         }
     }
 
-    fn message(&mut self, conn: u32, message: Message, out: &mut Vec<Output>) {
+    fn message(&mut self, conn: u32, message: Message, room: impl FnOnce(Id, &DrawOp) -> bool, out: &mut Vec<Output>) {
         let peer = self.connections[&conn].peer;
         match (peer, message) {
             (None, Message::Hello { version, name }) => {
@@ -283,7 +297,7 @@ impl HostCore {
                     self.disconnect(conn, b"sequence", true, out);
                 } else {
                     c.next_local += 1;
-                    if let Some(reason) = self.refusal(peer, &op) {
+                    if let Some(reason) = self.refusal(Id { peer, local }, &op, room) {
                         Self::frame(
                             conn,
                             Message::Refused {
@@ -293,6 +307,7 @@ impl HostCore {
                             out,
                         );
                     } else {
+                        self.sign(peer, &op, out);
                         let global = self
                             .global
                             .checked_add(1)
@@ -315,6 +330,15 @@ impl HostCore {
         }
     }
 
+    /// Say in the log who does what comes next, unless it said so within the last minute.
+    fn sign(&mut self, peer: u8, op: &DrawOp, out: &mut Vec<Output>) {
+        if self.now == 0 || *op == DrawOp::Undo || self.signed.get(&peer).is_some_and(|at| self.now.abs_diff(*at) < SIGNED) { return; }
+        let name = if peer == 0 { self.session_name.as_ref() } else { self.connections.values().find(|c| c.peer == Some(peer)).map(|c| &c.name) };
+        let Some(name) = name.filter(|name| !name.is_empty()) else { return };
+        let name = name[..name.len().min(wire::MAX_NAME)].to_vec();
+        self.signed.insert(peer, self.now);
+        self.admit(peer, 0, DrawOp::Sign { name, time: self.now }, out);
+    }
     fn admit(&mut self, peer: u8, local: u32, op: DrawOp, out: &mut Vec<Output>) {
         self.global = self
             .global
@@ -377,13 +401,13 @@ impl HostCore {
         });
     }
 
-    fn refusal(&self, peer: u8, op: &DrawOp) -> Option<&'static [u8]> {
+    fn refusal(&self, id: Id, op: &DrawOp, room: impl FnOnce(Id, &DrawOp) -> bool) -> Option<&'static [u8]> {
         if !op.valid() {
             return Some(b"invalid-coords");
         }
-        if *op == DrawOp::Undo && self.live.depth(peer) == 0 {
+        if *op == DrawOp::Undo && self.live.depth(id.peer) == 0 {
             return Some(b"nothing-to-undo");
         }
-        None
+        (!room(id, op)).then_some(NO_ROOM)
     }
 }

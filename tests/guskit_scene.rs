@@ -235,6 +235,50 @@ fn a_thing_in_hand_shows_as_it_will_be() {
         }
     }
 }
+/// A window follows what somebody does in the tree of layers, hides, or does not look at, and paints no more for a row that
+/// went from the bottom to the top than that row takes.
+#[test]
+fn a_window_follows_the_tree_of_layers() {
+    use libcollab::wire::{By, Place, Row};
+    let size = (400, 300);
+    let rows = |rows: &[wire::Id], row| DrawOp::Rows { gesture: 1, rows: rows.into(), row };
+    for seed in 0..40 {
+        let mut dice = Dice(seed * 19 + 2, true, (0, 0));
+        let mut drawing = Drawing::default();
+        for n in 0..30 {
+            drawing.sign(Some(scene::tree::Who { name: ["Eve", "Bob"][n % 2].into(), time: 1 }));
+            let op = some_op(&mut dice, size, &drawing);
+            drawing.act_alone(&op);
+        }
+        let mut view = View::new(Area::new(0, 0, size.0 as i32, size.1 as i32), (seed % 2) as u8);
+        view.show(&drawing, Vec::new());
+        for step in 0..12 {
+            let all: Vec<wire::Id> = drawing.rows().map(|row| row.0).collect();
+            let mut one = || all[dice.next(all.len() as u32) as usize];
+            let (a, b) = (one(), one());
+            match dice.next(6) {
+                0 => drawing.act_alone(&rows(&[a, b], Row::Group([][..].into()))),
+                1 | 2 => drawing.act_alone(&rows(&[a], Row::Lay(Place::Over(b)))),
+                3 => drawing.act_alone(&rows(&[a, b], Row::Hide(step % 2 == 0))),
+                4 => drawing = drawing.veiled(Some(std::sync::Arc::new(scene::tree::Veil { by: [By::Made, By::Untouched][step % 2], names: vec!["Eve".into()] }))),
+                _ => drawing = drawing.veiled(None),
+            }
+            view.show(&drawing, Vec::new());
+            let mut fresh = View::new(view.area, view.level);
+            fresh.show(&drawing, Vec::new());
+            assert_eq!(first_difference(&view.shown, &fresh.shown), None, "seed {seed}, step {step}");
+            if view.level == 0 { assert_eq!(first_difference(&view.shown, &drawing.part(view.area)), None, "seed {seed}, step {step}"); }
+        }
+    }
+    let mut drawing = Drawing::default();
+    for i in 0..400 { let at = (i % 20 * 40, i / 20 * 40); drawing.act_alone(&ops::shape(3, 1, None, Some(Paint::plain([i as u8; 3])), &[at, (at.0 + 60, at.1 + 60)])); }
+    let mut view = View::new(Area::new(0, 0, 800, 800), 0);
+    view.show(&drawing, Vec::new());
+    let painted = view.painted;
+    drawing.act_alone(&rows(&[wire::Id { peer: wire::BEFORE, local: 1 }], Row::Lay(Place::Over(wire::Id { peer: wire::BEFORE, local: 400 }))));
+    view.show(&drawing, Vec::new());
+    assert!((1..=4).contains(&(view.painted - painted)), "{} pieces were painted", view.painted - painted);
+}
 /// A text of a few large letters, as levels: bars and slopes with soft edges, and gaps between them.
 fn letters(dice: &mut Dice, area: Area, paint: Paint) -> DrawOp {
     let slope = 3 + dice.next(5) as i32;
@@ -848,7 +892,8 @@ fn a_fill_of_a_large_background_takes_little_memory() {
 #[test]
 fn a_small_message_takes_no_large_memory() {
     let bytes = |pieces: u32| {
-        let mut b = vec![0, 0, 0, 255, 255, 255, 0, 0];
+        // No corner, white paper with no pieces, no things, and no more of a tree than that.
+        let mut b = vec![0, 0, 0, 255, 255, 255, 0, 0, 0];
         wire::put_count(pieces, &mut b);
         for i in 0..pieces as i32 { wire::put_int(i % 200, &mut b); wire::put_int(i / 200, &mut b); wire::put_count(4096 << 3 | 2, &mut b); b.extend_from_slice(&[9, 9, 9]); }
         b

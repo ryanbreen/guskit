@@ -25,18 +25,21 @@ impl Live {
     /// Take the last entry of `log`. For an Undo it gives the places of what that took back.
     pub fn take(&mut self, log: &[wire::Message]) -> alloc::vec::Vec<usize> {
         let Some(wire::Message::Apply { peer, op, .. }) = log.last() else { return Default::default() };
+        if *op == wire::DrawOp::Undo { return self.back(*peer, log); }
         let hand = self.hands.entry(*peer).or_default();
-        if *op == wire::DrawOp::Undo {
-            let Some((key, first)) = hand.pop() else { return Default::default() };
-            let from = self.at.partition_point(|&at| at < first);
-            let (gone, kept) = self.at.split_off(from).into_iter().partition(|&at| gesture_key(&log[at]) == Some(key));
-            self.at.extend::<alloc::vec::Vec<usize>>(kept);
-            return gone;
-        }
         let at = log.len() - 1;
+        if let wire::DrawOp::Sign { .. } = op { self.at.push(at); return Default::default(); }
         if let Some(key) = gesture_key(&log[at]).filter(|key| hand.last().is_none_or(|(last, _)| last != key)) { hand.push((key, at)); }
         self.at.push(at);
         Default::default()
+    }
+    /// Take back what a user did last, by the places of it in the log.
+    pub fn back(&mut self, peer: u8, log: &[wire::Message]) -> alloc::vec::Vec<usize> {
+        let Some((key, first)) = self.hands.get_mut(&peer).and_then(alloc::vec::Vec::pop) else { return Default::default() };
+        let from = self.at.partition_point(|&at| at < first);
+        let (gone, kept) = self.at.split_off(from).into_iter().partition(|&at| gesture_key(&log[at]) == Some(key));
+        self.at.extend::<alloc::vec::Vec<usize>>(kept);
+        gone
     }
     pub fn places(&self) -> &[usize] { &self.at }
     /// How often a user can undo.

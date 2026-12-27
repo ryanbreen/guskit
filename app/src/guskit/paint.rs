@@ -312,12 +312,15 @@ pub(super) fn render(fb: &mut Surface, app: &mut App, menu: &MenuBar, font: &mut
     app.draw_text_marks(fb, accent);
     app.draw_corners(fb, accent);
     app.draw_way_back(fb, accent);
-    let under = |(x, y): Point| app.canvas().part_from(app.view.texels(Clip::new(app.view.spot((x, y)).0, app.view.spot((x, y)).1, 32 * s, 32 * s)), app.view.level());
+    app.draw_filter_sign(fb, theme);
+    let seen_now = app.seen(app.canvas());
+    let under = |(x, y): Point| seen_now.part_from(app.view.texels(Clip::new(app.view.spot((x, y)).0, app.view.spot((x, y)).1, 32 * s, 32 * s)), app.view.level());
     app.cursors.draw(fb, under, |fb, name, x, row, color| { draw_label(fb, font.as_mut(), LABEL_SIZE, name, x, row, color); });
     fb.pop_clip();
     let r = Rect::new(l.view.x, l.view.y - line, l.view.w, line);
     shapes::fill_rect(fb, r.x, r.y, r.w, r.h, edge);
     if seen(l.people) { app.draw_people(fb, theme); }
+    if l.layers.w > 0 && seen(l.layers) { app.draw_layers(fb, theme); }
     // The tabs name the drawings, and the row below says what last happened to the one in front, with the zoom at its end.
     if seen(l.tabs) { app.draw_tabs(fb, theme); }
     shapes::fill_rect(fb, l.view.x, l.tabs.bottom(), l.view.w, r.y - l.tabs.bottom(), side);
@@ -381,6 +384,7 @@ pub(super) fn render(fb: &mut Surface, app: &mut App, menu: &MenuBar, font: &mut
         fb.pop_clip();
     }
     app.draw_tooltip(fb, theme);
+
     menu.draw(fb, theme);
     if let Some(picker) = &app.picker { picker.draw(fb, theme); }
     app.draw_modal(fb, theme);

@@ -73,6 +73,32 @@ pub enum Change {
     Remove,
 }
 
+/// What becomes of some rows of the tree of layers: of things, and of groups, which are things that paint nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Row {
+    /// They lie there, in the order that they have, each group with all that is in it.
+    Lay(Place),
+    /// They lie in a new group of that name, where the topmost of them was. Its number is the operation's.
+    Group(Arc<[u8]>),
+    /// Nobody sees them, or everybody again.
+    Hide(bool),
+    /// Nobody changes them, or everybody again.
+    Lock(bool),
+    /// The first of them has that name, or with an empty one the name that says what it is.
+    Name(Arc<[u8]>),
+    /// They are gone. What is left of a group that goes lies where the group was.
+    Remove,
+    /// They lie so far from where they were on the drawing, each group with all that is in it, and what they are painted with
+    /// goes along.
+    Move(Point),
+}
+/// Where rows go in the tree, by a row that is there: on top in that group, or just over or under that row, in its group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place { Into(Id), Over(Id), Under(Id) }
+/// Whose things somebody looks at: those that one of these people made, that one of them changed, either, or neither.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum By { Made, Changed, Touched, Untouched }
+
 /// What comes after a part of a drawing (`DrawOp::Put`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rest {
@@ -103,18 +129,26 @@ pub enum DrawOp {
     /// as a stroke's. Nothing of it is there before its last part, and then it lies under all that others drew meanwhile.
     Put { gesture: u32, part: u32, rest: Rest, bytes: Arc<[u8]> },
     Undo,
+    /// More rows than an operation carries go in several of one gesture.
+    Rows { gesture: u32, rows: Arc<[Id]>, row: Row },
+    /// The next operation of the same gesture, a fill or a stroke of the eraser, leaves alone what its user does not see:
+    /// all things but those that these people made, changed, or did not touch.
+    Veil { gesture: u32, by: By, names: Vec<Vec<u8>> },
+    /// Who does what comes next from this side, and when, in seconds since 1970. Only the host says so, from the name with
+    /// which somebody joined and by its own clock. It draws nothing, and no Undo takes it back.
+    Sign { name: Vec<u8>, time: u32 },
 }
 impl DrawOp {
     /// What everything that one Undo takes back shares: the parts of a stroke or of a text, or all of a picture.
     pub fn gesture(&self) -> Option<u32> {
         match self {
-            Self::Stroke { gesture, .. } | Self::Shape { gesture, .. } | Self::Fill { gesture, .. } | Self::Letters { gesture, .. } | Self::Begin { gesture } | Self::Put { gesture, .. } => Some(*gesture),
+            Self::Stroke { gesture, .. } | Self::Shape { gesture, .. } | Self::Fill { gesture, .. } | Self::Letters { gesture, .. } | Self::Begin { gesture } | Self::Put { gesture, .. } | Self::Rows { gesture, .. } | Self::Veil { gesture, .. } => Some(*gesture),
             _ => None,
         }
     }
     /// The same operation as a part of that gesture.
     pub fn of(mut self, of: u32) -> Self {
-        if let Self::Stroke { gesture, .. } | Self::Shape { gesture, .. } | Self::Fill { gesture, .. } | Self::Letters { gesture, .. } | Self::Begin { gesture } | Self::Put { gesture, .. } = &mut self { *gesture = of; }
+        if let Self::Stroke { gesture, .. } | Self::Shape { gesture, .. } | Self::Fill { gesture, .. } | Self::Letters { gesture, .. } | Self::Begin { gesture } | Self::Put { gesture, .. } | Self::Rows { gesture, .. } | Self::Veil { gesture, .. } = &mut self { *gesture = of; }
         self
     }
 }
@@ -134,6 +168,10 @@ pub const MAX_POINTS: usize = 2048;
 /// The most bytes of a part of a drawing that a message carries, and of a whole drawing in such parts.
 pub const MAX_PART: usize = 60_000;
 pub const MAX_PUT: usize = 14 << 20;
+/// The most rows of the tree that an operation has: so many of any numbers fit in a message.
+pub const MAX_ROWS: usize = 8000;
+/// The most people that a `Veil` names.
+pub const MAX_VEIL: usize = 64;
 /// Whether a line can be that wide.
 pub fn is_width(width: u8) -> bool { (1..=MAX_WIDTH).contains(&width) }
 /// Where somebody points and what they are drawing: no part of the drawing. Each one replaces the
@@ -198,6 +236,10 @@ impl DrawOp {
             // What the bytes say is looked at once all of them are there.
             Self::Put { gesture, bytes, .. } => *gesture != 0 && (1..=MAX_PART).contains(&bytes.len()),
             Self::Undo => true,
+            Self::Rows { gesture, rows, row } => *gesture != 0 && rows.len() <= MAX_ROWS && match row { Row::Group(name) | Row::Name(name) => name.len() <= MAX_NAME, Row::Move(by) => near(&[*by]), _ => true },
+            Self::Veil { gesture, names, .. } => *gesture != 0 && names.len() <= MAX_VEIL && names.iter().all(|name| name.len() <= MAX_NAME),
+            // Nobody signs for somebody else, or in another time than the host's.
+            Self::Sign { .. } => false,
         }
     }
 }
@@ -387,6 +429,38 @@ fn put_drawop(v: &DrawOp, b: &mut Vec<u8>) {
         // 7 was for a new drawing in place of the old one, up to version 7.
         DrawOp::Undo => b.push(8),
         DrawOp::Put { gesture, part, rest, bytes } => { b.push(9); put_count(*gesture, b); put_count(*part, b); b.push(*rest as u8); b.extend_from_slice(bytes); }
+        DrawOp::Rows { gesture, rows, row } => {
+            b.push(10);
+            put_count(*gesture, b);
+            put_ids(rows, b);
+            match row {
+                Row::Lay(place) => { let (tag, id) = match place { Place::Into(id) => (1, id), Place::Over(id) => (2, id), Place::Under(id) => (3, id) }; b.push(tag); put_id(*id, b); }
+                Row::Group(name) => { b.push(4); put_name(name, b); }
+                Row::Hide(on) => b.extend_from_slice(&[5, u8::from(*on)]),
+                Row::Lock(on) => b.extend_from_slice(&[6, u8::from(*on)]),
+                Row::Name(name) => { b.push(7); put_name(name, b); }
+                Row::Remove => b.push(8),
+                Row::Move(by) => { b.push(9); put_point(*by, b); }
+            }
+        }
+        DrawOp::Veil { gesture, by, names } => {
+            b.push(11);
+            put_count(*gesture, b);
+            b.extend_from_slice(&[*by as u8, names.len().min(MAX_VEIL) as u8]);
+            for name in names.iter().take(MAX_VEIL) { put_name(name, b); }
+        }
+        DrawOp::Sign { name, time } => { b.push(12); put_name(name, b); b.extend_from_slice(&time.to_le_bytes()); }
+    }
+}
+/// The numbers of some things: how many, and in stretches of one person's that person, how many, and by how much each is
+/// farther than the one before it.
+fn put_ids(ids: &[Id], b: &mut Vec<u8>) {
+    put_count(ids.len() as u32, b);
+    for of in ids.chunk_by(|a, b| a.peer == b.peer) {
+        b.push(of[0].peer);
+        put_count(of.len() as u32, b);
+        let mut last = 0u32;
+        for id in of { put_int(id.local.wrapping_sub(last) as i32, b); last = id.local; }
     }
 }
 fn put_message(v: &Message, b: &mut Vec<u8>) -> u8 {
@@ -546,6 +620,19 @@ impl<'a> Reader<'a> {
         Some(Look { width, line, inside, edge }).filter(Look::valid).ok_or(DecodeError::BadValue)
     }
     fn id(&mut self) -> Result<Id, DecodeError> { Ok(Id { peer: self.u8()?, local: self.count()? }) }
+    fn ids(&mut self) -> Result<Vec<Id>, DecodeError> {
+        let count = self.count()? as usize;
+        if count > MAX_ROWS { return Err(DecodeError::BadValue); }
+        let mut ids = Vec::new();
+        while ids.len() < count {
+            let (peer, many) = (self.u8()?, self.count()? as usize);
+            if many == 0 || many > count - ids.len() { return Err(DecodeError::BadValue); }
+            let mut last = 0u32;
+            for _ in 0..many { last = last.wrapping_add(self.int()? as u32); ids.push(Id { peer, local: last }); }
+        }
+        Ok(ids)
+    }
+    fn flag(&mut self) -> Result<bool, DecodeError> { match self.u8()? { 0 => Ok(false), 1 => Ok(true), _ => Err(DecodeError::BadValue) } }
     fn change(&mut self) -> Result<Change, DecodeError> {
         Ok(match self.u8()? {
             1 => Change::Place { to: self.area()?, shift: self.point()? },
@@ -597,6 +684,25 @@ fn get_drawop(r: &mut Reader<'_>) -> Result<DrawOp, DecodeError> {
         6 => DrawOp::Begin { gesture: r.count()? },
         8 => DrawOp::Undo,
         9 => DrawOp::Put { gesture: r.count()?, part: r.count()?, rest: match r.u8()? { 0 => Rest::More, 1 => Rest::Paper, _ => return Err(DecodeError::BadValue) }, bytes: r.rest().into() },
+        10 => DrawOp::Rows { gesture: r.count()?, rows: r.ids()?.into(), row: match r.u8()? {
+            1 => Row::Lay(Place::Into(r.id()?)),
+            2 => Row::Lay(Place::Over(r.id()?)),
+            3 => Row::Lay(Place::Under(r.id()?)),
+            4 => Row::Group(get_name(r)?.into()),
+            5 => Row::Hide(r.flag()?),
+            6 => Row::Lock(r.flag()?),
+            7 => Row::Name(get_name(r)?.into()),
+            8 => Row::Remove,
+            9 => Row::Move(r.point()?),
+            tag => return Err(DecodeError::UnknownType(tag)),
+        } },
+        11 => {
+            let (gesture, by) = (r.count()?, match r.u8()? { 0 => By::Made, 1 => By::Changed, 2 => By::Touched, 3 => By::Untouched, _ => return Err(DecodeError::BadValue) });
+            let count = r.u8()?;
+            if usize::from(count) > MAX_VEIL { return Err(DecodeError::BadValue); }
+            DrawOp::Veil { gesture, by, names: (0..count).map(|_| get_name(r)).collect::<Result<_, _>>()? }
+        }
+        12 => DrawOp::Sign { name: get_name(r)?, time: u32::from_le_bytes(r.array()?) },
         tag => return Err(DecodeError::UnknownType(tag)),
     })
 }

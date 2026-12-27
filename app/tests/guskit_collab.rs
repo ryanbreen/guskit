@@ -8,7 +8,7 @@ extern crate alloc;
 #[path = "../src/guskit/node.rs"] mod node;
 use canvas::{shape::{Shape, Style}, textures::{Paint, TEXTURES}, Canvas};
 use collab::Core;
-use libcollab::{coverage, queue::{SendError, Transport, QUEUE_LIMIT}, wire::{encode, Area, Change, DrawOp, Id, Message, Point, Sight, BEFORE, MAX_POINTS}};
+use libcollab::{coverage, queue::{SendError, Transport, QUEUE_LIMIT}, wire::{encode, Area, Change, DrawOp, Id, Message, Point, Row, Sight, BEFORE, MAX_POINTS}};
 use scene::Drawing;
 use libjson::json;
 
@@ -391,6 +391,19 @@ fn the_whole_drawing_has_what_is_on_its_way_until_the_log_has_it() {
     peer.closed(1, "disconnected");
     assert!(peer.model.canvas.seen(8, 8).same(&theirs) && peer.model.whole().seen(8, 8).same(&theirs));
 }
+/// What waits for the host has its user's name before the host has said that once, for a filter for that one's work to show it.
+#[test]
+fn what_is_on_its_way_says_who_made_it() {
+    let mut peer = Core::join("Child");
+    for message in sent(&Drawing::default()) { peer.receive(1, &encode(&message).unwrap()); }
+    let made = |peer: &Core| peer.model.whole().rows().next().and_then(|(_, thing)| thing.note().made.clone()).map(|who| who.name.to_string());
+    peer.clock(100);
+    peer.submit(pencil(2, [1, 2, 3]));
+    assert_eq!(made(&peer).as_deref(), Some("Child"));
+    peer.submit(pencil(4, [1, 2, 3]));
+    peer.submit(DrawOp::Undo);
+    assert_eq!((peer.model.whole().count(), made(&peer).as_deref()), (1, Some("Child")));
+}
 /// A host whose computer went without a word is asked after a while, and the session ends when no answer comes. One that
 /// is there answers, though nobody draws.
 #[test]
@@ -479,6 +492,56 @@ fn whatever_two_sides_do_at_once_they_and_who_joins_later_have_the_same_drawing(
             assert!(side.model.whole().same(&side.model.canvas), "seed {seed}: nothing waits");
         }
     }
+}
+
+/// With something hidden there is room for so much alone. What finds none is in nobody's log, so that nothing which one of them
+/// saw goes when another takes something back, and nothing comes that was refused.
+#[test]
+fn what_found_room_stays_and_what_found_none_never_comes() {
+    let mut start = Drawing::default();
+    let dot = |x: i32| line(1, 3, Paint::plain([0, 0, 200]), &[(x, 5), (x + 3, 9)]);
+    start.act_alone(&DrawOp::Shape { gesture: 1, tool: 3, look: collab::look(1, Style::Filled, Paint::plain([200, 0, 0])), points: [(0, 0), (2000, 50)].into() });
+    start.act_alone(&DrawOp::Rows { gesture: 1, rows: [Id { peer: BEFORE, local: 1 }].into(), row: Row::Hide(true) });
+    for i in 1..40_000 { start.act_alone(&dot(i % 1900)); }
+    let mut sides = vec![Core::host("Alice", start), Core::join("Bob"), Core::join("Eve")];
+    let sync = |sides: &mut Vec<Core>| {
+        let (host, rest) = sides.split_at_mut(1);
+        for _ in 0..4 { for (n, guest) in rest.iter_mut().enumerate() { carry(guest, 1, &mut host[0], 7 + n as u32); carry(&mut host[0], 7 + n as u32, guest, 1); } }
+        for guest in rest { assert!(guest.model.state == "connected" && guest.model.canvas.state() == host[0].model.canvas.state() && !guest.model.waits()); }
+    };
+    for conn in [7, 8] { sides[0].connect(conn); }
+    sync(&mut sides);
+    let remove = |n: u32| vec![DrawOp::Change { thing: Id { peer: BEFORE, local: n }, change: Change::Remove }];
+    let there = |core: &Core, id: Id| core.model.canvas.thing(id).is_some();
+    // Each hears at once that there is no room, and so does whoever has not sent anything.
+    for side in &mut sides { assert!(!side.submit_stroke(vec![dot(7)]) && !side.model.full && !side.model.waits()); }
+    // Alice removes one, Bob draws where that was, and Alice cannot have hers back.
+    assert!(sides[0].submit_stroke(remove(5)));
+    sync(&mut sides);
+    assert!(sides[1].submit_stroke(vec![dot(3)]));
+    sync(&mut sides);
+    let bobs = Id { peer: 1, local: 1 };
+    sides[0].submit(DrawOp::Undo);
+    sync(&mut sides);
+    assert!(std::mem::take(&mut sides[0].model.full) && there(&sides[0], bobs) && !there(&sides[0], Id { peer: BEFORE, local: 5 }) && sides[0].model.undo_depth() == 1);
+    // One more place, and two who draw at once: the one who is later hears so.
+    assert!(sides[0].submit_stroke(remove(6)));
+    sync(&mut sides);
+    assert!(sides[1].submit_stroke(vec![dot(11)]) && sides[2].submit_stroke(vec![dot(12)]));
+    sync(&mut sides);
+    assert_eq!([0, 1, 2].map(|n| sides[n].model.full), [false, false, true]);
+    assert!(sides[2].model.lacks_room(1) && there(&sides[0], Id { peer: 1, local: 2 }));
+    // There is room again, and what was refused does not come. Whoever joins now has the same.
+    sides[1].submit(DrawOp::Undo);
+    sides[1].submit(DrawOp::Undo);
+    sides.push(Core::join("Kim"));
+    sides[0].connect(9);
+    sync(&mut sides);
+    assert!(sides[0].model.canvas.count() == 39_998 && !there(&sides[3], Id { peer: 2, local: 1 }) && sides[3].model.undo_depth() == 0);
+    // Alone again Alice takes both back, one after the other.
+    sides[0].submit(DrawOp::Undo);
+    sides[0].submit(DrawOp::Undo);
+    assert!(sides[0].model.canvas.count() == 40_000 && !sides[0].model.full);
 }
 
 /// Two hands on one shape: the one that lets go last in the host's order has it. There is one of it, where that hand

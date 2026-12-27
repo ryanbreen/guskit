@@ -1,7 +1,7 @@
 //! Gus Kit's sequenced canvas and bounded session driver.
-use super::{canvas::{shape::{self, Style}, textures::{edge, Paint}, History, Point}, scene::Drawing};
+use super::{canvas::{shape::{self, Style}, textures::{edge, Paint}, History, Point}, scene::{Drawing, BEGINS, ENDS}};
 use libcollab::{
-    host::{Event, HostCore, Output, VERSION},
+    host::{Event, HostCore, Output, NO_ROOM, VERSION},
     peer::{PeerCore, Response},
     queue::{OutputQueues, Transport},
     wire::{self, DrawOp, Id, Look, Message, Presence, Rest, Sight, MAX_POINTS},
@@ -47,6 +47,15 @@ pub struct Model {
     pub sight: Sight,
     /// How many bytes of the host's drawing come.
     bytes: u32,
+    /// The time here, in seconds since 1970, and when the log last said who this user is, once the session has ended.
+    now: u32,
+    signed: u32,
+    /// The gesture that each user draws, and whether there was room for it: where a session is decided, by its host.
+    begun: BTreeMap<u8, (u32, bool)>,
+    /// The drawing with the operation that `takes` said there is room for.
+    tried: Option<(Id, Drawing)>,
+    /// Whether something of this user's was refused for want of room, until the app has said so.
+    pub full: bool,
 }
 impl Model {
     fn new(role: &'static str, name: &str, canvas: Drawing) -> Self {
@@ -73,6 +82,11 @@ impl Model {
             changes: 0,
             ahead: OnceCell::new(),
             bytes: 0,
+            now: 0,
+            signed: 0,
+            begun: BTreeMap::new(),
+            tried: None,
+            full: false,
         }
     }
     fn receive(&mut self, msg: Message) -> Result<(), &'static str> {
@@ -118,6 +132,7 @@ impl Model {
                     .unwrap_or_else(|| format!("Peer {peer}"));
                 self.status = format!("{name} left");
             }
+            Message::Refused { reason, .. } if reason == NO_ROOM => self.full = true,
             Message::JoinRefused { reason } => {
                 let reason = String::from_utf8_lossy(reason);
                 // All that a host with the first version says.
@@ -133,6 +148,8 @@ impl Model {
         let apply = match &msg { Message::Apply { peer, local, op, .. } => Some((Id { peer: *peer, local: *local }, op.clone())), _ => None };
         let end = msg == Message::SyncEnd;
         self.ahead.take();
+        // Anything else that the log takes before it, as the time, makes it another drawing.
+        let tried = apply.as_ref().and_then(|(id, _)| self.tried.take_if(|tried| tried.0 == *id).or_else(|| { self.tried = None; None })).map(|tried| tried.1);
         let undone = self.peer.receive(msg).map_err(|_| "protocol")?;
         if self.state == "syncing" {
             // It is drawn once, when all of it is here.
@@ -142,9 +159,9 @@ impl Model {
         } else if let Some(&first) = undone.first() {
             // What was drawn after it and stays is drawn again.
             while self.marks.back().is_some_and(|mark| mark.0 > first) { self.marks.pop_back(); }
-            self.canvas = self.drawn(self.peer.log(), self.peer.live(), first).ok_or("protocol")?;
+            self.canvas = match tried { Some(drawing) => drawing, None => self.drawn(self.peer.log(), self.peer.live(), first).ok_or("protocol")? };
         } else if let Some((id, op)) = apply {
-            self.canvas.act(id, &op);
+            match tried { Some(drawing) => self.canvas = drawing, None => self.canvas.act(id, &op) }
             let done = self.peer.log().len();
             if done.is_multiple_of(STEP) {
                 self.marks.push_back((done, self.canvas.clone()));
@@ -152,6 +169,35 @@ impl Model {
             }
         }
         Ok(())
+    }
+    /// Whether the drawing has room for an operation. The side that orders them asks before the log has it: once it is there,
+    /// everybody does it, however often an Undo has it done again. What has begun goes on for as long as a file can hold it,
+    /// and of what was refused nothing comes.
+    fn takes(&mut self, id: Id, op: &DrawOp) -> bool {
+        self.tried = None;
+        // Neither puts a thing on the drawing (`whole` lays its own on the paper).
+        if matches!(op, DrawOp::Veil { .. } | DrawOp::Put { .. } | DrawOp::Begin { .. }) { return true; }
+        let begun = self.begun.get(&id.peer).filter(|begun| op.gesture() == Some(begun.0)).map(|begun| begun.1);
+        if begun == Some(false) { return false; }
+        let new = if *op == DrawOp::Undo {
+            let mut live = self.peer.live().clone();
+            let undone = live.back(id.peer, self.peer.log());
+            undone.first().and_then(|&first| self.drawn(self.peer.log(), &live, first))
+        } else {
+            self.canvas.hides().then(|| { let mut new = self.canvas.clone(); new.act(id, op); new })
+        };
+        let room = new.as_ref().is_none_or(|new| !new.outgrows(&self.canvas, if begun.is_some() { ENDS } else { BEGINS }));
+        if let Some(gesture) = op.gesture() { self.begun.insert(id.peer, (gesture, room)); }
+        if room { self.tried = new.map(|new| (id, new)); }
+        room
+    }
+    /// The same for all of a gesture that this user has not sent yet, by what is known here.
+    fn has_room(&self, ops: &[DrawOp]) -> bool {
+        let whole = self.whole();
+        if !whole.hides() { return true; }
+        let mut new = whole.clone();
+        for (op, local) in ops.iter().zip(self.submitted.len() as u32 + 1..) { new.act(self.mine(local), op); }
+        !new.outgrows(whole, BEGINS)
     }
     fn mine(&self, local: u32) -> Id { Id { peer: self.id.unwrap_or(0), local } }
     /// The drawing that a log leaves, where nothing changed before the entry `from`.
@@ -170,8 +216,10 @@ impl Model {
     /// save writes, and what would be lost with the session.
     pub fn whole(&self) -> &Drawing { self.ahead.get_or_init(|| self.with_waiting()).as_ref().unwrap_or(&self.canvas) }
     fn with_waiting(&self) -> Option<Drawing> {
-        let waiting = self.waiting();
+        let mut waiting = self.waiting();
         if waiting.is_empty() { return None; }
+        // Until the host has said once who this user is, the filter for somebody's work would hide what waits.
+        if self.now != 0 && !self.id.is_some_and(|id| self.canvas.knows(id)) { waiting.insert(0, (0, self.own_name())); }
         if waiting.iter().any(|(_, op)| *op == DrawOp::Undo) {
             let (mut log, mut live) = (self.peer.log().to_vec(), self.peer.live().clone());
             let mut from = log.len();
@@ -187,10 +235,14 @@ impl Model {
     }
     /// What this user did that the host has not answered yet.
     fn waiting(&self) -> Vec<(u32, DrawOp)> { self.peer.waiting().into_iter().map(|(local, op)| (local, op.clone())).collect() }
+    /// What says who this user is, as a host does.
+    fn own_name(&self) -> DrawOp { let name = self.name.as_bytes(); DrawOp::Sign { name: name[..name.len().min(wire::MAX_NAME)].to_vec(), time: self.now } }
     /// Whether there is any of that.
     pub fn waits(&self) -> bool { !self.peer.waiting().is_empty() }
     /// Whether the host has not answered an operation of this user's yet.
     pub fn is_waiting(&self, local: u32) -> bool { self.peer.submission(local).is_some_and(|s| s.op.is_some()) }
+    /// Whether the host had no room for one.
+    pub fn lacks_room(&self, local: u32) -> bool { self.peer.response(local) == Some(&Response::Refused(NO_ROOM.to_vec())) }
     pub fn undo_depth(&self) -> usize { self.id.map_or(0, |id| self.peer.live().depth(id)) }
     fn disconnect(&mut self, reason: &str) {
         self.changes += 1;
@@ -210,12 +262,18 @@ impl Model {
     /// Once the session has ended, put an operation of this user's in the log, as the host did before: so
     /// it is drawn, and an undo takes it back.
     fn log_alone(&mut self, local: u32, op: DrawOp) {
+        if self.now.abs_diff(self.signed) >= 60 && op != DrawOp::Undo {
+            self.signed = self.now;
+            let _ = self.receive(Message::Apply { global: self.peer.log().len() as u64 + 1, peer: self.id.unwrap_or(0), local: 0, op: self.own_name() });
+        }
         let global = self.peer.log().len() as u64 + 1;
         // A join that ended before the host's drawing came has nothing to draw again, and stays as it is.
         let _ = self.receive(Message::Apply { global, peer: self.id.unwrap_or(0), local, op });
     }
 }
 
+/// The time, in seconds since 1970; 0 where a machine does not know it.
+pub fn seconds() -> u32 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |past| past.as_secs() as u32) }
 /// Why a session ended, for its user to read. What a host says in a sentence of its own stays as it is.
 pub fn plain(reason: &str) -> &str {
     match reason {
@@ -337,15 +395,25 @@ impl Core {
             shown: Presence::default(),
         }
     }
+    /// Say what time it is, in seconds since 1970, for the names of those who draw. A host that does not know it names nobody.
+    pub fn clock(&mut self, now: u32) {
+        self.model.now = now;
+        if let Some(host) = &mut self.host { host.now = now; }
+    }
     pub fn connect(&mut self, conn: u32) {
         self.queues.connect(conn);
         if let Some(host) = &mut self.host {
             host.connect(conn);
         }
     }
-    pub fn submit_stroke(&mut self, ops: Vec<DrawOp>) {
+    /// Do a gesture. Returns whether there is room for all of it: otherwise nothing of it happens. The host can still refuse
+    /// one of a guest's, if somebody else was faster (`Model::full`).
+    pub fn submit_stroke(&mut self, ops: Vec<DrawOp>) -> bool {
         let gesture = self.model.submitted.len() as u32 + 1;
-        for op in ops { self.submit(op.of(gesture)); }
+        let ops: Vec<_> = ops.into_iter().map(|op| op.of(gesture)).collect();
+        if !self.model.has_room(&ops) { return false; }
+        for op in ops { self.submit(op); }
+        true
     }
     /// This side leaves: a host's guests hear that the drawing is closed, and a guest's host that the guest is gone.
     pub fn leave(&mut self) {
@@ -367,9 +435,12 @@ impl Core {
         let began = Instant::now();
         let mut states = vec![self.model.whole().clone()];
         self.model.disconnect("disconnected");
+        self.model.full = false;
         // Each step back draws anew what others did since then.
         while states.len() < 32 && self.model.undo_depth() > 0 && began.elapsed() < Duration::from_millis(50) {
             self.submit(DrawOp::Undo);
+            // What it would bring back has no room any more.
+            if self.model.full { break; }
             states.push(self.model.canvas.clone());
         }
         let mut history = History::new(states.pop().unwrap_or_default());
@@ -382,16 +453,16 @@ impl Core {
         self.model.ahead.take();
         if self.model.state == "disconnected" {
             // Nobody else has this drawing now.
+            let room = self.model.takes(self.model.mine(id), &op);
             self.model
-                .peer
                 .receive(Message::Refused {
                     local: id,
-                    reason: b"disconnected".to_vec(),
+                    reason: if room { b"disconnected".to_vec() } else { NO_ROOM.to_vec() },
                 })
                 .expect("new submission");
-            self.model.log_alone(id, op);
+            if room { self.model.log_alone(id, op); }
         } else if let Some(host) = &mut self.host {
-            let out = host.submit(op);
+            let out = host.submit_if(op, |id, op| self.model.takes(id, op));
             self.outputs(out);
         } else {
             self.enqueue(
@@ -430,8 +501,9 @@ impl Core {
     pub fn receive(&mut self, conn: u32, bytes: &[u8]) {
         self.arrived += bytes.len();
         if let Some(host) = &mut self.host {
-            let out = host.bytes(conn, bytes);
-            self.outputs(out);
+            host.take(conn, bytes);
+            // One after another, for each to find the drawing that those before it left.
+            while let Some(out) = self.host.as_mut().and_then(|host| host.next(conn, |id, op| self.model.takes(id, op))) { self.outputs(out); }
         } else if self.model.state != "disconnected" {
             self.input.extend_from_slice(bytes);
             loop {
@@ -504,15 +576,16 @@ impl Core {
                         peer: 0,
                         local,
                         global,
-                        ..
+                        op,
                     } = &msg
                     {
-                        self.model
+                        // What the log says of itself nobody submitted.
+                        if !matches!(op, DrawOp::Sign { .. }) { self.model
                             .receive(Message::Ack {
                                 local: *local,
                                 global: *global,
                             })
-                            .expect("host answer");
+                            .expect("host answer"); }
                     }
                     self.model.receive(msg).expect("host global order");
                 }
@@ -673,6 +746,7 @@ impl Session {
             error::Error,
             io::{self, poll_events},
         };
+        self.core.clock(seconds());
         let ids: Vec<_> = self
             .transport
             .poll_fds(&self.core.queues)

@@ -198,7 +198,7 @@ impl Sidebar {
 /// A note's lines, in the sidebar's width.
 fn lines(note: &str, r: Rect, theme: &Theme) -> Vec<String> { text::wrap(note, r.w - 2 * (theme.space.s + theme.space.m), theme.text.small, theme) }
 /// A disc in the member's color with the first letter of the name.
-fn avatar(fb: &mut Surface, at: Rect, face: &Face, theme: &Theme) {
+pub fn avatar(fb: &mut Surface, at: Rect, face: &Face, theme: &Theme) {
     let s = fb.ui_scale() as i32;
     libgfx::smooth::disc(fb, at.x * s, at.y * s, at.w * s, Color::rgb(face.color[0], face.color[1], face.color[2]));
     let letter: String = face.name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();

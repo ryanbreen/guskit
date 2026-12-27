@@ -23,7 +23,9 @@ unsaved if it was.
 The picture is the used rectangle of [the endless canvas](guskit-canvas.md): the smallest one that holds everything drawn,
 with its thickness, and no margin. What was wiped out completely, or drawn and taken back, does not count, and a white
 shape does. The color of the paper fills what lies between, and of colored paper with nothing on it the picture shows a piece of
-640 by 400. Slime and lava stand still in it, at one moment, and the status line says so.
+640 by 400. Slime and lava stand still in it, at one moment, and the status line says so. What is hidden in
+[the layers](guskit-layers.md) is not in it, and neither is anybody's name. It has all that shows without their filter, also
+while you look at some people's work alone.
 
 A picture is at most 16,384 pixels wide and high, and at most 16,777,216 pixels in all, which other programs open too. When a
 drawing is larger, Export says how large it is and offers a smaller picture with all of it: a half as wide and high, a quarter,

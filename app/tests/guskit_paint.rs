@@ -431,6 +431,9 @@ impl App {
     fn draw_controls(&self, _: &mut Surface, _: &Theme) {}
     fn draw_popover(&self, _: &mut Surface, _: &Theme) {}
     fn draw_people(&self, _: &mut Surface, _: &Theme) {}
+    fn draw_layers(&self, _: &mut Surface, _: &Theme) {}
+    fn draw_filter_sign(&self, _: &mut Surface, _: &Theme) {}
+    fn seen<'a>(&self, drawing: &'a Drawing) -> &'a Drawing { drawing }
     fn draw_tooltip(&self, _: &mut Surface, _: &Theme) {}
 }
 

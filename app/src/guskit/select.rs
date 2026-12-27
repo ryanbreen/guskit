@@ -12,7 +12,7 @@
 //! The box, the handles, and the marks are in the window's device pixels, so they are as large at every zoom, and a press
 //! is held against them where the window shows them. What becomes of the thing is in the drawing's pixels.
 use super::{canvas::{shape::Style, textures::{edge, Paint}, Point}, collab, scene::{Drawing, Thing}, view::View, Clip};
-use libcollab::wire::{Area, Change, Id, Look};
+use libcollab::wire::{Area, Change, DrawOp, Id, Look, Row, MAX_ROWS};
 
 /// How far a handle reaches from its middle, and how far from it a press still takes it, in logical units like all of
 /// these: a child's hand is not exact.
@@ -177,6 +177,7 @@ pub struct Select {
     pub id: Option<Id>,
     drag: Option<Drag>,
     pub hold: Option<Hold>,
+    pub pack: Option<Pack>,
     /// The arrow key that moved it last: its release ends that step, and no other key's does.
     pub arrow: u32,
     /// The color and the texture that this user painted with before a chosen thing showed its own in the palette.
@@ -195,10 +196,47 @@ pub struct Hold {
     /// thing not to jump back.
     pub sent: Option<u32>,
 }
+/// All of a chosen group, which the hand moves by one thing in it: `rows` are the group, or what a filter shows of it.
+#[derive(Clone)]
+pub struct Pack {
+    rows: Vec<Id>,
+    under: Id,
+    from: Point,
+    by: Point,
+    down: bool,
+    moves: bool,
+    /// As in a `Hold`.
+    pub sent: Option<u32>,
+    /// The drawing with it there, and the state of the one without.
+    shown: Option<([u8; 32], Drawing)>,
+}
+impl Pack {
+    /// Takes `rows` at a place of the drawing where the thing `under` is.
+    pub fn new(rows: Vec<Id>, under: Id, from: Point) -> Self { Self { rows, under, from, by: (0, 0), down: true, moves: false, sent: None, shown: None } }
+    pub fn ops(&self) -> Vec<DrawOp> {
+        if self.by == (0, 0) { return Vec::new(); }
+        self.rows.chunks(MAX_ROWS).map(|rows| DrawOp::Rows { gesture: 0, rows: rows.into(), row: Row::Move(self.by) }).collect()
+    }
+    /// The drawing as the window shows it with that in hand.
+    pub fn on(&mut self, drawing: &Drawing) -> Drawing {
+        // What was sent is on it.
+        if self.sent.is_some() || self.by == (0, 0) { return drawing.clone(); }
+        let state = drawing.state();
+        if let Some((_, shown)) = self.shown.as_ref().filter(|(of, _)| *of == state) { return shown.clone(); }
+        let mut shown = drawing.clone();
+        for op in self.ops() { shown.act_alone(&op); }
+        self.shown = Some((state, shown.clone()));
+        shown
+    }
+}
 impl Select {
     /// Whether the hand has hold of something.
-    pub fn drags(&self) -> bool { self.drag.is_some() }
-    pub fn grip(&self) -> Option<Grip> { self.drag.as_ref().map(|drag| drag.grip) }
+    pub fn drags(&self) -> bool { self.drag.is_some() || self.pack.as_ref().is_some_and(|pack| pack.down) }
+    pub fn grip(&self) -> Option<Grip> { self.drag.as_ref().map(|drag| drag.grip).or_else(|| self.pack.as_ref().filter(|pack| pack.down).map(|_| Grip::Move)) }
+    /// What the hand did so far, to tell whether that is another thing now.
+    pub fn hand(&self) -> (Option<Hold>, Option<Point>) { (self.hold.clone(), self.pack.as_ref().map(|pack| pack.by)) }
+    /// Whether anything is in hand that was not sent and would change the drawing.
+    pub fn has_changes(&self) -> bool { self.changes().is_some() || self.pack.as_ref().is_some_and(|pack| pack.sent.is_none() && pack.by != (0, 0)) }
     /// The change that is in hand and was not sent.
     pub fn changes(&self) -> Option<(Id, &Change)> { self.hold.as_ref().filter(|hold| hold.sent.is_none()).map(|hold| (hold.id, &hold.change)) }
     /// What a press at a place of the window takes: a thing and by what. The chosen thing's own handles and outline come first, then
@@ -219,6 +257,12 @@ impl Select {
     }
     /// The hand is at a place of the drawing.
     pub fn go(&mut self, at: Point, even: bool, view: &View) {
+        if let Some(pack) = self.pack.as_mut().filter(|pack| pack.down) {
+            let by = (at.0 - pack.from.0, at.1 - pack.from.1);
+            pack.moves |= by.0.abs().max(by.1.abs()) >= view.units(DRAG);
+            if pack.moves && by != pack.by { (pack.by, pack.shown) = (by, None); }
+            return;
+        }
         let (Some(id), Some(drag)) = (self.id, &mut self.drag) else { return };
         let by = (at.0 - drag.from.0, at.1 - drag.from.1);
         drag.moves |= by.0.abs().max(by.1.abs()) >= view.units(DRAG);
@@ -229,10 +273,17 @@ impl Select {
     }
     /// The hand lets go. What it did stays in `hold`. A press that moved nothing was meant for the thing that shows
     /// there: it returns that one, if it is another.
-    pub fn release(&mut self) -> Option<Id> { self.drag.take().filter(|drag| !drag.moves)?.over }
+    pub fn release(&mut self) -> Option<Id> {
+        if let Some(pack) = self.pack.as_mut().filter(|pack| pack.down) {
+            pack.down = false;
+            // A click on something in a group is for that alone.
+            return if pack.moves { None } else { self.pack.take().map(|pack| pack.under) };
+        }
+        self.drag.take().filter(|drag| !drag.moves)?.over
+    }
     /// Put back what the hand did. Returns whether it did anything.
     pub fn put_back(&mut self) -> bool {
-        let drags = self.drag.take().is_some();
+        let drags = self.drag.take().is_some() | self.pack.take_if(|pack| pack.sent.is_none()).is_some();
         self.hold.take_if(|hold| hold.sent.is_none()).is_some() || drags
     }
     /// A step with the arrow keys, from how the thing is now.
