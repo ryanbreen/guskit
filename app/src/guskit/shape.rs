@@ -344,32 +344,6 @@ pub fn stretched(points: &[Point], width: i32, (from, size): Box2, (to, new): Bo
     }
     joined(rows)
 }
-/// Bresenham's line.
-fn trace(a: Point, b: Point, mut put: impl FnMut(i64, i64)) {
-    let (mut x, mut y) = (i64::from(a.0), i64::from(a.1));
-    let (x1, y1) = (i64::from(b.0), i64::from(b.1));
-    let (dx, dy) = ((x1 - x).abs(), -(y1 - y).abs());
-    let (sx, sy) = (if x < x1 { 1 } else { -1 }, if y < y1 { 1 } else { -1 });
-    let mut err = dx + dy;
-    loop {
-        put(x, y);
-        if x == x1 && y == y1 { break; }
-        let e = 2 * err;
-        if e >= dy { err += dy; x += sx; }
-        if e <= dx { err += dx; y += sy; }
-    }
-}
-/// The midpoint circle.
-fn round(middle: Point, r: i64, mut put: impl FnMut(i64, i64)) {
-    let (mut x, mut y, mut err) = (r, 0i64, 1 - r);
-    while x >= y {
-        for (ox, oy) in [(x, y), (y, x), (-y, x), (-x, y), (-x, -y), (-y, -x), (y, -x), (x, -y)] {
-            put(i64::from(middle.0) + ox, i64::from(middle.1) + oy);
-        }
-        y += 1;
-        if err < 0 { err += 2 * y + 1; } else { x -= 1; err += 2 * (y - x) + 1; }
-    }
-}
 /// The whole part of the distance between two points.
 pub fn distance(a: Point, b: Point) -> i64 {
     floor_sqrt((i64::from(b.0) - i64::from(a.0)).pow(2) + (i64::from(b.1) - i64::from(a.1)).pow(2))

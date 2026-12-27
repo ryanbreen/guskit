@@ -77,27 +77,6 @@ pub fn preset(index: usize) -> [u8; 3] {
 pub fn hue(bounds: [i64; 4]) -> Node { node("hue", Role::Canvas, bounds, Value::Null) }
 pub fn sv(bounds: [i64; 4]) -> Node { node("sv", Role::Canvas, bounds, Value::Null) }
 
-/// For a point inside the hue bar, hue is floor(x * 360 / width).
-pub fn hue_at(x: usize, width: usize) -> u16 { (x * 360 / width) as u16 }
-/// For a point inside the square, saturation rises left to right and value
-/// falls top to bottom: floor(x*255/size), floor((size-1-y)*255/size).
-pub fn sv_at(x: usize, y: usize, size: usize) -> (u8, u8) {
-    ((x * 255 / size) as u8, ((size - 1 - y) * 255 / size) as u8)
-}
-/// Convert degrees and 0..255 saturation/value with the original integer rounding.
-pub fn hsv_to_rgb(hue: u16, sat: u8, val: u8) -> [u8; 3] {
-    if sat == 0 { return [val; 3]; }
-    let (h, s, v) = ((hue % 360) as u32, sat as u32, val as u32);
-    let sector = h * 6 / 360;
-    let f = h * 6 - sector * 360;
-    let p = v * (255 - s) / 255;
-    let q = v * (255 - s * f / 360) / 255;
-    let t = v * (255 - s * (360 - f) / 360) / 255;
-    let (r, g, b) = match sector { 0 => (v,t,p), 1 => (q,v,p), 2 => (p,v,t),
-        3 => (p,q,v), 4 => (t,p,v), _ => (v,p,q) };
-    [r as u8, g as u8, b as u8]
-}
-
 /// The nearest hue, saturation, and value to a colour; a grey has no hue.
 pub fn rgb_to_hsv(color: [u8; 3]) -> (Option<u16>, u8, u8) {
     let [r, g, b] = color.map(i32::from);
