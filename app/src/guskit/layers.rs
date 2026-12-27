@@ -427,8 +427,8 @@ fn draw_lock(fb: &mut Surface, r: Rect, closed: bool, color: Color) {
 }
 
 impl App {
-    /// Who this user is for what is drawn alone. In a session its host says so.
-    pub fn me(&self) -> Option<Who> { if self.session.is_some() { None } else { self.layers.own.clone().map(|name| Who { name, time: seconds() }) } }
+    /// Who this user is, now. What is drawn in a session has the time of its host.
+    pub fn me(&self) -> Option<Who> { self.drawn_by().map(|name| Who { name, time: seconds() }) }
     /// The name with which this user draws here.
     fn drawn_by(&self) -> Option<Arc<str>> { self.session.as_ref().map_or_else(|| self.layers.own.clone(), |s| tree::name(s.core.model.name.as_bytes())) }
     /// The panel, in logical units.
@@ -852,6 +852,8 @@ impl App {
 }
 const ALL: &str = "Show All";
 const LOCKED: &str = "That is locked. Click its lock first";
+/// Why something that somebody drew is not there.
+pub const FULL: &str = "There is no more room over what is hidden. Show or delete that first";
 const SHOWS_AGAIN: &str = "Everything shows again, for you to see what you draw";
 impl Part {
     fn key(&self) -> Option<Key> { match self { Part::Line(key) | Part::Open(key) | Part::Eye(key) | Part::Lock(key) | Part::Made(key) | Part::Last(key) => Some(*key), _ => None } }
@@ -1131,6 +1133,28 @@ mod tests {
             assert_eq!((desk.told()[..2].to_vec(), desk.app.undo_depth()), (list(&[("Group", 0), ("Red circle", 1)]), depth + 1), "{shared}");
             let oval = &desk.app.layers.lines[1];
             assert_eq!((oval.made.as_ref().map(|who| &*who.name), oval.last.is_none()), (Some("Sam"), true), "{shared}");
+        }
+    }
+    /// Hosting numbers the things first and then the groups, and the group that was chosen is another number.
+    #[test]
+    fn what_is_chosen_stays_so_when_hosting_begins() {
+        for among in [false, true] {
+            let mut desk = Desk::new();
+            desk.click("layer-0");
+            desk.click("layers-group");
+            desk.click("layer-4");
+            desk.app.put(shape(4, (0, 100)));
+            desk.follow();
+            assert_eq!(desk.told()[..2], list(&[("Red circle", 0), ("Group", 0)]));
+            desk.click("layer-1");
+            if among { desk.app.share(Some("Sam")); } else {
+                let core = super::super::collab::Core::host("Sam", desk.app.canvas().clone());
+                desk.app.begin_session(super::super::collab::session_fixture(core));
+            }
+            desk.follow();
+            assert!(desk.app.layers.line(desk.app.layers.chosen[0]).unwrap().kind == Kind::Group && desk.app.layers.chosen.len() == 1, "{among}");
+            desk.click("layers-delete");
+            assert_eq!(desk.told(), list(&[("Red circle", 0), ("Red circle", 0), ("Red rectangle", 0), ("Paper", 0)]), "{among}");
         }
     }
     #[test]

@@ -8,6 +8,8 @@
 //!   inside, so that it goes along.
 //! - All other paper is poured itself. On a background the region is another one (`super::back`).
 //!
+//! What is locked is an edge, also in the pressed paint (`Scene::locked`).
+//!
 //! What lies hidden under other things gets what is nearest to it, so that taking those away leaves no hole. The soft edge
 //! of a letter goes in the same way with the ink of the letter, and what shows through it with what lies beside it. A shape
 //! whose inside is bare while a part of the paper round it is poured keeps a bare inside of its own, and the pour goes on
@@ -69,7 +71,9 @@ impl Sea<'_> {
         }
         let mut canvas = Canvas::new(SIDE as usize, SIDE as usize);
         self.scene.paint(&mut canvas, (area.x, area.y), area, TRUE_SIZE);
+        let locked = self.scene.locked(area);
         let cells: Vec<u8> = (0..(SIDE * SIDE) as usize).map(|i| {
+            if locked.as_ref().is_some_and(|locked| locked.cells[i]) { return 0; }
             if self.only.is_some_and(|only| !only.has((i as i32 % SIDE + area.x, i as i32 / SIDE + area.y))) { return 0; }
             let (x, y) = (i as i32 % SIDE + area.x - self.anchor.0, i as i32 / SIDE + area.y - self.anchor.1);
             let is = canvas.cell(i).0 == self.kind && canvas.pixels()[i * 3..i * 3 + 3] == self.now.fill(x, y);
@@ -428,7 +432,9 @@ impl Drawing {
         self.scene.paint_pieces(&mut paper, (picture.x, picture.y), picture, 0);
         let same = |a: &Canvas, b: &Canvas, i: usize| { let (x, y) = (i % picture.w as usize, i / picture.w as usize); a.color(x, y) == b.color(x, y) && a.materials().map_or(0, |m| m[i]) == b.materials().map_or(0, |m| m[i]) };
         let mut grid = Grid::new(picture, Cell::Hidden);
-        for i in 0..grid.cells.len() { if same(canvas, &paper, i) { grid.cells[i] = Cell::Other; } }
+        // What is locked hides the paper under it, also where it looks the same.
+        let locked = self.scene.locked(picture);
+        for i in 0..grid.cells.len() { if same(canvas, &paper, i) && !locked.as_ref().is_some_and(|locked| locked.cells[i]) { grid.cells[i] = Cell::Other; } }
         grid.set(rows, Cell::Poured);
         // Bare paper that the pour goes all the way round.
         let islands = {
@@ -473,6 +479,13 @@ impl Grid<Cell> {
     fn rows_of(&self, cell: Cell) -> Vec<Row> { self.rows(|i| self.cells[i] == cell) }
 }
 impl Scene {
+    /// The cells of an area that show something locked, if any can.
+    fn locked(&self, area: Area) -> Option<Grid<bool>> {
+        if !self.each(area).any(|(_, (_, _, thing))| thing.note.fast) { return None; }
+        let mut grid = Grid::new(area, false);
+        for (_, (_, _, thing)) in self.each(area) { for layer in thing.layers(&within(area)) { grid.set(&layer.painted(), thing.note.fast); } }
+        Some(grid)
+    }
     /// An area with all that is drawn, and more.
     fn content(&self) -> Area {
         let tiles = self.paper.keys().map(|(i, j)| Area::new(i * TILE, j * TILE, TILE, TILE));

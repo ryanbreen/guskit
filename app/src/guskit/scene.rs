@@ -37,6 +37,8 @@ use tree::{Note, Veil, Who};
 /// The most things of a drawing, and the most bytes that they take.
 const MOST: usize = 20_000;
 const ROOM: usize = 24 << 20;
+/// How many boxes `Scene::press` compares at most to find what can become paper.
+const LOOKS: usize = 1 << 21;
 /// The side of a piece of the paper.
 const TILE: i32 = 64;
 /// As many pixels as a piece in one paint takes the memory of.
@@ -968,6 +970,8 @@ pub struct Scene {
     /// The background as it was laid on the paper, for the eraser to show it again (`back`).
     back: Arc<Paper>,
     chunks: Vec<Arc<Chunk>>,
+    /// Whether any of them is hidden (`Scene::refresh`).
+    hides: bool,
     count: usize,
     weight: usize,
     /// The number of the last operation that this user did alone.
@@ -982,16 +986,21 @@ pub struct Scene {
     signed: BTreeMap<u8, Who>,
     /// Who does what is being done to the drawing now, if that is to be remembered.
     hand: Option<Who>,
-    /// What each person's next fill or stroke of the eraser leaves alone, by its gesture (`DrawOp::Veil`).
-    veils: BTreeMap<u8, (u32, Arc<Veil>)>,
+    /// What each person's next fill or stroke of the eraser leaves alone, by its gesture (`DrawOp::Veil`), and what that
+    /// gesture has changed so far.
+    veils: BTreeMap<u8, (u32, Arc<Veil>, Arc<BTreeSet<Id>>)>,
     /// Whose things alone whoever looks here sees, or paints on now.
     veil: Option<Arc<Veil>>,
+    /// What the gesture that is being done has changed by itself. It goes on with that, whatever `veil` says by now.
+    met: Arc<BTreeSet<Id>>,
+    /// Each person's last gesture, and the number of the first operation of it.
+    gestures: BTreeMap<u8, (u32, u32)>,
 }
 impl Default for Scene {
     fn default() -> Self {
         Self {
-            base: WHITE, paper: Arc::default(), back: Arc::default(), chunks: Vec::new(), count: 0, weight: 0, last: 0, open: BTreeMap::new(), coming: None,
-            signed: BTreeMap::new(), hand: None, veils: BTreeMap::new(), veil: None,
+            base: WHITE, paper: Arc::default(), back: Arc::default(), chunks: Vec::new(), hides: false, count: 0, weight: 0, last: 0, open: BTreeMap::new(), coming: None,
+            signed: BTreeMap::new(), hand: None, veils: BTreeMap::new(), veil: None, met: Arc::default(), gestures: BTreeMap::new(),
         }
     }
 }
@@ -1000,7 +1009,7 @@ impl Scene {
     /// The things that show in an area or near it, the lowest first: what is hidden is not among them, and no group.
     fn each(&self, area: Area) -> impl DoubleEndedIterator<Item = (Spot, &(Id, Area, Arc<Thing>))> {
         self.chunks.iter().enumerate().filter(move |(_, chunk)| chunk.area.touches(area))
-            .flat_map(move |(c, chunk)| chunk.things.iter().enumerate().filter(move |(_, thing)| thing.1.touches(area) && self.sees(&thing.2)).map(move |(i, thing)| ((c, i), thing)))
+            .flat_map(move |(c, chunk)| chunk.things.iter().enumerate().filter(move |(_, thing)| thing.1.touches(area) && (self.sees(&thing.2) || !thing.2.note.off && self.met.contains(&thing.0))).map(move |(i, thing)| ((c, i), thing)))
     }
     /// The same of those that can be changed.
     fn each_free(&self, area: Area) -> impl DoubleEndedIterator<Item = (Spot, &(Id, Area, Arc<Thing>))> { self.each(area).filter(|(_, thing)| !thing.2.note.fast) }
@@ -1091,14 +1100,30 @@ impl Scene {
         let all = (!few && !area.is_empty()).then(|| self.paper.iter().map(|(at, tile)| (*at, tile)).filter(move |((i, j), _)| (left..=right).contains(i) && (top..=foot).contains(j)));
         near.into_iter().flatten().chain(all.into_iter().flatten())
     }
-    /// The lowest thing that shows, if there is more than that.
-    fn too_much(&self, most: usize, room: usize) -> Option<Spot> { if self.count > most || self.weight > room && self.count > 1 { self.lowest() } else { None } }
-    /// Paint the lowest things on the paper while there are more than `most`, or more than one that take more memory than
-    /// `room`. That changes no pixel. What is hidden stays, and so does a group while anything is in it. The pieces that the
-    /// paper gets by that take their memory from `left`, in pixels: `None` once that is not enough.
+    /// Whether there are more things than `most`, or more than one that take more memory than `room`.
+    fn is_over(&self, most: usize, room: usize) -> bool { self.count > most || self.weight > room && self.count > 1 }
+    /// Paint the lowest things on the paper while there is too much (`is_over`). That changes no pixel, now or once
+    /// somebody shows again what is hidden: this stays, and so does all that lies over it, or over what stays. A group stays
+    /// while anything is in it. The pieces that the paper gets by that take their memory from `left`, in pixels: `None` once
+    /// that is not enough.
     fn press(&mut self, most: usize, room: usize, left: &mut i64) -> Option<()> {
-        while let Some(spot) = self.too_much(most, room) {
-            let (_, thing) = self.remove(spot);
+        let (mut at, mut stay, mut looks): (Spot, Vec<Area>, usize) = ((0, 0), Vec::new(), LOOKS);
+        while self.is_over(most, room) {
+            let Some(chunk) = self.chunks.get(at.0) else { break };
+            // All of a chunk lies over one thing that stays.
+            if at.1 == 0 && stay.iter().rev().take(8).any(|old| old.shared(chunk.area) == chunk.area) { at.0 += 1; continue; }
+            let Some((_, area, thing)) = chunk.things.get(at.1) else { at = (at.0 + 1, 0); continue };
+            // Once that takes too long, it counts as over something.
+            let on = stay.iter().rposition(|old| { looks = looks.saturating_sub(1); looks == 0 || old.touches(*area) });
+            if on.is_some() || thing.note.off || thing.is_group() {
+                if on.is_none_or(|on| stay[on].shared(*area) != *area) && !thing.is_group() { stay.push(*area); }
+                // The next one most likely lies on the same.
+                if let Some(on) = on { let last = stay.len() - 1; stay.swap(on, last); }
+                at.1 += 1;
+                continue;
+            }
+            // The next one lies there then.
+            let (_, thing) = self.remove(at);
             self.prune(thing.note.group);
             let pieces = Paper::change(&mut self.paper);
             // Some pieces of a row at a time.
@@ -1226,6 +1251,8 @@ pub struct Drawing {
     /// `state` and `used`, once somebody asked for them.
     state: OnceLock<[u8; 32]>,
     used: OnceLock<Option<Area>>,
+    /// How many operations found no room.
+    refused: u32,
 }
 impl Kept for Drawing {
     fn beside(&self, other: &Self) -> usize { self.scene.beside(&other.scene) }
@@ -1311,17 +1338,27 @@ impl Drawing {
     pub fn act(&mut self, id: Id, op: &DrawOp) {
         match op {
             DrawOp::Sign { name, time } => { if let Some(name) = tree::name(name) { self.scene.signed.insert(id.peer, Who { name, time: *time }); } return; }
-            DrawOp::Veil { gesture, by, names } => { self.scene.veils.insert(id.peer, (*gesture, Arc::new(Veil::new(*by, names)))); return; }
+            DrawOp::Veil { gesture, by, names } => { self.scene.veils.insert(id.peer, (*gesture, Arc::new(Veil::new(*by, names)), Arc::default())); return; }
             _ => {}
         }
         self.changes();
+        // Without anything hidden all that is too much becomes paper.
+        let before = self.scene.hides.then(|| self.scene.clone());
+        if let Some(gesture) = op.gesture().filter(|gesture| self.scene.gestures.get(&id.peer).is_none_or(|last| last.0 != *gesture)) { self.scene.gestures.insert(id.peer, (gesture, id.local)); }
         self.scene.hand = self.scene.signed.get(&id.peer).cloned();
-        let veil = self.scene.veils.get(&id.peer).filter(|veil| op.gesture() == Some(veil.0)).map(|veil| veil.1.clone());
-        let shown = std::mem::replace(&mut self.scene.veil, veil);
+        let veil = self.scene.veils.get(&id.peer).filter(|veil| op.gesture() == Some(veil.0)).cloned();
+        let shown = self.scene.veil.take();
+        if let Some((_, veil, met)) = veil { (self.scene.veil, self.scene.met) = (Some(veil), met); }
         self.do_it(id, op);
+        let met = std::mem::take(&mut self.scene.met);
+        if let (Some(_), Some(veil)) = (&self.scene.veil, self.scene.veils.get_mut(&id.peer)) { veil.2 = met; }
         (self.scene.veil, self.scene.hand) = (shown, None);
         let _ = self.scene.press(MOST, ROOM, &mut { i64::MAX });
+        // So much lies over what is hidden that a file could not hold more.
+        if let Some(before) = before.filter(|_| self.scene.is_over(2 * MOST, 2 * ROOM)) { self.scene = before; self.refused = self.refused.wrapping_add(1); }
     }
+    /// How many operations did nothing, for the drawing had no more room: there is too much over what somebody hid.
+    pub fn refused(&self) -> u32 { self.refused }
     fn do_it(&mut self, id: Id, op: &DrawOp) {
         // The number of the operation that began what this one goes on with.
         let begins = id.local.wrapping_sub(match op { DrawOp::Stroke { part, .. } | DrawOp::Letters { part, .. } => *part, _ => 0 });
@@ -1365,8 +1402,9 @@ impl Drawing {
         if rest == Rest::More { self.scene.coming = Some((first, parts)); return; }
         let bytes = parts.concat();
         let Some(Self { scene: mut put, .. }) = Self::from_bytes(&bytes) else { return };
-        if put.press(0, 0, &mut (LAID + bytes.len() as i64 * 64)).is_none() { return; }
         // What is hidden there is no part of a picture, and a group is nothing by itself.
+        for chunk in &mut put.chunks { Arc::make_mut(chunk).things.retain(|row| !row.2.note.off); }
+        if put.press(0, 0, &mut (LAID + bytes.len() as i64 * 64)).is_none() { return; }
         (put.chunks, put.count, put.weight) = (Vec::new(), 0, 0);
         put.chunks.append(&mut self.scene.chunks);
         // Somebody has painted all of the paper meanwhile, or else some of it.
@@ -1384,10 +1422,7 @@ impl Drawing {
         (!self.scene.open.get(&id.peer).is_some_and(|open| *open == (first.local, true))).then(|| (first, self.scene.find(first)))
     }
     /// Put a new thing on top of all others.
-    fn add(&mut self, id: Id, thing: Option<Thing>) {
-        // Only what is hidden can be more than `MOST`, for the rest becomes paper.
-        if let Some(thing) = thing.filter(|_| self.scene.count < 2 * MOST) { self.scene.push(id, thing); }
-    }
+    fn add(&mut self, id: Id, thing: Option<Thing>) { if let Some(thing) = thing { self.scene.push(id, thing); } }
     fn go_on(&mut self, spot: Spot, more: &[Point]) {
         let old = &self.scene.chunks[spot.0].things[spot.1].2;
         let Form::Stroke(points) = &old.form else { return };
@@ -1422,6 +1457,8 @@ impl Drawing {
         let rows = shape::stroke(points, width.into(), WHITE, &within(area));
         let met: Vec<(Spot, Thing)> = self.scene.each_free(area).filter(|(_, (_, _, thing))| thing.meets(area, &rows))
             .map(|(spot, (_, _, thing))| (spot, thing.with(Mark { base: thing.to, what: What::Cut { points: points.clone(), width } }))).collect();
+        // A long stroke comes in parts, and the first of them can make somebody the last who changed a thing.
+        if self.scene.veil.is_some() { let ids: Vec<Id> = met.iter().map(|((c, i), _)| self.scene.chunks[*c].things[*i].0).collect(); Arc::make_mut(&mut self.scene.met).extend(ids); }
         // From the last on, for the places of those before it to stay.
         for (spot, thing) in met.into_iter().rev() {
             if thing.shows() { self.scene.set(spot, thing); } else { self.scene.remove(spot); }
@@ -1472,5 +1509,6 @@ impl Drawing {
         self.scene.open.clear();
         self.scene.signed.clear();
         self.scene.veils.clear();
+        self.scene.gestures.clear();
     }
 }

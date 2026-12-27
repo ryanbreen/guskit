@@ -255,6 +255,117 @@ fn what_becomes_paper_takes_no_name_and_nothing_hidden_along() {
     assert!(Drawing::from_bytes(&drawing.to_bytes()).unwrap().part(area).same(&shown));
 }
 
+/// What lies over something hidden does not become paper, for it would lie under that once it shows again. What lies
+/// elsewhere does. Once there is twice as much as a drawing keeps, nothing more is drawn, and all of it opens again.
+#[test]
+fn what_is_hidden_comes_back_under_all_that_lay_over_it() {
+    let mut drawing = Drawing::default();
+    let dot = |x: i32| stroke(2, BLUE, &[(x, 0), (x + 5, 5)]);
+    drawing.act_alone(&block((0, 0), RED));
+    drawing.act_alone(&block((10, 0), BLUE));
+    // This one lies over the blue one alone.
+    drawing.act_alone(&block((29, 0), Paint::plain([0, 200, 0])));
+    drawing.act_alone(&block((300, 0), BLUE));
+    drawing.act_alone(&rows(&[own(1)], Row::Hide(true)));
+    for i in 0..20_000 { drawing.act_alone(&dot(1000 + i % 500)); }
+    assert_eq!([1, 2, 3, 4].map(|n| drawing.thing(own(n)).is_some()), [true, true, true, false]);
+    assert_eq!((drawing.rows().count(), color(&drawing, (305, 5))), (20_000, BLUE.color));
+    let opened = Drawing::from_bytes(&drawing.to_bytes()).unwrap();
+    assert!(opened.state() == drawing.state());
+    drawing.act_alone(&rows(&[own(1)], Row::Hide(false)));
+    let shown = |drawing: &Drawing| [(5, 5), (15, 5), (29, 5), (40, 5)].map(|at| color(drawing, at));
+    assert_eq!(shown(&drawing), [RED.color, BLUE.color, [0, 200, 0], [0, 200, 0]]);
+    // It all becomes paper in that order now.
+    for i in 0..4 { drawing.act_alone(&dot(1000 + i)); }
+    assert!((1..4).all(|n| drawing.thing(own(n)).is_none()));
+    assert_eq!(shown(&drawing), [RED.color, BLUE.color, [0, 200, 0], [0, 200, 0]]);
+
+    let mut covered = Drawing::default();
+    covered.act_alone(&shape(3, 1, None, Some(RED), &[(0, -50), (2000, 50)]));
+    covered.act_alone(&rows(&[own(1)], Row::Hide(true)));
+    for i in 0..39_999 { covered.act_alone(&dot(i % 1900)); }
+    let state = covered.state();
+    assert_eq!((covered.count(), covered.refused()), (40_000, 0));
+    // A stroke, and an eraser that would leave a mark on so many that they take too much memory.
+    covered.act_alone(&dot(1950));
+    covered.act_alone(&erase(1, &(0..2000).map(|x| (x, 2)).collect::<Vec<_>>()));
+    assert!((covered.count(), covered.refused()) == (40_000, 2) && covered.state() == state);
+    assert!(Drawing::from_bytes(&covered.to_bytes()).unwrap().state() == state);
+    covered.act_alone(&rows(&[own(1)], Row::Hide(false)));
+    assert_eq!((covered.rows().count(), color(&covered, (1999, 40))), (20_000, RED.color));
+    covered.act_alone(&dot(1950));
+    assert_eq!(covered.refused(), 2);
+}
+
+/// A fill ends at what is locked, also where that has the pressed color, and goes on under it.
+#[test]
+fn a_fill_goes_round_what_is_locked() {
+    let area = Area::new(-10, -10, 90, 50);
+    for locked in [false, true] {
+        let mut drawing = Drawing::default();
+        for x in [0, 20, 40] { drawing.act_alone(&block((x, 0), RED)); }
+        drawing.act_alone(&rows(&[own(2)], Row::Lock(locked)));
+        drawing.act_alone(&fill((5, 5), BLUE));
+        let middle = if locked { RED.color } else { BLUE.color };
+        assert_eq!([(5, 5), (25, 5), (45, 5)].map(|at| color(&drawing, at)), [BLUE.color, middle, middle]);
+        // White on white in a ring: the paper under it is poured, for no hole to be there once it goes.
+        let mut ring = Drawing::default();
+        ring.act_alone(&shape(3, 3, Some(RED), None, &[(-5, -5), (70, 30)]));
+        ring.act_alone(&block((20, 5), Paint::plain(WHITE)));
+        ring.act_alone(&rows(&[own(2)], Row::Lock(locked)));
+        ring.act_alone(&fill((5, 5), BLUE));
+        assert_eq!([(5, 5), (25, 10), (60, 10)].map(|at| color(&ring, at)), [BLUE.color, if locked { WHITE } else { BLUE.color }, BLUE.color]);
+        ring.act_alone(&rows(&[own(2)], Row::Lock(false)));
+        ring.act_alone(&rows(&[own(2)], Row::Remove));
+        assert_eq!(ring.part(area).color(35, 20), BLUE.color, "{locked}");
+    }
+    // Between two that nothing goes round alone.
+    let mut open = Drawing::default();
+    for points in [[(0, 0), (60, 0)], [(60, 0), (60, 30)], [(60, 30), (0, 30)], [(0, 30), (0, 0)]] { open.act_alone(&stroke(3, RED, &points)); }
+    open.act_alone(&block((20, 5), Paint::plain(WHITE)));
+    open.act_alone(&rows(&[own(5)], Row::Lock(true)));
+    open.act_alone(&fill((5, 5), BLUE));
+    assert_eq!([(5, 5), (25, 10), (50, 10)].map(|at| color(&open, at)), [BLUE.color, WHITE, BLUE.color]);
+    open.act_alone(&rows(&[own(5)], Row::Lock(false)));
+    open.act_alone(&rows(&[own(5)], Row::Remove));
+    assert_eq!(color(&open, (25, 10)), BLUE.color);
+}
+
+/// The first part of a long stroke makes its user one who changed a thing. The others go on with it, though the filter
+/// would hide it by then, and spare what it hid when the stroke began.
+#[test]
+fn a_long_eraser_ends_what_it_began_under_a_filter() {
+    let (eve, bob) = (Id { peer: 1, local: 1 }, Id { peer: 2, local: 1 });
+    let mut drawing = Drawing::default();
+    drawing.act(Id { local: 0, ..eve }, &sign("Eve", 1));
+    drawing.act(Id { local: 0, ..bob }, &sign("Bob", 1));
+    drawing.act(bob, &shape(3, 1, None, Some(RED), &[(0, 0), (99, 9)]));
+    drawing.act(eve, &shape(3, 1, None, Some(BLUE), &[(0, 20), (99, 29)]));
+    drawing.act(Id { local: 2, ..eve }, &DrawOp::Veil { gesture: 7, by: By::Untouched, names: vec![b"Eve".to_vec()] });
+    for (local, points) in [(3, [(10, 5), (40, 25)]), (4, [(40, 5), (80, 5)]), (5, [(80, 25), (90, 5)])] { drawing.act(Id { local, ..eve }, &erase(3, &points).of(7)); }
+    assert_eq!([(11, 5), (60, 5), (90, 5), (40, 25), (80, 25)].map(|at| color(&drawing, at)), [WHITE, WHITE, WHITE, BLUE.color, BLUE.color]);
+    // The next stroke is another one, and Eve has changed it by now.
+    drawing.act(Id { local: 6, ..eve }, &DrawOp::Veil { gesture: 8, by: By::Untouched, names: vec![b"Eve".to_vec()] });
+    drawing.act(Id { local: 7, ..eve }, &erase(3, &[(95, 0), (95, 9)]).of(8));
+    assert_eq!(color(&drawing, (95, 5)), RED.color);
+}
+
+/// Whoever draws into a group made that, and whoever drags it elsewhere changed it, also within the minute for which a host
+/// says one time.
+#[test]
+fn a_drag_right_after_a_layer_was_drawn_is_a_change() {
+    let eve = Id { peer: 1, local: 1 };
+    let mut drawing = Drawing::default();
+    drawing.act(Id { local: 0, ..eve }, &sign("Eve", 100));
+    drawing.act(eve, &rows(&[], Row::Group([][..].into())));
+    let new = Id { local: 2, ..eve };
+    drawing.act(new, &block((0, 0), RED).of(2));
+    drawing.act(Id { local: 3, ..eve }, &rows(&[new], Row::Lay(Place::Into(eve))).of(2));
+    assert_eq!((tree(&drawing), names(&drawing, new)), (vec![(eve, None), (new, Some(eve))], (Some("Eve".into()), vec![])));
+    drawing.act(Id { local: 4, ..eve }, &rows(&[new], Row::Lay(Place::Over(eve))).of(3));
+    assert_eq!(names(&drawing, new).1, ["Eve"]);
+}
+
 const MUST: u8 = 1;
 /// The parts of a file, each with what it says of itself and where it lies.
 fn parts(file: &[u8]) -> Vec<(String, u8, std::ops::Range<usize>)> {

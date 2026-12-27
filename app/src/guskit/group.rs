@@ -6,7 +6,7 @@
 use super::{collab::{Core, Session}, cursors::{color_at, Cursors}, door::Door, joining::Joining, layers, lines::Lines, members::{self, Asker, Member, Said}, restore::Load, settings, sidebar::{Face, Item, Place, Row, Sidebar}, tabs::Visit,
     App, Clip, Event, Handled, InputState, Layout, MenuBar, Panel, Rect, Theme};
 use libbreenix::{io::{poll_events::POLLIN, PollFd}, types::Fd};
-use libcollab::{endpoint::COLLAB_PORT, host::VERSION, wire::{Id, Looks, Open, BEFORE, MAX_NAME, MAX_OPEN}};
+use libcollab::{endpoint::COLLAB_PORT, host::VERSION, wire::{Looks, Open, MAX_NAME, MAX_OPEN}};
 use std::collections::hash_map::RandomState;
 use std::hash::BuildHasher;
 use std::os::fd::FromRawFd;
@@ -213,15 +213,8 @@ impl App {
         self.own_again();
         if self.session.is_some() { return; }
         self.commit();
-        let selected = self.select.id.and_then(|id| self.canvas().number(id));
-        self.deselect();
-        let before = self.canvas().clone();
         let name = name.map_or_else(|| self.my_name(), str::to_owned);
-        self.session = Some(Session::among(Core::host(&name, self.canvas().clone())));
-        self.cursors = self.fresh_cursors();
-        // The things have other numbers from now on.
-        if let Some(local) = selected { self.select_thing(Id { peer: BEFORE, local }); }
-        self.layers.renumber(|id| before.number(id));
+        self.begin_session(Session::among(Core::host(&name, self.canvas().clone())));
     }
     /// A click in the sidebar: go to that drawing's tab, or open one for it.
     pub fn go_to(&mut self, place: Place) {

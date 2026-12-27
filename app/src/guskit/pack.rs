@@ -86,16 +86,16 @@ impl Scene {
         for _ in 0..r.count().ok()? {
             self.last += 1;
             self.push(Id { peer: BEFORE, local: self.last }, Thing::take(r, shown, room)?);
-            // What is hidden can be more than the rest (`Scene::fits`), and nobody hides so much.
+            // With something hidden there can be more than `MOST` (`Scene::fits`), but `Drawing::act` leaves none with this.
             if self.count > 2 * MOST || self.weight > 2 * ROOM && self.count > 1 { *room = -1; return None; }
         }
         Some(())
     }
 }
 impl Scene {
-    /// Whether it has no more things than a drawing keeps: `press` leaves none with more that shows, and each side of a
-    /// session has to have the same.
-    fn fits(&self) -> bool { self.too_much(MOST, ROOM).is_none() }
+    /// Whether it has no more things than a drawing keeps: `press` leaves none with more, and each side of a session has to
+    /// have the same. Over what is hidden there can be more, up to what `take_things` takes.
+    fn fits(&self) -> bool { !self.is_over(MOST, ROOM) || self.hides }
 }
 /// Some pieces, which can be the same as those of the `paper`.
 fn take_pieces(r: &mut Reader<'_>, shown: Option<Shown<'_>>, paper: Option<&Paper>, room: &mut i64) -> Option<BTreeMap<Point, Arc<Piece>>> {

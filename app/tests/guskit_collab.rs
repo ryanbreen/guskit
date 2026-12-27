@@ -391,6 +391,19 @@ fn the_whole_drawing_has_what_is_on_its_way_until_the_log_has_it() {
     peer.closed(1, "disconnected");
     assert!(peer.model.canvas.seen(8, 8).same(&theirs) && peer.model.whole().seen(8, 8).same(&theirs));
 }
+/// What waits for the host has its user's name before the host has said that once, for a filter for that one's work to show it.
+#[test]
+fn what_is_on_its_way_says_who_made_it() {
+    let mut peer = Core::join("Child");
+    for message in sent(&Drawing::default()) { peer.receive(1, &encode(&message).unwrap()); }
+    let made = |peer: &Core| peer.model.whole().rows().next().and_then(|(_, thing)| thing.note().made.clone()).map(|who| who.name.to_string());
+    peer.clock(100);
+    peer.submit(pencil(2, [1, 2, 3]));
+    assert_eq!(made(&peer).as_deref(), Some("Child"));
+    peer.submit(pencil(4, [1, 2, 3]));
+    peer.submit(DrawOp::Undo);
+    assert_eq!((peer.model.whole().count(), made(&peer).as_deref()), (1, Some("Child")));
+}
 /// A host whose computer went without a word is asked after a while, and the session ends when no answer comes. One that
 /// is there answers, though nobody draws.
 #[test]

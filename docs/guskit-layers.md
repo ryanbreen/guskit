@@ -33,7 +33,7 @@ Near the upper or the lower edge the list goes on by itself while you drag. Each
 While a group is chosen, what you draw goes into it, and its row says "Drawing in here".
 
 **The eye is part of the drawing.** Everybody in a session sees what is hidden disappear, Undo brings it back, and an exported picture is
-without it. The eraser, Fill, and Select don't touch what is hidden or locked. What is locked can't be removed either, until somebody
+without it. The eraser, Fill, and Select don't touch what is hidden or locked, and a fill ends at what is locked, also where that has the same color. What is locked can't be removed either, until somebody
 clicks the lock again. Anybody can. Its row can still be dragged, hidden, and named.
 
 ## Whose work it is
@@ -53,8 +53,10 @@ drawing, a file, nor an exported picture, and nobody else sees it. What it hides
 row that was chosen is not chosen any more once the filter hides it. When you begin
 to draw something that it would hide, it ends by itself.
 
+A long stroke of the eraser goes on with what it began on, also when "Not touched" would hide that from then on.
+
 A change is anything that is done to a layer: another place, size, or color, a fill, something erased, a name, the eye, the lock, or another place in the
-tree. Only the rows that somebody moved count as changed, not those that they went past.
+tree. Only the rows that somebody moved count as changed, not those that they went past, and what you draw into a chosen group is not changed by that.
 
 Gus Kit knows who somebody is by the name that they joined a session with. Whoever draws alone has the name that the user group's file has
 beside `localhost` ([Sharing](guskit-sharing.md)). Without one, and for what was drawn before Gus Kit kept names, it says "unknown". The names go into
@@ -74,7 +76,9 @@ the list, and a drawing from before looks the same. All that is done to rows is 
 numbers of the rows. One that names a row which is gone leaves that out, and one that would put a group into itself does nothing.
 
 A drawing with more than 20,000 things makes the lowest that shows a part of the paper. That names nobody as having changed anything.
-What is hidden is never made a part of it, because the paper has no eye.
+What is hidden is never made a part of it, because the paper has no eye. What lies over something hidden stays too, for otherwise it would
+lie under that once it shows again. So with something hidden a drawing can have up to twice as many. If there is still too much then, nothing more
+is drawn, and the status line says to show or delete what is hidden.
 
 `guskit/rows.rs` says which lines the list has, and `guskit/layers.rs` draws the panel. The graphics card has the pictures of 64 rows on one
 surface. A frame spends at most about 3 ms on making new ones, and none while a hand draws. They show slime and lava at rest.

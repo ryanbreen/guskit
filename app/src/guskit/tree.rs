@@ -122,10 +122,6 @@ impl Scene {
     /// All rows but the groups.
     pub(super) fn things(&self) -> impl DoubleEndedIterator<Item = &Entry> { self.all().filter(|row| !row.2.is_group()) }
     fn groups(&self) -> impl DoubleEndedIterator<Item = &Entry> { self.all().filter(|row| row.2.is_group()) }
-    /// The lowest thing that shows.
-    pub(super) fn lowest(&self) -> Option<Spot> {
-        self.chunks.iter().enumerate().find_map(|(c, chunk)| Some((c, chunk.things.iter().position(|row| !row.2.is_group() && !row.2.note.off)?)))
-    }
     /// Remove a group that has nothing in it, and then the one round it.
     pub(super) fn prune(&mut self, mut group: Option<Id>) {
         while let Some((id, (c, i))) = group.and_then(|id| Some((id, self.find(id)?))) {
@@ -145,11 +141,13 @@ impl Scene {
         // From the top, a group comes before what it has.
         let mut groups: BTreeMap<Id, (bool, bool)> = BTreeMap::new();
         let mut new = Vec::new();
+        self.hides = false;
         for (c, chunk) in self.chunks.iter().enumerate().rev() {
             for (i, (id, _, thing)) in chunk.things.iter().enumerate().rev() {
                 let note = &thing.note;
                 let (off, fast) = note.group.and_then(|group| groups.get(&group)).copied().unwrap_or_default();
                 let now = (off || note.hidden, fast || note.locked);
+                self.hides |= now.0;
                 if thing.is_group() { groups.insert(*id, now); }
                 if now != (note.off, note.fast) { new.push(((c, i), now)); }
             }
@@ -167,12 +165,12 @@ impl Scene {
         }
         self.chunks.splice(chunks, new);
     }
-    /// Do to some rows what somebody did to them. `id` is the number of a new group.
+    /// Do to some rows what somebody did to them. `id` is the number of the operation, and that of a new group.
     pub(super) fn arrange(&mut self, id: Id, rows: &[Id], change: &Change) {
         // Each row that this changes gets the name here, for what only comes to lie elsewhere by it is not changed.
         let hand = self.hand.take();
         match change {
-            Change::Lay(place) => { self.lay_rows(rows, *place, hand.as_ref()); }
+            Change::Lay(place) => { self.lay_rows(rows, *place, hand.as_ref().map(|who| (who, id))); }
             Change::Group(text) => self.gather(id, rows, name(text), hand),
             Change::Remove => self.take_away(rows),
             Change::Hide(on) => self.say(rows, hand.as_ref(), |note| std::mem::replace(&mut note.hidden, *on) != *on),
@@ -202,9 +200,9 @@ impl Scene {
         while let Some(id) = group { depth += 1; group = groups.get(&id).copied().flatten(); }
         depth
     }
-    /// Lay some rows at a place in the tree, in the order that they have, each group with all that is in it. Returns whether
-    /// they lie there.
-    fn lay_rows(&mut self, rows: &[Id], place: Place, hand: Option<&Who>) -> bool {
+    /// Lay some rows at a place in the tree, in the order that they have, each group with all that is in it. `hand` is who
+    /// changes them by that, with the number of the operation. Returns whether they lie there.
+    fn lay_rows(&mut self, rows: &[Id], place: Place, hand: Option<(&Who, Id)>) -> bool {
         let rows: BTreeSet<Id> = rows.iter().copied().collect();
         let all: Vec<&Entry> = self.all().collect();
         let groups: BTreeMap<Id, Option<Id>> = self.groups().map(|row| (row.0, row.2.note.group)).collect();
@@ -252,8 +250,9 @@ impl Scene {
                 let thing = Arc::make_mut(&mut row.2);
                 thing.digest.take();
                 thing.note.group = group;
-                // Who drew it just now, into a group, did not change it after that.
-                if let Some(who) = hand.filter(|who| thing.note.made.as_ref() != Some(who)) { thing.note.touch(who); }
+                // Who draws into a group lays it there with the same gesture, and does not change it by that.
+                let is_new = |by: Id| all[i].0.peer == by.peer && self.gestures.get(&by.peer).is_some_and(|(_, first)| (*first..by.local).contains(&all[i].0.local));
+                if let Some((who, _)) = hand.filter(|(_, by)| !is_new(*by)) { thing.note.touch(who); }
             }
             row
         });
@@ -423,6 +422,8 @@ impl Drawing {
     }
     /// The number that the next operation of this user alone gets (`act_alone`).
     pub fn next_alone(&self) -> Id { Id { peer: BEFORE, local: self.scene.last + 1 } }
+    /// Whether it was told who that person is.
+    pub fn knows(&self, peer: u8) -> bool { self.scene.signed.contains_key(&peer) }
     /// Say who does what comes next, alone.
     pub fn sign(&mut self, who: Option<Who>) { match who { Some(who) => { self.scene.signed.insert(BEFORE, who); } None => { self.scene.signed.remove(&BEFORE); } } }
     /// The tree alone: the names, the groups, and what each thing says. `None` if nobody is named, and there is no more to

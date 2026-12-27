@@ -175,8 +175,10 @@ impl Model {
     /// save writes, and what would be lost with the session.
     pub fn whole(&self) -> &Drawing { self.ahead.get_or_init(|| self.with_waiting()).as_ref().unwrap_or(&self.canvas) }
     fn with_waiting(&self) -> Option<Drawing> {
-        let waiting = self.waiting();
+        let mut waiting = self.waiting();
         if waiting.is_empty() { return None; }
+        // Until the host has said once who this user is, the filter for somebody's work would hide what waits.
+        if self.now != 0 && !self.id.is_some_and(|id| self.canvas.knows(id)) { waiting.insert(0, (0, self.own_name())); }
         if waiting.iter().any(|(_, op)| *op == DrawOp::Undo) {
             let (mut log, mut live) = (self.peer.log().to_vec(), self.peer.live().clone());
             let mut from = log.len();
@@ -192,6 +194,8 @@ impl Model {
     }
     /// What this user did that the host has not answered yet.
     fn waiting(&self) -> Vec<(u32, DrawOp)> { self.peer.waiting().into_iter().map(|(local, op)| (local, op.clone())).collect() }
+    /// What says who this user is, as a host does.
+    fn own_name(&self) -> DrawOp { let name = self.name.as_bytes(); DrawOp::Sign { name: name[..name.len().min(wire::MAX_NAME)].to_vec(), time: self.now } }
     /// Whether there is any of that.
     pub fn waits(&self) -> bool { !self.peer.waiting().is_empty() }
     /// Whether the host has not answered an operation of this user's yet.
@@ -217,9 +221,7 @@ impl Model {
     fn log_alone(&mut self, local: u32, op: DrawOp) {
         if self.now.abs_diff(self.signed) >= 60 && op != DrawOp::Undo {
             self.signed = self.now;
-            let name = self.name.as_bytes();
-            let op = DrawOp::Sign { name: name[..name.len().min(wire::MAX_NAME)].to_vec(), time: self.now };
-            let _ = self.receive(Message::Apply { global: self.peer.log().len() as u64 + 1, peer: self.id.unwrap_or(0), local: 0, op });
+            let _ = self.receive(Message::Apply { global: self.peer.log().len() as u64 + 1, peer: self.id.unwrap_or(0), local: 0, op: self.own_name() });
         }
         let global = self.peer.log().len() as u64 + 1;
         // A join that ended before the host's drawing came has nothing to draw again, and stays as it is.

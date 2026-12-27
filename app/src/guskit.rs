@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 #[path = "guskit/scene.rs"] mod scene;
 use scene::{Drawing, Thing};
 #[path = "guskit/collab.rs"] mod collab;
-use libcollab::wire::{Area, Change, DrawOp, Id, Presence, Sight};
+use libcollab::wire::{Area, Change, DrawOp, Id, Presence, Sight, BEFORE};
 #[path = "guskit/stroke.rs"] mod stroke;
 #[path = "guskit/cursors.rs"] mod cursors;
 use cursors::Cursors;
@@ -890,6 +890,17 @@ impl App {
             _ => {}
         }
     }
+    /// The drawing in front has a session from now on, in which its things have other numbers. What is selected and what is
+    /// chosen in the panel stay so.
+    fn begin_session(&mut self, session: collab::Session) {
+        let selected = self.select.id.and_then(|id| self.canvas().number(id));
+        self.deselect();
+        let before = self.canvas().clone();
+        self.session = Some(session);
+        self.cursors = self.fresh_cursors();
+        if let Some(local) = selected { self.select_thing(Id { peer: BEFORE, local }); }
+        self.layers.renumber(|id| before.number(id));
+    }
     /// Host the drawing, or begin to join somebody else's.
     fn start_session(&mut self, (host, address, port, name): (bool, [u8; 4], u16, String)) -> Result<(), libbreenix::error::Error> {
         if host {
@@ -907,10 +918,8 @@ impl App {
             // is this user's own.
             self.leave_page(self.tabs.front);
             let session = collab::Session::host(address, port, &name, self.canvas().clone())?;
-            // The things have other numbers from now on.
-            self.deselect();
-            (self.session, self.tabs.hosted) = (Some(session), Some(self.page().id));
-            self.cursors = self.fresh_cursors();
+            self.begin_session(session);
+            self.tabs.hosted = Some(self.page().id);
         } else {
             self.joining = Some(Joining::new(collab::Session::join(address, port, &name)?, Instant::now()));
         }
@@ -1236,11 +1245,21 @@ impl App {
         if !matches!(ops[0], DrawOp::Rows { .. }) { self.hear_put(); }
         self.own_again();
         let ops = self.with_layers(ops);
-        if let Some(session) = &mut self.session { session.core.clock(collab::seconds()); return session.core.submit_stroke(ops); }
+        let refused = self.whole().refused();
+        if let Some(session) = &mut self.session {
+            session.core.clock(collab::seconds());
+            session.core.submit_stroke(ops);
+            if self.whole().refused() != refused { self.message = layers::FULL.into(); }
+            return;
+        }
         let mut image = self.canvas().clone();
         image.sign(self.me());
         let gesture = image.next_alone().local;
         for op in &ops { image.act_alone(&op.clone().of(gesture)); }
+        if image.refused() != refused {
+            self.message = layers::FULL.into();
+            if image.state() == self.canvas().state() { return; }
+        }
         if let [DrawOp::Rows { .. }, ..] = &ops[..] { if image.state() != self.canvas().state() { self.history.push(image); } }
         // A thing can have moved without a trace, as white on white, and Undo takes that back too.
         else if let [DrawOp::Change { change, .. }] = &ops[..] {
@@ -2289,6 +2308,18 @@ mod tests {
         pointer.key(&mut app, 20, "t", Modifiers::default());
         assert_eq!((app.tool, app.faces.list().len()), (TEXT, app.layout.fonts.len()));
         (app, pointer)
+    }
+    #[test]
+    fn a_text_in_a_session_shows_while_one_looks_at_ones_own_work() {
+        let (mut app, mut pointer) = writing_app();
+        app.share(Some("Sam"));
+        app.layers.veil = Some(std::sync::Arc::new(scene::tree::Veil::new(libcollab::wire::By::Made, &[b"Sam".to_vec()])));
+        let at = (app.layout.view.x + 200, app.layout.view.y + 200);
+        pointer.click(&mut app, at);
+        pointer.key(&mut app, 48, "b", Modifiers::default());
+        assert!(app.layers.veil.is_some() && app.picture().used().is_some());
+        app.place_all();
+        assert!(app.text.is_none() && app.picture().used().is_some());
     }
     #[test]
     fn a_text_shows_as_it_will_be_drawn_and_one_undo_takes_it_back() {

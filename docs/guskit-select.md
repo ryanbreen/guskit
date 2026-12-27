@@ -83,7 +83,7 @@ what Fill poured on paper between several shapes, and the backgrounds Saturn Nig
 ## The limit
 
 A drawing keeps 20,000 things, or as many as fit in 24 MiB. Past either, the lowest one that shows becomes a part of the paper.
-No pixel changes, and it can no more be selected.
+No pixel changes, and it can no more be selected. What lies over something hidden stays a thing ([Layers](guskit-layers.md#how-it-works)).
 
 Measured with 5,000 strokes (each of five points):
 
