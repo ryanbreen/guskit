@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 
 /// The keycode of the space bar.
 pub const SPACE: u32 = 57;
+/// Those of a number pad's plus and minus, which come without a character.
+pub const PAD: [u32; 2] = [78, 74];
 /// How soon the next frame of a view that moves may be: the window waits for the screen itself.
 const FRAME: Duration = Duration::from_millis(8);
 /// How long the pointer rests at the edge until a polygon, whose button is up, goes on there.
@@ -161,8 +163,8 @@ impl App {
         let all = whole.used().filter(|all| all.w <= area.w && all.h <= area.h);
         match all.or_else(|| whole.nearest(self.view.middle().0)) { Some(to) => self.view.go_to(to, false), None => self.look_home() }
     }
-    /// A key that moves the view, when nothing else takes it. Returns whether it was one.
-    pub fn travel_key(&mut self, input: &libbui::KeyInput<'_>) -> bool {
+    /// A key that moves the view or zooms, when nothing else takes it. Returns whether it was one.
+    pub fn travel_key(&mut self, keycode: u32, input: &libbui::KeyInput<'_>) -> bool {
         if input.primary() || input.alt { return false; }
         let page = (self.view.window.h * 7 / 8 / self.view.scale / 40).max(1);
         match input.key {
@@ -174,6 +176,9 @@ impl App {
             Key::PageUp => self.view.wheel(0, -page),
             Key::PageDown => self.view.wheel(0, page),
             Key::Home => self.go_there(),
+            // The same keys with Shift and without it, and those of a number pad.
+            Key::Char if keycode == PAD[0] || matches!(input.text, "+" | "=") => { self.look_about(NEARER, self.pointed); }
+            Key::Char if keycode == PAD[1] || matches!(input.text, "-" | "_") => { self.look_about(FARTHER, self.pointed); }
             _ => return false,
         }
         true

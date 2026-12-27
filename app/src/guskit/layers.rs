@@ -1133,6 +1133,14 @@ mod tests {
         assert_eq!(desk.told()[3].0, "Red circle");
         desk.key(breengel::keys::ENTER);
         assert_eq!(desk.told()[3].0, "Sunny");
+        // Plus and minus are letters of a name, and do not zoom.
+        desk.key(breengel::keys::ENTER);
+        for (keycode, text) in [(13, "="), (12, "-")] {
+            desk.send(Event::KeyPress { ascii: text.as_bytes()[0], keycode, modifiers: Modifiers::default(), text: text.into(), repeat: false });
+            desk.write(text);
+        }
+        assert_eq!((desk.app.layers.naming.as_ref().unwrap().1.text(), desk.app.view.moves()), ("=-", false));
+        desk.key(breengel::keys::ESC);
         // A locked one stays, and says why.
         desk.click("layer-3-lock");
         desk.click("layer-3");

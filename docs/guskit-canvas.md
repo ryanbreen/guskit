@@ -9,7 +9,7 @@ shows a part of it, and a larger window shows more. A new drawing and a template
 |---|---|
 | Move the view | Two fingers or the wheel, and Shift with the wheel to the left and right; hold the space bar and drag; or the arrow keys, Page Up, and Page Down, while nothing is selected |
 | Zoom toward the pointer | Command with two fingers or the wheel |
-| Zoom in steps | Command + and Command -, or the plus and minus at the right end of the status line |
+| Zoom in steps | + and -, unless you are writing; Command + and Command -; or the plus and minus at the right end of the status line |
 | See the true size | Command 0, or a click on the percent between them |
 | See all of it | **View, Show Whole Drawing** |
 | Go back to the drawing | **View, Go to Drawing**, the Home key, or a click on the arrow |

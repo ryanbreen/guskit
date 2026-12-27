@@ -1704,7 +1704,7 @@ fn handle(app: &mut App, menu: &mut MenuBar, delivered: &breengel::Delivered) ->
                 app.command(action);
             }
             else if app.text.is_some() { return Handled::NoChange; }
-            else if delivered.event.key_input().is_some_and(|input| app.travel_key(&input)) { return if turned { Handled::Redraw } else { Handled::NoChange }; }
+            else if delivered.event.key_input().is_some_and(|input| app.travel_key(keycode, &input)) { return if turned { Handled::Redraw } else { Handled::NoChange }; }
             else if !modifiers.ctrl && !modifiers.alt && !modifiers.logo { if let Some(choice) = panel::shortcut(ascii) { app.choose(choice); } }
         },
         Event::Text { ref text } if app.dialog_mut().is_some() => {
@@ -4167,6 +4167,39 @@ mod tests {
                 assert_eq!(app.canvas().state(), drawn(collab::stroke(1, 40, Style::Outline, app.paint(), &ends)).state(), "{percent}%");
             }
         }
+    }
+
+    /// Plus and minus alone zoom toward the pointer, on and on while they are held, and are typed wherever one writes.
+    #[test]
+    fn plus_and_minus_zoom_except_where_one_writes() {
+        let (mut app, mut pointer) = writing_app();
+        let (l, plain) = (app.layout, Modifiers::default());
+        let at = (l.view.x + 301, l.view.y + 207);
+        pointer.move_to(&mut app, at);
+        let under = app.point(at.0, at.1).unwrap();
+        let shift = Modifiers { shift: true, ..plain };
+        for (key, text, modifiers, percent) in [(13, "=", plain, 150), (13, "+", shift, 200), (12, "-", plain, 150), (12, "_", shift, 100), (travel::PAD[0], "", plain, 150), (travel::PAD[1], "", plain, 100)] {
+            pointer.key(&mut app, key, text, modifiers);
+            go_on(&mut app, 1);
+            assert_eq!(app.view.percent(), percent, "{key} {text}");
+        }
+        for _ in 0..3 { pointer.send(&mut app, Event::KeyPress { ascii: b'=', keycode: 13, modifiers: plain, text: "=".into(), repeat: true }); }
+        go_on(&mut app, 1);
+        let there = app.point(at.0, at.1).unwrap();
+        assert!(app.view.percent() == 300 && (there.0 - under.0).abs().max((there.1 - under.1).abs()) <= 1, "{} {there:?}", app.view.percent());
+        let every = |app: &mut App, pointer: &mut Pointer| for (key, text, modifiers) in [(13, "=", plain), (13, "+", shift), (12, "-", plain), (12, "_", shift), (travel::PAD[0], "", plain)] { pointer.key(app, key, text, modifiers); };
+        // A text on the canvas.
+        pointer.click(&mut app, at);
+        every(&mut app, &mut pointer);
+        assert_eq!(app.text.as_ref().unwrap().text(), "=+-_");
+        app.place_all();
+        // The name of a file.
+        app.command(SAVE_AS);
+        every(&mut app, &mut pointer);
+        assert!(app.picker.as_ref().unwrap().name().contains("=+-_"));
+        app.picker = None;
+        go_on(&mut app, 1);
+        assert_eq!(app.view.percent(), 300);
     }
 
     /// A stroke, a shape, a polygon's corner, and a thing in the hand each go on past the edge of the window, which follows.
