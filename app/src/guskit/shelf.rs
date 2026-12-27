@@ -122,7 +122,7 @@ impl Shelf {
     }
 
     /// Take the pictures that were made to the screen. Returns whether there was one.
-    pub fn upload(&mut self) -> bool {
+    pub fn take_made(&mut self) -> bool {
         let mut any = false;
         for own in &mut self.all {
             let Look::Made(png) = &own.look else { continue };
