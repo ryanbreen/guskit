@@ -5,6 +5,7 @@
 //! | what | how |
 //! | --- | --- |
 //! | a corner, which a file has not | (0, 0) |
+//! | the textures that people made, which a file has in a part of their own | how many, and for each the texture and the color of its paint, how many bytes it has, and these (`super::super::canvas::recipe`) |
 //! | the paper's paint | its texture and its color |
 //! | the pieces of the paper on which something else is | how many, and for each its place in 64ths, and runs of pixels, each as 8 times its length and its kind: 0 the paper's paint, 2 one color, 3 a material with its color and the anchor of its pattern, and 4 a color for each, or 5 for a piece that is all one paint, with that and its anchor |
 //! | the things, the lowest first | how many, and for each its form with its points, its letters, or its picture's size and pieces, its paints with how far it had moved when it got each, its box and how far it moved, and its marks |
@@ -15,7 +16,7 @@
 //! A PNG of before had these beside its picture. Their corner is where the picture's first pixel lies on the drawing, and
 //! runs of kind 1 look as the picture shows them. The oldest have no paint for the paper, which was white (`FIRST`).
 use super::*;
-use super::super::canvas::BARE;
+use super::{made::Made, super::canvas::{brew, recipe::Recipe, BARE}};
 use libcollab::wire::{put_area, put_count, put_int, put_paint, put_points, Reader};
 
 const PIXELS: usize = (TILE * TILE) as usize;
@@ -34,6 +35,21 @@ struct Shown<'a> { area: Area, rgb: &'a [u8] }
 
 fn put_place((x, y): Point, b: &mut Vec<u8>) { put_int(x, b); put_int(y, b); }
 fn put_ink(ink: &Ink, b: &mut Vec<u8>) { put_paint(ink.paint.into(), b); put_place(ink.since, b); }
+
+fn put_textures(paints: &BTreeSet<Made>, b: &mut Vec<u8>) {
+    let known: Vec<_> = paints.iter().filter_map(|&(texture, color)| { let paint = Paint { texture, color }; Some((paint, brew::recipe(paint)?.to_bytes())) }).collect();
+    put_count(known.len() as u32, b);
+    for (paint, bytes) in known { put_paint(paint.into(), b); put_count(bytes.len() as u32, b); b.extend_from_slice(&bytes); }
+}
+/// Learn the textures that some bytes have. One that this Gus Kit cannot read is a newer one's, and so is one under a paint that is not its own.
+fn take_textures(r: &mut Reader<'_>) -> Option<()> {
+    for _ in 0..r.count().ok()? {
+        let paint: Paint = r.paint().ok()?.into();
+        let long = r.count().ok()? as usize;
+        if !brew::learn(paint, Recipe::from_bytes(r.take(long).ok()?)?) { return None; }
+    }
+    Some(())
+}
 
 /// A drawing that is put together from the parts of a file, of which some can be missing.
 pub struct Gathered {
@@ -61,6 +77,8 @@ impl Gathered {
         self.scene.back = Arc::new(take_pieces(&mut r, None, Some(&self.scene.paper), &mut self.room)?.into());
         r.is_done().then_some(())
     }
+    /// Learn what `Drawing::textures_to_bytes` gave.
+    pub fn textures(&mut self, bytes: &[u8]) -> Option<()> { let mut r = Reader::new(bytes); take_textures(&mut r)?; r.is_done().then_some(()) }
     /// The same for what `Drawing::tree_to_bytes` gave, after all of the things.
     pub fn tree(&mut self, bytes: &[u8]) -> Option<()> {
         let mut r = Reader::new(bytes);
@@ -133,6 +151,7 @@ impl Drawing {
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut b = Vec::new();
         put_place((0, 0), &mut b);
+        put_textures(&self.made(), &mut b);
         b.extend_from_slice(&self.paper_to_bytes());
         put_count(self.count() as u32, &mut b);
         for (_, _, thing) in self.scene.things() { thing.put(&mut b); }
@@ -145,6 +164,14 @@ impl Drawing {
     }
     /// Whether the paper has a piece as the background has it.
     fn is_as_paper(&self, at: &Point, piece: &Arc<Piece>) -> bool { self.scene.paper.get(at).is_some_and(|paper| Arc::ptr_eq(paper, piece) || paper.digest() == piece.digest()) }
+    /// The textures that people made and that it is painted with, if there are any.
+    pub fn textures_to_bytes(&self) -> Option<Vec<u8>> {
+        let made = self.made();
+        if made.is_empty() { return None; }
+        let mut b = Vec::new();
+        put_textures(&made, &mut b);
+        Some(b)
+    }
     /// The background alone, if there is one.
     pub fn back_to_bytes(&self) -> Option<Vec<u8>> {
         let back = &self.scene.back;
@@ -211,6 +238,7 @@ impl Drawing {
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
         let mut r = Reader::new(bytes);
         r.point().ok()?;
+        take_textures(&mut r)?;
         let mut all = Gathered::new(room(bytes.len()));
         all.scene.take_paper(LAYOUT, &mut r, None, &mut all.room)?;
         all.scene.take_things(&mut r, None, &mut all.room)?;

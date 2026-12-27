@@ -21,7 +21,7 @@ const LAYERS: f32 = 8.0;
 const FOLD: f32 = 24.0;
 /// The copies that a frame aims to stay under, since each takes between one and two microseconds, and how far a
 /// pixel inside may lie from where it belongs, at least and at most.
-const COPIES: usize = 3_500;
+pub const COPIES: usize = 3_500;
 const FINE: f32 = 1.0;
 const COARSE: f32 = 7.0;
 /// Where a block is bent more than it may be, it is strips along the way in which it is bent the least, and those of the
@@ -100,6 +100,8 @@ fn side_by_side(mut copies: Vec<Copy>) -> Vec<Copy> {
 }
 
 pub struct Bend {
+    /// `COPIES`, or more where the piece has sharp lines, such as stripes, that show the copies.
+    pub most: usize,
     /// How far a pixel inside the piece may lie from where it belongs, as the last frame left it.
     loose: f32,
     triangles: Vec<Triangle>,
@@ -113,7 +115,7 @@ pub struct Bend {
     pixels: Vec<[Place; (BLOCK * BLOCK) as usize]>,
 }
 const COARSELY: u32 = u32::MAX;
-impl Default for Bend { fn default() -> Self { Self { loose: FINE, triangles: Vec::new(), corners: Vec::new(), ranges: Vec::new(), done: Vec::new(), exact: Vec::new(), pixels: Vec::new() } } }
+impl Default for Bend { fn default() -> Self { Self { most: COPIES, loose: FINE, triangles: Vec::new(), corners: Vec::new(), ranges: Vec::new(), done: Vec::new(), exact: Vec::new(), pixels: Vec::new() } } }
 impl Bend {
     /// The copies that draw a piece as its lattice bends it, in the part `region` of the image, whose
     /// sides are multiples of `BLOCK`. No two of them overlap.
@@ -156,7 +158,7 @@ impl Bend {
         let mut out = Vec::new();
         for i in 0..w * h { if !self.done[i] { self.grow(piece, region, (w, h), i, &mut out); } }
         // A piece that needs more copies than a frame should have is drawn a little more roughly.
-        if out.len() > COPIES { self.loose = (self.loose * 1.4).min(COARSE); } else if out.len() < COPIES / 2 { self.loose = (self.loose / 1.2).max(FINE); }
+        if out.len() > self.most { self.loose = (self.loose * 1.4).min(COARSE); } else if out.len() < self.most / 2 { self.loose = (self.loose / 1.2).max(FINE); }
         out
     }
     /// Find how far the pixels at the blocks' corners have come.

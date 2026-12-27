@@ -7,7 +7,7 @@
 #[path = "sounds/synth.rs"]
 mod synth;
 
-use super::{jiggle::OWN, layers, settings, App, Point, ERASER, FILL, PULL, REDO, SELECT, SIDEBAR, SOUNDS, TEXT, UNDO};
+use super::{canvas::{brew, recipe::Knob, textures::Paint}, jiggle::OWN, layers, settings, App, Point, ERASER, FILL, PULL, REDO, SELECT, SIDEBAR, SOUNDS, TEXT, UNDO};
 use libbreenix::audio::Output;
 use libcollab::wire::{Change, Id};
 use std::path::PathBuf;
@@ -33,9 +33,16 @@ const OF: [Sound; 12] = [
     Sound::Paper, Sound::Crayon, Sound::Chalk, Sound::Spray, Sound::Brick, Sound::Stripes, Sound::Dots, Sound::Grass, Sound::Wood, Sound::Lava, Sound::Slime,
     Sound::Paper,
 ];
-fn of(texture: u8) -> Sound { OF.get(usize::from(texture)).copied().unwrap_or(Sound::Paper) }
+fn of(paint: Paint) -> Sound {
+    match brew::recipe(paint) {
+        Some(recipe) => Sound::Own(recipe.get(Knob::Sound), recipe.get(Knob::Deep)),
+        // One that nobody told us of yet moves like slime.
+        None if paint.is_own() => Sound::Slime,
+        None => OF.get(usize::from(paint.texture)).copied().unwrap_or(Sound::Paper),
+    }
+}
 /// What a tool sounds like while it draws with a texture, and how strongly.
-fn voices(tool: usize, texture: u8) -> [Option<(Sound, f32)>; 2] {
+fn voices(tool: usize, texture: Paint) -> [Option<(Sound, f32)>; 2] {
     let own = match tool { 0 => Sound::Pencil, 1 => Sound::Brush, ERASER => return [Some((Sound::Eraser, 1.0)), None], FILL | TEXT | PULL | SELECT => return [None; 2], _ => return [Some((of(texture), DRAWN_OUT)), None] };
     match of(texture) {
         Sound::Paper => [Some((own, 1.0)), None],
@@ -45,7 +52,7 @@ fn voices(tool: usize, texture: u8) -> [Option<(Sound, f32)>; 2] {
     }
 }
 /// What it sounds like when what a tool drew is on the drawing. A pen that is lifted makes no sound.
-fn put(tool: usize, texture: u8, size: f32, gain: f32, pan: f32) -> Option<Cue> {
+fn put(tool: usize, texture: Paint, size: f32, gain: f32, pan: f32) -> Option<Cue> {
     match tool {
         0 | 1 | ERASER | PULL | SELECT => None,
         FILL => Some(Cue::Pours { sound: of(texture), gain, pan }),
@@ -193,14 +200,17 @@ impl App {
         }
         self.action(action);
     }
+    /// Let a texture be heard, as when a shape of it lands.
+    pub fn hear_texture(&mut self, paint: Paint) { self.sounds.play(Cue::Lands { sound: of(paint), size: 160.0, gain: 1.0, pan: 0.0 }); }
     /// Take in what the hands do now.
     pub fn hear(&mut self) {
         let splashes = self.jiggle.splashes();
+        let made = self.maker_sways();
         if !self.sounds.on { return; }
         let view = self.view;
         let aside = move |x: f32| aside(view.exact_spot((x, 0.0)).0 - view.window.x as f32, view.window.w as f32);
         let mut movers = Vec::new();
-        let mut draws = |owner: u8, tool: usize, texture: u8, width: i32, points: &[Point], gain: f32, then: bool| {
+        let mut draws = |owner: u8, tool: usize, texture: Paint, width: i32, points: &[Point], gain: f32, then: bool| {
             let (Some(first), Some(last)) = (points.first(), points.last()) else { return };
             let at = [last.0 as f32, last.1 as f32];
             let then = then.then(|| put(tool, texture, (at[0] - first.0 as f32).hypot(at[1] - first.1 as f32).max(20.0), gain, aside(at[0]))).flatten();
@@ -211,9 +221,9 @@ impl App {
                 movers.push(Mover { key: u64::from(owner) << 8 | i as u64, sound, at, size, gain: gain * part, travel: None, then: then.filter(|_| i == 0), held: true });
             }
         };
-        if let Some(points) = self.drawing() { draws(OWN, self.tool, self.texture, self.chosen().width, points, 1.0, false); }
+        if let Some(points) = self.drawing() { draws(OWN, self.tool, self.paint(), self.chosen().width, points, 1.0, false); }
         for (owner, presence, points) in self.cursors.hands() {
-            draws(owner, presence.tool.into(), presence.paint.texture, presence.width.into(), points, OTHERS, true);
+            draws(owner, presence.tool.into(), presence.paint.into(), presence.width.into(), points, OTHERS, true);
         }
         // What the Select tool moves or pulls at, by the pointer; an arrow key moves the middle of it.
         let mine = self.select.changes().map(|(id, change)| (OWN, (id, change), self.select.drags().then_some(self.aim), 1.0));
@@ -221,9 +231,9 @@ impl App {
         movers.extend(mine.into_iter().chain(theirs).filter_map(|(owner, held, at, gain)| self.drags(owner, held, at, gain, aside)));
         // What flows is as loud as it is fast, has more and larger bubbles where it is pushed together, and slaps where it
         // runs up against a side.
-        for (from, body) in self.jiggle.sways().map(|body| (1, body)).chain(self.slosh.sways().map(|body| (3, body))) {
-            let sound = if body.lava { Sound::Lava } else { Sound::Slime };
-            let (key, pan) = (from << 32 | u64::from(body.lava) << 40 | u64::from(body.id), aside(body.at[0]));
+        for (from, body) in self.jiggle.sways().map(|body| (1, body)).chain(self.slosh.sways().map(|body| (3, body))).chain(made.into_iter().map(|body| (4, body))) {
+            let sound = of(body.paint);
+            let (key, pan) = (from << 32 | u64::from(body.paint.texture) << 40 | u64::from(body.id), if from == 4 { 0.0 } else { aside(body.at[0]) });
             // Once it is let go it goes on as loud as whoever held it.
             let gain = match body.held { Some(OWN) => 1.0, Some(_) => OTHERS, None => self.sounds.known.iter().find(|k| k.hand.key == key).map_or(OTHERS, |k| k.hand.gain) };
             for slap in &body.slaps { self.sounds.cues.push(Cue::Lands { sound, size: body.size, gain: gain * slap, pan }); }
@@ -238,20 +248,20 @@ impl App {
         // What flows in one is heard by itself.
         if matches!(change, Change::Look(_) | Change::Remove) || self.slosh.has(id) { return None; }
         let (now, thing) = (self.shown(id)?.place(), self.canvas().thing(id)?);
-        let (sound, extent) = (of(thing.paint().texture), now.w.max(now.h) as f32);
+        let (sound, extent) = (of(thing.paint()), now.w.max(now.h) as f32);
         let at = at.map_or([now.x as f32 + now.w as f32 / 2.0, now.y as f32 + now.h as f32 / 2.0], |at| [at.0 as f32, at.1 as f32]);
         let then = Some(Cue::Lands { sound, size: extent, gain: gain * 0.6, pan: aside(at[0]) });
         Some(Mover { key: 2 << 32 | u64::from(owner), sound, at, size: (extent / 8.0).clamp(4.0, 40.0), gain, travel: None, then, held: true })
     }
     /// What this user drew is on the drawing now.
     pub fn hear_put(&mut self) {
-        if let Some(cue) = put(self.tool, self.texture, 60.0, 1.0, 0.0) { self.sounds.play(cue); }
+        if let Some(cue) = put(self.tool, self.paint(), 60.0, 1.0, 0.0) { self.sounds.play(cue); }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{super::{canvas::{shape::{Style, CIRCLE}, textures::Paint}, collab, tests::canvas_area_app, select::Grip, Drawing}, *};
+    use super::{super::{canvas::shape::{Style, CIRCLE}, collab, tests::canvas_area_app, select::Grip, Drawing}, *};
 
     /// In the place of the thread: it plays what the app tells.
     struct Ear { synth: Synth, now: Instant }

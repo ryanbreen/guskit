@@ -8,7 +8,7 @@
 //! none, nothing here has a time at which it is due.
 //!
 //! All of it happens on a part of the drawing round the view (`Scope`), by the texels that the view shows it by.
-use super::{bend::Bend, canvas::{materials::{self, Bubble, LAVA}, Canvas}, cursors::overlap, lattice::{Field, Grid, Lattice, Stir, STEP}, libgfx, living::{Fills, Kind, Living}, piece::{Paper, Piece}, relief::Relief, screen::moving_parts, shapes, union, view::View, Clip, Color, Drawing, Point, Surface};
+use super::{bend::{Bend, COPIES}, canvas::{brew, materials::{self, Bubble, LAVA}, textures::Paint, Canvas}, cursors::overlap, lattice::{Field, Grid, Lattice, Stir, Stuff, STEP}, libgfx, living::{Fills, Kind, Living}, piece::{Paper, Piece}, relief::Relief, screen::moving_parts, shapes, union, view::View, Clip, Color, Drawing, Point, Surface};
 use libcollab::wire::Area;
 use std::time::{Duration, Instant};
 
@@ -30,10 +30,13 @@ pub struct Pull { pub owner: u8, pub press: Point, pub at: Point }
 /// The user's own number: the others' are the session's.
 pub const OWN: u8 = u8::MAX;
 
-/// A piece that somebody holds or that flows, as it is heard: which one it is, who holds it, where it is, how far what
+/// A piece that somebody holds or that flows, as it is heard: which one it is, a paint that leaves such a one, who holds it, where it is, how far what
 /// moves in it has come so far, its size across, how much it is pushed together, and how hard it ran up against its sides
 /// since the last look.
-pub struct Sway { pub id: u32, pub lava: bool, pub held: Option<u8>, pub at: [f32; 2], pub way: f32, pub size: f32, pub wet: f32, pub slaps: Vec<f32> }
+pub struct Sway { pub id: u32, pub paint: Paint, pub held: Option<u8>, pub at: [f32; 2], pub way: f32, pub size: f32, pub wet: f32, pub slaps: Vec<f32> }
+
+/// A paint that leaves such a material.
+pub fn paint_of(material: u8, color: [u8; 3]) -> Paint { Paint::moving(material, color).unwrap_or(Paint::plain(color)) }
 
 struct Body {
     id: u32,
@@ -48,7 +51,7 @@ impl Body {
     fn new(canvas: &Canvas, at: Point, id: u32, paper: Paper) -> Option<Self> {
         let piece = Piece::at(canvas, at, paper)?;
         let (area, size) = (piece.area, piece.size() as f32);
-        let mut lattice = Lattice::new(piece.material == LAVA, Grid::over(area, size), size, false, |r| piece.count(r) as f32);
+        let mut lattice = Lattice::new(Stuff::of(piece.material, piece.color), Grid::over(area, size), size, false, |r| piece.count(r) as f32);
         // Where the scope ends the piece goes on.
         let ((w, h), near) = (canvas.dimensions(), lattice.step);
         let cut = [area.x == 0, area.y == 0, area.x + area.w == w as i32, area.y + area.h == h as i32];
@@ -293,7 +296,7 @@ impl Jiggle {
             let (area, off) = (body.piece.area, body.lattice.stir().1);
             let hands = || body.lattice.hands.iter().map(|hand| hand.owner);
             Sway {
-                id: body.id, lava: body.piece.material == LAVA, held: hands().find(|o| *o == OWN).or_else(|| hands().next()),
+                id: body.id, paint: paint_of(body.piece.material, body.piece.color), held: hands().find(|o| *o == OWN).or_else(|| hands().next()),
                 at: { let at = [area.x as f32 + area.w as f32 / 2.0 + off[0], area.y as f32 + area.h as f32 / 2.0 + off[1]]; scope.map_or(at, |scope| scope.place(at)) },
                 way: body.stir.way * by, size: (body.piece.size() as f32).sqrt() * by, wet: body.stir.wet, slaps: std::mem::take(&mut body.stir.slaps),
             }
@@ -346,7 +349,7 @@ impl Jiggle {
             let (field, piece) = (&self.field, &body.piece);
             // The skin in its light, and on it those of its bubbles that its edge cuts, which bend with that. The others stay
             // round, each where its middle has come to.
-            let skins: Vec<_> = scope.within(area).into_iter().filter(|(kind, _)| kind.0 == piece.material).collect();
+            let skins: Vec<_> = scope.within(area).into_iter().filter(|(kind, _)| piece.is_of((kind.0, kind.1))).collect();
             let near = Clip::new(area.x - materials::LARGEST, area.y - materials::LARGEST, area.w + 2 * materials::LARGEST, area.h + 2 * materials::LARGEST);
             let whole = |bubble: &Bubble| {
                 let reach = materials::radius(bubble.shape);
@@ -366,6 +369,9 @@ impl Jiggle {
             })?;
             let parts: Vec<_> = piece.parts.iter().map(|r| (Clip::new(r.x - area.x, r.y - area.y, r.w, r.h), (r.x, r.y))).collect();
             sprite.batch(|fb| libgfx::blit::blit_parts(fb, lit, &parts, 1));
+            // A texture that somebody made can have sharp stripes, and without bubbles there is time for twice as many copies.
+            let plain = bubbles.iter().flat_map(|(_, layers)| layers).all(|(whole, cut)| whole.is_empty() && cut.is_empty());
+            self.bend.most = if plain && brew::is_own(body.piece.material) { 2 * COPIES } else { COPIES };
             let copies: Vec<_> = self.bend.copies(&body.piece, &self.field, region).into_iter()
                 .map(|(r, (x, y))| (r, (x - area.x, y - area.y))).collect();
             bent.batch(|fb| {
@@ -470,6 +476,21 @@ mod tests {
             assert_eq!(piece.count(Clip::new(135, 90, 1, 1)), 1);
             let shows = |x: i32, y: i32| piece.under.iter().find(|(_, parts)| parts.iter().any(|r| (r.x..r.x + r.w).contains(&x) && (r.y..r.y + r.h).contains(&y))).unwrap().0;
             assert_eq!([shows(150, 120), shows(135, 90)], [(0, [120, 170, 250], (0, 0)), (0, [120, 170, 250 - u8::from(holes)], (0, 0))]);
+        }
+    }
+    /// Two textures that somebody made can have one number and differ in the rest of their names. Where they touch each other, a hand takes hold of
+    /// one, which gives way as it was made to, and the other stays.
+    #[test]
+    fn two_textures_of_one_number_that_touch_are_two_pieces() {
+        use super::super::canvas::{recipe::{first, Knob}, shape::{Shape, Style}};
+        let made = |squish: u8, seed: u8| brew::make(first(0).with(Knob::Squish, squish).with(Knob::Seed, seed)).1;
+        let stiff = made(0, 0);
+        let soft = (0..=u8::MAX).map(|seed| made(4, seed)).find(|soft| soft.texture == stiff.texture).unwrap();
+        let mut canvas = Canvas::new(300, 200);
+        for (x, paint) in [(50, stiff), (150, soft)] { canvas.shape(&Shape::new(3, Style::Filled, 1, &[(x, 50), (x + 99, 149)]), paint); }
+        for (x, paint) in [(100, stiff), (200, soft)] {
+            let piece = Piece::at(&canvas, (x, 100), &white).unwrap();
+            assert_eq!((piece.area, piece.color, piece.others.len()), (Clip::new(x - 50, 50, 100, 100), paint.color, 0));
         }
     }
     /// Let everything go on by `ms`, and return the time then.

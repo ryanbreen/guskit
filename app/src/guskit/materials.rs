@@ -2,24 +2,27 @@
 //! color it was painted with; how the pixel looks is a function of its place, of that color, and of
 //! the time, computed for the screen and never kept.
 //!
-//! A material is one entry in `MATERIALS` and a function that draws a square tile as a level for
+//! Slime and lava are one entry each in `BUILT`, and what people make is a `Brew`. A material is a few numbers and a function that draws a square tile as a level for
 //! each pixel, one block at a time, in the pictures that the `FRAMES` moments of a loop show.
 //! The tile repeats over the canvas without a seam, and the loop over time, and the material's `ramp` gives a level its
 //! color. What an eye would find again in the next tile, bubbles, lies on top, each where the
 //! canvas's own place says; and the tiles of lava are each a quarter or a half of the loop ahead of the one beside
 //! them, so that four in a row differ. A material knows nothing of the shape it fills.
-use super::{alloc::{boxed::Box, collections::BTreeMap, vec::Vec}, textures::{hash, noise_on}, Color};
+use super::{alloc::{boxed::Box, collections::BTreeMap, sync::Arc, vec::Vec}, brew::{self, Brew}, textures::{hash, noise_on}, Color};
 use core::ops::RangeInclusive;
+use std::sync::LazyLock;
 
 pub const LAVA: u8 = 1;
 pub const SLIME: u8 = 2;
-/// The materials, by number less one: 0 on the canvas is a pixel that stays as it is.
-pub const MATERIALS: [Material; 2] = [
-    Material { color: Some([232, 84, 20]), gray: [0; 3], side: LAVA_SIDE, slant: 0, period: (4 * LAVA_SIDE, 2 * LAVA_SIDE), pictures: 256, rough: (64, |p| (p / 4, p / 4 * 4)), few: (4, |p| p / 64), tile: lava, shows: lava_shows, bubbles: false, ramp: &LAVA_RAMP },
-    Material { color: None, gray: SLIME_GREEN, side: SLIME_SIDE, slant: SLIME_SLANT, period: (8 * SLIME_SIDE, SLIME_SIDE), pictures: 16, rough: (4, |p| (p / 8 * 2 + p % 4 / 2, p & 10)), few: (1, |_| 0), tile: slime, shows: slime_sways, bubbles: true, ramp: &SLIME_RAMP },
-];
+/// The built-in ones, by number less one: 0 on the canvas is a pixel that stays as it is.
+static BUILT: LazyLock<[Arc<Material>; 2]> = LazyLock::new(|| [
+    Material { color: Some([232, 84, 20]), gray: [0; 3], side: LAVA_SIDE, slant: 0, period: (4 * LAVA_SIDE, 2 * LAVA_SIDE), pictures: 256, rough: (64, |p| (p / 4, p / 4 * 4)), few: (4, |p| p / 64), skin: Skin::Built { tile: lava, shows: lava_shows, ramp: &LAVA_RAMP }, bubbles: false },
+    Material { color: None, gray: SLIME_GREEN, side: SLIME_SIDE, slant: SLIME_SLANT, period: (8 * SLIME_SIDE, SLIME_SIDE), pictures: 16, rough: (4, |p| (p / 8 * 2 + p % 4 / 2, p & 10)), few: (1, |_| 0), skin: Skin::Built { tile: slime, shows: slime_sways, ramp: &SLIME_RAMP }, bubbles: true },
+].map(Arc::new));
 /// The moments of a loop, and how many of them there are in a second.
 pub const FRAMES: u32 = 256;
+/// After how many moments a texture that flows is where it began: a whole number of the other loops.
+pub const LOOP: u32 = 1 << 15;
 pub const RATE: u32 = 60;
 /// The side of a block, the part of a tile that is drawn at once.
 pub const BLOCK: i32 = 64;
@@ -43,37 +46,58 @@ pub struct Material {
     pub rough: (usize, fn(usize) -> (usize, usize)),
     /// How many a moment shows at once, and the place of a picture among them.
     pub few: (usize, fn(usize) -> usize),
-    /// Makes what draws them.
-    tile: fn() -> Tile,
-    /// The picture that a tile of the canvas shows at a moment, and how far to the right of a place and below it on
-    /// that picture the pixel lies that the place shows.
-    pub shows: fn(u32, (i32, i32)) -> (usize, (i32, i32)),
-    /// Whether bubbles rise in it.
+    skin: Skin,
+    /// Whether bubbles rise in it, or whatever else comes and goes on it.
     pub bubbles: bool,
-    /// Each level's strength of 256 of the base color, and what is added to it.
-    ramp: &'static [(u16, Color)],
+}
+enum Skin {
+    Built {
+        /// Makes what draws the pictures.
+        tile: fn() -> Tile,
+        shows: fn(u32, (i32, i32)) -> (usize, (i32, i32)),
+        /// Each level's strength of 256 of the base color, and what is added to it.
+        ramp: &'static [(u16, Color)],
+    },
+    /// What somebody made.
+    Own(Arc<Brew>),
 }
 /// The levels of a picture's block, row by row. It keeps what is the same in each picture.
 pub type Tile = Box<dyn FnMut(usize, (i32, i32)) -> Vec<u8>>;
 impl Material {
-    pub fn levels(&self) -> usize { self.ramp.len() }
-    pub fn tile(&self) -> Tile { (self.tile)() }
+    /// The material of a texture that somebody made. One in which nothing changes has one picture.
+    pub fn of(brew: Arc<Brew>) -> Self {
+        let still = brew.recipe.is_still();
+        let rough: (usize, fn(usize) -> (usize, usize)) = if still { (1, |p| (p, p)) } else { (brew::PICTURES / 4, |p| (p / 4, p / 4 * 4)) };
+        Self { color: None, gray: brew.mean(), side: brew::SIDE, slant: brew.slant(), period: (2 * brew::SIDE, brew::SIDE), pictures: if still { 1 } else { brew::PICTURES }, rough, few: (1, |_| 0), bubbles: brew.recipe.get(super::recipe::Knob::Extra) != 0, skin: Skin::Own(brew) }
+    }
+    pub fn brew(&self) -> Option<&Arc<Brew>> { if let Skin::Own(brew) = &self.skin { Some(brew) } else { None } }
+    pub fn levels(&self) -> usize { match &self.skin { Skin::Built { ramp, .. } => ramp.len(), Skin::Own(brew) => brew.levels() } }
+    pub fn tile(&self) -> Tile { match &self.skin { Skin::Built { tile, .. } => tile(), Skin::Own(brew) => brew.clone().tile() } }
+    /// The picture that a tile of the canvas shows at a moment, and how far to the right of a place and below it on
+    /// that picture the pixel lies that the place shows, which is the same for all tiles.
+    pub fn shows(&self, frame: u32, tile: (i32, i32)) -> (usize, (i32, i32)) { match &self.skin { Skin::Built { shows, .. } => shows(frame, tile), Skin::Own(brew) => brew.shows(frame) } }
+    /// Whether its tile goes over the canvas for good, and not only to and fro.
+    pub fn flows(&self) -> bool { self.brew().is_some_and(|brew| brew.recipe.flows() != (0, 0)) }
+    /// The bubble of the cell `(i, j)` of the canvas at a moment, or what else is there.
+    pub fn bubble(&self, i: i32, j: i32, frame: u32) -> Option<Bubble> { match &self.skin { _ if !self.bubbles => None, Skin::Built { .. } => bubble(i, j, frame), Skin::Own(brew) => brew.bubble(i, j, frame) } }
+    /// The level of a pixel of its shape, that far from its middle.
+    pub fn shape_at(&self, shape: usize, dx: i32, dy: i32) -> Option<u8> { match &self.skin { Skin::Built { .. } => shape_at(shape, dx, dy), Skin::Own(brew) => brew.shape_at(shape, dx, dy) } }
     /// The level of each place of the canvas at a moment.
-    pub fn moment(&self, frame: u32) -> impl FnMut(i32, i32) -> u8 + use<'_> {
-        let (right, down) = (self.shows)(frame, (0, 0)).1;
+    pub fn moment(self: Arc<Self>, frame: u32) -> impl FnMut(i32, i32) -> u8 {
+        let (right, down) = self.shows(frame, (0, 0)).1;
         let (mut tile, bubbles) = (self.tile(), self.bubbles);
         let mut blocks: BTreeMap<(usize, usize), Vec<u8>> = BTreeMap::new();
         move |x, y| {
             let bubble = || {
                 let (i, j) = (x.div_euclid(BUBBLES), y.div_euclid(BUBBLES));
                 (0..LAYERS).rev().flat_map(|layer| cells(layer, i - 1..=i + 1, j - 1..=j + 1)).find_map(|(i, j)| {
-                    let bubble = bubble(i, j, frame)?;
-                    shape_at(bubble.shape, x - bubble.x, y - bubble.y)
+                    let bubble = self.bubble(i, j, frame)?;
+                    self.shape_at(bubble.shape, x - bubble.x, y - bubble.y)
                 })
             };
             bubbles.then(bubble).flatten().unwrap_or_else(|| {
                 let (of, (x, y)) = self.on_tile(x + right, y + down);
-                let (picture, block) = ((self.shows)(frame, of).0, (x / BLOCK, y / BLOCK));
+                let (picture, block) = (self.shows(frame, of).0, (x / BLOCK, y / BLOCK));
                 blocks.entry((picture, self.number(block))).or_insert_with(|| tile(picture, block))[(y % BLOCK * BLOCK + x % BLOCK) as usize]
             })
         }
@@ -91,7 +115,8 @@ impl Material {
     fn shown(&self, color: Color) -> Color { if self.color.is_none() && hueless(color) { self.gray } else { color } }
     /// A level's color where the canvas holds `color`.
     pub fn shade(&self, level: u8, color: Color) -> Color {
-        let (strength, light) = self.ramp[usize::from(level)];
+        let ramp = match &self.skin { Skin::Built { ramp, .. } => ramp, Skin::Own(brew) => return brew.shade(level) };
+        let (strength, light) = ramp[usize::from(level)];
         let (base, green) = vivid(self.shown(color));
         core::array::from_fn(|i| {
             let (v, light) = (i32::from(base[i]) * i32::from(strength) / 256, i32::from(light[i]));
@@ -101,12 +126,24 @@ impl Material {
         })
     }
 }
-/// The material with that number, unless it is 0 or unknown.
-pub fn of(number: u8) -> Option<&'static Material> { MATERIALS.get(usize::from(number).checked_sub(1)?) }
-/// The color the canvas holds under material `number` painted with `color`: what a file and a session carry.
-pub fn held(number: u8, color: Color) -> Color { of(number).and_then(|m| m.color).unwrap_or(color) }
+/// The material of a pixel with that number and that color, unless the number is 0 or nobody knows it.
+pub fn of(number: u8, color: Color) -> Option<Arc<Material>> { if brew::is_own(number) { brew::of(number, color) } else { built(number).cloned() } }
+fn built(number: u8) -> Option<&'static Arc<Material>> { BUILT.get(usize::from(number).checked_sub(1)?) }
+/// Whether a canvas can have a pixel of that number.
+pub fn is_one(number: u8) -> bool { brew::is_own(number) || built(number).is_some() }
+/// The color the canvas holds under material `number` painted with `color`: what a file and a session carry. For a texture that
+/// somebody made it is a part of its name and no color at all.
+pub fn held(number: u8, color: Color) -> Color { built(number).and_then(|m| m.color).unwrap_or(color) }
 /// The color that material `number` painted with `color` has for the eye.
-pub fn base(number: u8, color: Color) -> Color { of(number).map_or(color, |m| m.shown(held(number, color))) }
+pub fn base(number: u8, color: Color) -> Color {
+    if brew::is_own(number) { return brew::of(number, color).and_then(|m| m.brew().map(|brew| brew.mean())).unwrap_or(brew::UNKNOWN); }
+    built(number).map_or(color, |m| m.shown(held(number, color)))
+}
+/// What tells a material painted with a color from any that looks another way: that color for the eye, or the name.
+pub fn dye(number: u8, color: Color) -> Color { if brew::is_own(number) { color } else { base(number, color) } }
+/// Whether what is painted with two of them in their colors is one stuff, which flows together: slime is in every color, and what somebody
+/// made is only that one texture, by its whole name.
+pub fn alike((a, color): (u8, Color), (b, other): (u8, Color)) -> bool { a == b && (!brew::is_own(a) || color == other) }
 /// Whether a color is black, white, or a gray, or nearly so.
 fn hueless(c: Color) -> bool { c.iter().max().zip(c.iter().min()).is_some_and(|(most, least)| most - least < 24) }
 /// A color, a green one brighter and with less of the others in it, and how green it is, of 256: from none at yellow and
@@ -251,7 +288,7 @@ pub fn cells(layer: i32, across: RangeInclusive<i32>, down: RangeInclusive<i32>)
     down.filter(move |j| j & 1 == layer / 2).flat_map(move |j| across.clone().filter(move |i| i & 1 == layer % 2).map(move |i| (i, j)))
 }
 /// The bubble of the cell `(i, j)` of the canvas at a moment.
-pub fn bubble(i: i32, j: i32, frame: u32) -> Option<Bubble> {
+fn bubble(i: i32, j: i32, frame: u32) -> Option<Bubble> {
     let h = hash(i, j, 97) as i32;
     if h >> 19 & 7 == 0 { return None; }
     let age = (turn(frame) + (h & 255)).rem_euclid(256);
@@ -268,7 +305,7 @@ pub fn bubble(i: i32, j: i32, frame: u32) -> Option<Bubble> {
 /// How far a shape reaches from its middle.
 pub fn radius(shape: usize) -> i32 { (shape / 3) as i32 }
 /// The level of a shape's pixel at that distance from its middle.
-pub fn shape_at(shape: usize, dx: i32, dy: i32) -> Option<u8> {
+fn shape_at(shape: usize, dx: i32, dy: i32) -> Option<u8> {
     let (r, far) = (radius(shape), dx * dx + dy * dy);
     if shape % 3 > 0 { return ((far - r * r).abs() <= r).then_some(if shape % 3 == 1 { 12 } else { 9 }); }
     if far > r * r + r { return None; }

@@ -128,6 +128,11 @@ pub enum DrawOp {
     /// A drawing in the bytes that a file has of it, which becomes the paper, as a template does. `part` is
     /// as a stroke's. Nothing of it is there before its last part, and then it lies under all that others drew meanwhile.
     Put { gesture: u32, part: u32, rest: Rest, bytes: Arc<[u8]> },
+    /// What the paint of a texture that somebody made stands for, in the bytes of that (`docs/guskit-format.md`), which comes
+    /// before anything that is drawn with it. It draws nothing, and no Undo takes it back.
+    Texture { paint: Paint, bytes: Arc<[u8]> },
+    /// Everything painted with a texture of the same family as this one, a change of which it is, is painted with it now.
+    Swap { gesture: u32, to: Paint },
     Undo,
     /// More rows than an operation carries go in several of one gesture.
     Rows { gesture: u32, rows: Arc<[Id]>, row: Row },
@@ -142,18 +147,22 @@ impl DrawOp {
     /// What everything that one Undo takes back shares: the parts of a stroke or of a text, or all of a picture.
     pub fn gesture(&self) -> Option<u32> {
         match self {
-            Self::Stroke { gesture, .. } | Self::Shape { gesture, .. } | Self::Fill { gesture, .. } | Self::Letters { gesture, .. } | Self::Begin { gesture } | Self::Put { gesture, .. } | Self::Rows { gesture, .. } | Self::Veil { gesture, .. } => Some(*gesture),
+            Self::Stroke { gesture, .. } | Self::Shape { gesture, .. } | Self::Fill { gesture, .. } | Self::Letters { gesture, .. } | Self::Begin { gesture } | Self::Put { gesture, .. } | Self::Rows { gesture, .. } | Self::Veil { gesture, .. } | Self::Swap { gesture, .. } => Some(*gesture),
             _ => None,
         }
     }
     /// The same operation as a part of that gesture.
     pub fn of(mut self, of: u32) -> Self {
-        if let Self::Stroke { gesture, .. } | Self::Shape { gesture, .. } | Self::Fill { gesture, .. } | Self::Letters { gesture, .. } | Self::Begin { gesture } | Self::Put { gesture, .. } | Self::Rows { gesture, .. } | Self::Veil { gesture, .. } = &mut self { *gesture = of; }
+        if let Self::Stroke { gesture, .. } | Self::Shape { gesture, .. } | Self::Fill { gesture, .. } | Self::Letters { gesture, .. } | Self::Begin { gesture } | Self::Put { gesture, .. } | Self::Rows { gesture, .. } | Self::Veil { gesture, .. } | Self::Swap { gesture, .. } = &mut self { *gesture = of; }
         self
     }
 }
-/// How many textures there are; 0 is a plain color.
+/// How many built-in textures there are; 0 is a plain color.
 pub const TEXTURES: u8 = 12;
+/// The numbers of textures that people made. The color of such a paint is the rest of the texture's name.
+pub const OWN: core::ops::RangeInclusive<u8> = 128..=251;
+/// The most bytes of one.
+pub const MAX_RECIPE: usize = 2300;
 /// The widest line, in pixels.
 pub const MAX_WIDTH: u8 = 100;
 /// How many styles a shape comes in: an outline, filled, and filled with an outline.
@@ -235,6 +244,8 @@ impl DrawOp {
             Self::Begin { gesture } => *gesture != 0,
             // What the bytes say is looked at once all of them are there.
             Self::Put { gesture, bytes, .. } => *gesture != 0 && (1..=MAX_PART).contains(&bytes.len()),
+            Self::Texture { paint, bytes } => OWN.contains(&paint.texture) && (1..=MAX_RECIPE).contains(&bytes.len()),
+            Self::Swap { gesture, to, .. } => *gesture != 0 && OWN.contains(&to.texture),
             Self::Undo => true,
             Self::Rows { gesture, rows, row } => *gesture != 0 && rows.len() <= MAX_ROWS && match row { Row::Group(name) | Row::Name(name) => name.len() <= MAX_NAME, Row::Move(by) => near(&[*by]), _ => true },
             Self::Veil { gesture, names, .. } => *gesture != 0 && names.len() <= MAX_VEIL && names.iter().all(|name| name.len() <= MAX_NAME),
@@ -428,6 +439,8 @@ fn put_drawop(v: &DrawOp, b: &mut Vec<u8>) {
         DrawOp::Begin { gesture } => { b.push(6); put_count(*gesture, b); }
         // 7 was for a new drawing in place of the old one, up to version 7.
         DrawOp::Undo => b.push(8),
+        DrawOp::Texture { paint, bytes } => { b.push(20); put_paint(*paint, b); b.extend_from_slice(bytes); }
+        DrawOp::Swap { gesture, to } => { b.push(21); put_count(*gesture, b); put_paint(*to, b); }
         DrawOp::Put { gesture, part, rest, bytes } => { b.push(9); put_count(*gesture, b); put_count(*part, b); b.push(*rest as u8); b.extend_from_slice(bytes); }
         DrawOp::Rows { gesture, rows, row } => {
             b.push(10);
@@ -608,7 +621,7 @@ impl<'a> Reader<'a> {
         Ok(Area::new(x, y, w, h))
     }
     pub fn paint(&mut self) -> Result<Paint, DecodeError> {
-        let texture = Some(self.u8()?).filter(|&n| n < TEXTURES).ok_or(DecodeError::BadValue)?;
+        let texture = Some(self.u8()?).filter(|n| *n < TEXTURES || OWN.contains(n)).ok_or(DecodeError::BadValue)?;
         Ok(Paint { texture, color: self.array()? })
     }
     pub fn look(&mut self) -> Result<Look, DecodeError> {
@@ -683,6 +696,8 @@ fn get_drawop(r: &mut Reader<'_>) -> Result<DrawOp, DecodeError> {
         5 => DrawOp::Change { thing: r.id()?, change: r.change()? },
         6 => DrawOp::Begin { gesture: r.count()? },
         8 => DrawOp::Undo,
+        20 => DrawOp::Texture { paint: r.paint()?, bytes: r.rest().into() },
+        21 => DrawOp::Swap { gesture: r.count()?, to: r.paint()? },
         9 => DrawOp::Put { gesture: r.count()?, part: r.count()?, rest: match r.u8()? { 0 => Rest::More, 1 => Rest::Paper, _ => return Err(DecodeError::BadValue) }, bytes: r.rest().into() },
         10 => DrawOp::Rows { gesture: r.count()?, rows: r.ids()?.into(), row: match r.u8()? {
             1 => Row::Lay(Place::Into(r.id()?)),

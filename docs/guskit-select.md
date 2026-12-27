@@ -40,7 +40,7 @@ The outline goes exactly with the hand, and what is inside has weight. Move a th
 behind, runs up against the far side, and sloshes back. Pull an edge out, and it streams into the new room, thin and
 bright at first. Push an edge in, and it bunches up there. Once the hand lets go it sloshes on, less each time, for three to
 four seconds. Lava is heavier: it cracks open and glows where it is stretched, crowds its crust where it is
-pushed together, and rests in about one. Both are heard while they do ([Sounds in Gus Kit](guskit-sounds.md)).
+pushed together, and rests in about one. A [texture that somebody made](guskit-own-textures.md) does it as squishily as it was made. All of them are heard while they do ([Sounds in Gus Kit](guskit-sounds.md)).
 
 It is only for the eye. The drawing has the thing as the hand made it from the first moment, so a file, an Undo, and a
 session know nothing of the flow. Each side of a session finds it from the things that somebody holds, and

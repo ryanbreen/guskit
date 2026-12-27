@@ -223,7 +223,7 @@ impl Layers {
             _ if column(spots.lock) => Part::Lock(line.key),
             Kind::Group | Kind::Run if x < spots.picture.x => Part::Open(line.key),
             _ if has(&spots.made) => Part::Made(line.key),
-            _ if line.last.is_some() && has(&spots.last) => Part::Last(line.key),
+            _ if line.other().is_some() && has(&spots.last) => Part::Last(line.key),
             _ => Part::Line(line.key),
         })
     }
@@ -288,7 +288,7 @@ impl Layers {
             Part::Person(i) => (*places.people.get(*i)?, if self.veil.as_ref().is_some_and(|veil| veil.names.iter().any(|name| **name == *self.people[*i].name)) { format!("{}: show everybody\u{2019}s work again", self.people[*i].name) } else { format!("Look at the work of {} alone", self.people[*i].name) }),
             Part::Eye(key) => { let (spots, line) = of(key)?; (spots.eye, if line.hidden() { "Show it for everybody".into() } else { "Hide it for everybody".into() }) }
             Part::Lock(key) => { let (spots, line) = of(key)?; (spots.lock, if line.locked() { "Unlock it".into() } else { "Lock it, so that nobody changes it".into() }) }
-            Part::Made(key) => { let (spots, line) = of(key)?; (spots.made, told("Made", line.made.as_ref())) }
+            Part::Made(key) => { let (spots, line) = of(key)?; (spots.made, match &line.last { Some(last) if line.other().is_none() => told("Made and last changed", Some(last)), _ => told("Made", line.made.as_ref()) }) }
             Part::Last(key) => { let (spots, line) = of(key)?; (spots.last, told("Changed", line.last.as_ref())) }
             _ => return None,
         })
@@ -326,7 +326,7 @@ impl Spots {
         let wide = |x: i32| (eye.x - 4 - x).max(0);
         let made = Rect::new(left, at.y + ROW - 5 - FACE, FACE, FACE);
         let last = Rect::new(made.right() + 2, made.y, FACE, FACE);
-        let time = if line.last.is_some() { last.right() } else { made.right() } + 5;
+        let time = if line.other().is_some() { last.right() } else { made.right() } + 5;
         // The paper has nobody and no time.
         let name = if line.kind == Kind::Paper { Rect::new(left, at.y, wide(left), ROW) } else { Rect::new(left, at.y + 3, wide(left), 18) };
         Self { arrow: Rect::new(x - 2, at.y + (ROW - 20) / 2, 20, 20), picture, name, made, last, time: Rect::new(time, made.y, wide(time), FACE), eye, lock }
@@ -818,7 +818,7 @@ impl App {
             if line.kind == Kind::Paper { continue; }
             if named.is_none() {
                 avatar(fb, spots.made, &layers.face(line.made.as_ref()), theme);
-                if let Some(who) = &line.last { avatar(fb, spots.last, &layers.face(Some(who)), theme); }
+                if let Some(who) = line.other() { avatar(fb, spots.last, &layers.face(Some(who)), theme); }
                 let told = if target == Some(line.key.0) && line.kind == Kind::Group { "Drawing in here".into() } else { line.last.as_ref().or(line.made.as_ref()).map_or_else(|| "unknown".into(), |who| ago(now, who.time)) };
                 text::draw_in(fb, &told, &spots.time, text::Align::Left, theme.text.small, faint(theme.text_secondary), theme);
             }
@@ -1043,7 +1043,7 @@ pub fn pointer(app: &mut App, menu: &MenuBar, delivered: &breengel::Delivered, r
 
 #[cfg(test)]
 mod tests {
-    use super::{super::{canvas::shape::Style, deliver, menu, tests::canvas_area_app, UNDO}, *};
+    use super::{super::{canvas::{brew, recipe, shape::Style}, deliver, menu, tests::canvas_area_app, UNDO}, *};
     use breengel::Modifiers;
 
     const RED: Paint = Paint { texture: 0, color: [220, 20, 20] };
@@ -1151,9 +1151,13 @@ mod tests {
             if shared { desk.app.share(Some("Sam")); desk.follow(); }
             let depth = desk.app.undo_depth();
             desk.app.choose(Choice::Tool(1));
-            desk.app.put(shape(4, (0, 100)));
+            // A session sends what the paint stands for first, and that takes a number, too.
+            let mut goo = recipe::first(0);
+            goo.name = "Goo".into();
+            let (_, goo) = brew::make(goo);
+            desk.app.put(super::super::collab::stroke(4, 5, Style::Filled, goo, &[(0, 100), (40, 130)]));
             desk.follow();
-            assert_eq!((desk.told()[..2].to_vec(), desk.app.undo_depth()), (list(&[("Group", 0), ("Red circle", 1)]), depth + 1), "{shared}");
+            assert_eq!((desk.told()[..2].to_vec(), desk.app.undo_depth()), (list(&[("Group", 0), ("Goo circle", 1)]), depth + 1), "{shared}");
             let oval = &desk.app.layers.lines[1];
             assert_eq!((oval.made.as_ref().map(|who| &*who.name), oval.last.is_none()), (Some("Sam"), true), "{shared}");
         }

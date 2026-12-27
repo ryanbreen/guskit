@@ -9,10 +9,13 @@ flows, and a fast one snaps back. A press beside every piece makes a small splas
 
 Slime and lava also flow in a thing that [Select moves or resizes](guskit-select.md#slime-and-lava-in-a-thing).
 
+[What somebody made](guskit-own-textures.md) can be pulled, too, and is as soft or as stiff as it was made.
+
 It is play. The drawing, its Undo, and what is saved stay as they are, and Pull has nothing to undo.
 
 - A piece is all the pixels of one material that touch, and what lies enclosed in it, such as a slime monster's
-  eyes, comes along. A press up to 6 pixels beside a piece takes hold of it too.
+  eyes, comes along. Slime is one material in all of its colors, and each texture that somebody made is one of its
+  own. A press up to 6 pixels beside a piece takes hold of it too.
 - What shows in the place that a piece leaves is the paper under it, with a background's sky or ground, where the paper is
   most of what lies round the piece. Round a piece that lies on other things, or that was poured on the paper itself, it is
   the nearest of the colors common there, taken from beyond an outline. Where all colors are rare, as in a sky, the
@@ -53,7 +56,7 @@ frame makes up for at most 50 ms. A piece can't fly apart or stay folded:
 - A piece rests once every mass is within half a pixel of its place and slower than 6 pixels a second. Then it is
   forgotten, with its pictures on the GPU, and Pull has no timer.
 
-`SLIME` and `LAVA` in `lattice.rs` hold how fast each swings, how quickly it slows down, how soon it gives, and
+`SLIME` and `LAVA` in `lattice.rs`, and `MADE` for the steps of what people make, hold how fast each swings, how quickly it slows down, how soon it gives, and
 how closely it follows the hand.
 
 The GPU draws a bent piece as copies of rectangles of its pixels, which still move by themselves (`bend.rs`). A rectangle grows

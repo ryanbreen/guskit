@@ -269,7 +269,7 @@ fn a_night_from_far_off_is_the_mean_of_its_pixels() {
 /// canvas and what is saved keep the color chosen.
 #[test]
 fn slime_is_green_unless_another_color_was_chosen() {
-    let (kind, levels) = (canvas::materials::of(2).unwrap(), 0..16u8);
+    let (kind, levels) = (canvas::materials::of(2, [0; 3]).unwrap(), 0..16u8);
     for color in [K, [255; 3], [128; 3], [12, 4, 9], [250, 246, 255]] {
         for level in levels.clone() {
             let [r, g, b] = kind.shade(level, color);

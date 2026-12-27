@@ -33,6 +33,7 @@ A part is packed when that makes it shorter. The parts are, in this order:
 | `COPY` | no | Nothing. It marks a copy of unsaved work that Gus Kit made by itself, and nobody saved over |
 | `VIEW` | no | 4, 4, and 4 bytes: the place in the middle of the view, across and down, each with a sign, and the zoom in 256ths of true size |
 | `TINY` | no | A PNG of the drawing, at most 480 pixels wide and high, for lists of files. It is not packed again |
+| `TXTR` | yes | The [textures that people made](guskit-own-textures.md) and that the drawing is painted with, [below](#textures-that-people-made) |
 | `PAPR` | yes | The paper, below. There is exactly one |
 | `BACK` | no | The background as it was before somebody drew on it, below, for the eraser. Without it a drawing looks the same, and the eraser bares the paper there |
 | `THNG` | yes | Some of the things, below. A part ends with the thing that brings it to 1 MiB or more, so a large drawing has several, and damage in one leaves the others |
@@ -41,7 +42,8 @@ A part is packed when that makes it shorter. The parts are, in this order:
 | `DONE` | yes | 4 bytes: how many things the drawing has. It is the last part, and nothing follows it |
 
 `COPY`, `VIEW`, `TINY`, and `ROOM` can be missing, a drawing without a background has no `BACK`, one without things has
-no `THNG`, and one in which nobody is known and nothing has a group, a name, an eye that is shut, or a lock has no `TREE`.
+no `THNG`, one without a texture that somebody made has no `TXTR`, and one in which nobody is known and nothing has a
+group, a name, an eye that is shut, or a lock has no `TREE`.
 
 ## What a reader does
 
@@ -82,7 +84,7 @@ What is packed into `PAPR`, `BACK`, and `THNG` is written in the same way as in 
 | place | Two ints, across and down, each from -16,777,216 to 16,777,216 |
 | box | The place of its upper left corner, and its width and height as another place |
 | points | A count, and each point as a place, by how far it lies from the one before. The first lies from (0, 0) |
-| paint | 1 byte for the texture, 0 for a plain color, and 3 for red, green, and blue ([Textures](guskit-textures.md)). Texture 11, the night sky, came last: a Gus Kit from before says that a newer one made the file |
+| paint | 1 byte for the texture, 0 for a plain color, and 3 for red, green, and blue ([Textures](guskit-textures.md)). Texture 11, the night sky, came last: a Gus Kit from before says that a newer one made the file. From 128 to 251 the texture is one that somebody made, and the three bytes say which, and no color |
 | ink | A paint, and a place: how far the thing had been moved when it got the paint, so that a texture goes along with it |
 
 **`PAPR`** has a paint, which is the paper's own and goes on without an end. Then come the pieces of 64 by 64 pixels on which
@@ -124,6 +126,30 @@ A mark begins with the box that the thing lay in at that time, and 1 byte:
 | 1, poured into what is bare of it, or 2, poured over its line | An ink, a count, and as many stretches of pixels, by rows: for each a place, by how far it lies from the one before, and a count for its length |
 
 Letters are pixels, and not a text with a font, so a drawing looks the same where the font is another.
+
+## Textures that people made
+
+`TXTR` has a count, and for each texture its paint, a count of bytes, at most 2,300, and those bytes, which are its recipe:
+
+| Bytes | |
+|---|---|
+| 1 | The version, 1. Another one is a newer Gus Kit's |
+| 3 | Its family, the lowest byte first, below 1,048,576. A texture and what somebody changed it to have the same |
+| 1 | 0, or another number if another recipe had its paint |
+| 1, and as many as it says | Its name in UTF-8, at most 48 bytes |
+| 1, and as many as it says | Who made it, in the same way, or nothing |
+| 3 and 3 | Its color, and that of its pattern: red, green, and blue |
+| 1 | How many numbers follow, 13 |
+| 13 | Its pattern, 0 to 8; its size, how bumpy, and how shiny it is, each 0 to 4; how it glows, 0 to 3; where it goes, 0 to 3; how fast, 0 to 4; what comes and goes on it, 0 to 3, and how much of that, 0 to 2; how squishy it is, 0 to 4; its sound, 0 to 6; how high that is, 0 to 4; and a number by which two that are alike in all this still differ, 0 to 254 |
+| 1 | 0, or how many colors its tile has, at most 16 |
+| 3 for each, and 2,048 | The colors of the tile, and its 64 by 64 pixels, row by row, two in a byte, the left one in the lower half: the place of each one's color |
+
+The paint of a texture is a hash of its recipe: the 64-bit FNV-1a of the bytes above, whose upper half is then combined with the lower
+one by exclusive or, and of which the remainder by 2,080,374,784 is taken. The highest of the four bytes of that and 128 are the byte for the
+texture, and the others are the three of the color. A recipe under any other paint counts as something that the reader does not know, and so does
+one with a number beyond its last step.
+
+A thing whose texture is not in the file is gray.
 
 ## The tree
 

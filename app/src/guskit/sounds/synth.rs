@@ -33,7 +33,17 @@ const MIDDLE: f32 = 12.0;
 
 /// What makes the sound: a tool, or what the texture is of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Sound { Pencil, Brush, Eraser, Paper, Crayon, Chalk, Spray, Brick, Stripes, Dots, Grass, Wood, Lava, Slime, Paint }
+pub enum Sound { Pencil, Brush, Eraser, Paper, Crayon, Chalk, Spray, Brick, Stripes, Dots, Grass, Wood, Lava, Slime, Paint,
+    /// That of a texture that somebody made: a number for `OWN`, and how high it is, for `DEEP`.
+    Own(u8, u8) }
+/// What people can choose for a texture of their own, by its number, and how much higher than usual each step sounds. All are as
+/// loud as they are elsewhere.
+const OWN: [Sound; 7] = [Sound::Slime, Sound::Lava, Sound::Paint, Sound::Grass, Sound::Crayon, Sound::Brick, Sound::Spray];
+const DEEP: [f32; 5] = [0.62, 0.8, 1.0, 1.25, 1.55];
+impl Sound {
+    /// The built-in sound that it is, and how much higher.
+    fn made_of(self) -> (Self, f32) { match self { Self::Own(n, deep) => (OWN[usize::from(n) % OWN.len()], DEEP[usize::from(deep) % DEEP.len()]), sound => (sound, 1.0) } }
+}
 
 /// A band of noise: its middle in Hertz, how much of that a fast hand adds, how narrow it is, and its strength.
 struct Band { hz: f32, climb: f32, q: f32, level: f32 }
@@ -76,7 +86,8 @@ const NOTHING: Stuff = Stuff { loud: 1.0, bands: &[], teeth: (20.0, 0.0), grains
 const GRAIN: Grain = Grain { every: 20.0, even: 0.0, level: 1.0, apart: 0.0, climb: 0.0, notes: &[], parts: &[] };
 
 fn stuff(sound: Sound) -> &'static Stuff {
-    match sound {
+    match sound.made_of().0 {
+        Sound::Own(..) => stuff(Sound::Slime),
         // Graphite over the tooth of the paper: thin, high, and dry.
         Sound::Pencil => &Stuff {
             loud: 1.05,
@@ -393,7 +404,7 @@ impl Rub {
     fn goes_on(&self) -> bool { !self.gone || self.loud > 1e-4 }
     fn add(&mut self, out: &mut [[f32; 2]], motes: &mut Vec<Mote>, random: &mut Random) {
         let stuff = stuff(self.hand.sound);
-        let mut pitch = (MIDDLE / self.hand.size.max(1.0)).powf(0.16).clamp(0.7, 1.35);
+        let mut pitch = (MIDDLE / self.hand.size.max(1.0)).powf(0.16).clamp(0.7, 1.35) * self.hand.sound.made_of().1;
         if let Some(age) = &mut self.pours {
             *age += TICK;
             // It starts and ends softly, and what is filled sounds higher the fuller it is.
@@ -511,7 +522,7 @@ impl Synth {
         match cue {
             Cue::Lands { sound, size, gain, pan } => {
                 let stuff = stuff(sound);
-                let by = (60.0 / size.max(1.0)).powf(0.13).clamp(0.75, 1.5) * (0.1 * self.random.noise()).exp2();
+                let by = (60.0 / size.max(1.0)).powf(0.13).clamp(0.75, 1.5) * sound.made_of().1 * (0.1 * self.random.noise()).exp2();
                 for part in stuff.lands { set_off(*part, by, 0.45 * gain * stuff.loud, pan, None); }
             }
             Cue::Pours { sound, gain, pan } => {

@@ -25,6 +25,8 @@ Gus Kit remembers it in the line `sounds=off` or `sounds=on` of `~/.config/breen
   them. Crayon, chalk, and spray are tools too, and take their place.
 - A shape sounds like what it is filled with, while it is drawn, while [Select](guskit-select.md) moves or resizes it,
   and while [Pull](guskit-jiggle.md) stretches it. Let go, and it lands with a small thud or a plop of the same.
+- A [texture that somebody made](guskit-own-textures.md) sounds like slime, lava, paint, grass, crayon, bricks, or spray, whichever its maker chose, higher or lower,
+  and as loud as that.
 - The faster slime moves or wobbles, the more bubbles there are, and the sooner each one pops.
 - What is heard of slime and lava goes by what moves in them and not by the hand: it is wet where they are squashed, and
   each time all of it runs up against a side there is a slap. So a shape whose slime still sloshes is heard after the hand has stopped.

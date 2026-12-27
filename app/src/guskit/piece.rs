@@ -1,6 +1,6 @@
 //! A connected piece of slime or lava, as the Pull tool takes hold of it: which pixels go with it,
 //! and what shows in its place while it is pulled away.
-use super::{canvas::Canvas, living::{self, Kind}, Clip, Point};
+use super::{canvas::{materials::alike, Canvas}, living::{self, Kind}, Clip, Point};
 use std::collections::BTreeMap;
 
 /// How far from a press the nearest piece may lie, in image pixels.
@@ -18,6 +18,8 @@ pub type Paper<'a> = &'a dyn Fn(Clip) -> Canvas;
 #[derive(PartialEq)]
 pub struct Piece {
     pub material: u8,
+    /// The color of the place where it was found, which for a texture that somebody made says which one it is.
+    pub color: [u8; 3],
     /// The part of the image it takes.
     pub area: Clip,
     /// Whether each pixel of `area` goes with it: its own, and what lies enclosed in it, like the
@@ -48,6 +50,8 @@ impl Piece {
             .filter(|&(_, x, y)| x >= 0 && y >= 0 && (x as usize) < w && (y as usize) < h && materials[y as usize * w + x as usize] != 0)
             .min().map(|(_, x, y)| (x as usize, y as usize))?;
         let material = materials[y * w + x];
+        let color = canvas.color(x, y);
+        let is = |x: usize, y: usize| alike((materials[y * w + x], canvas.color(x, y)), (material, color));
 
         // The pixels that touch, corners too.
         let mut mine = vec![false; w * h];
@@ -58,7 +62,7 @@ impl Piece {
             for ny in y.saturating_sub(1)..(y + 2).min(h) {
                 for nx in x.saturating_sub(1)..(x + 2).min(w) {
                     let i = ny * w + nx;
-                    if materials[i] == material && !mine[i] { mine[i] = true; open.push((nx, ny)); }
+                    if !mine[i] && is(nx, ny) { mine[i] = true; open.push((nx, ny)); }
                 }
             }
         }
@@ -88,10 +92,10 @@ impl Piece {
             living::parts(runs)
         };
         let parts = rows(&|i| cells[i].then_some((0, [0; 3], (0, 0)))).into_iter().flat_map(|(_, parts)| parts).collect();
-        let others = rows(&|i| (cells[i] && materials[(top + i / aw) * w + left + i % aw] != material).then_some((0, [0; 3], (0, 0)))).into_iter().flat_map(|(_, parts)| parts).collect();
+        let others = rows(&|i| (cells[i] && !is(left + i % aw, top + i / aw)).then_some((0, [0; 3], (0, 0)))).into_iter().flat_map(|(_, parts)| parts).collect();
         let round = surroundings(canvas, area, &cells, paper);
         let under = rows(&|i| cells[i].then(|| round[i]));
-        Some(Self { material, area, cells, counts, parts, others, under })
+        Some(Self { material, color, area, cells, counts, parts, others, under })
     }
     /// How many of its pixels lie in a part of the image.
     pub fn count(&self, r: Clip) -> u32 {
@@ -108,11 +112,13 @@ impl Piece {
         let span = |from: i32, size: i32, room: usize| (from - far).max(0) as usize..((from + size + far) as usize).min(room);
         old.same_within(new, span(self.area.x, self.area.w, w), span(self.area.y, self.area.h, h))
     }
+    /// Whether what a material leaves in a color is what it is made of.
+    pub fn is_of(&self, of: (u8, [u8; 3])) -> bool { alike(of, (self.material, self.color)) }
     /// One of its pixels that is still of its material on `canvas`.
     pub fn left_on(&self, canvas: &Canvas) -> Option<Point> {
         let (materials, (w, h)) = (canvas.materials()?, canvas.dimensions());
         self.parts.iter().map(|r| (r.x + r.w / 2, r.y + r.h / 2))
-            .find(|&(x, y)| (x as usize) < w && (y as usize) < h && materials[y as usize * w + x as usize] == self.material)
+            .find(|&(x, y)| (x as usize) < w && (y as usize) < h && self.is_of((materials[y as usize * w + x as usize], canvas.color(x as usize, y as usize))))
     }
     /// Its pixels, however many are not of its material.
     pub fn size(&self) -> u32 { self.counts.last().copied().unwrap_or(0) }
@@ -224,7 +230,7 @@ fn surroundings(canvas: &Canvas, area: Clip, cells: &[bool], paper: Paper) -> Ve
     });
     // Of a piece that was poured on the paper itself, as all of an old picture is, the paper shows no more than the piece:
     // what it has there, and the eyes in that.
-    let mut poured: Vec<bool> = (0..w * h).map(|i| all[i] && kind(i).0 != 0 && paper(i).0 == kind(i).0).collect();
+    let mut poured: Vec<bool> = (0..w * h).map(|i| all[i] && kind(i).0 != 0 && { let (a, b) = (paper(i), kind(i)); alike((a.0, a.1), (b.0, b.1)) }).collect();
     spread((0..w * h).filter(|&i| poured[i]).collect(), &mut |n, _, _| {
         let new = !poured[n] && all[n] && kind(n) == paper(n);
         if new { poured[n] = true; }

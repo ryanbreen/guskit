@@ -15,6 +15,8 @@ use std::sync::OnceLock;
 
 #[path = "textures.rs"] pub mod textures;
 #[path = "materials.rs"] pub mod materials;
+#[path = "recipe.rs"] pub mod recipe;
+#[path = "brew.rs"] pub mod brew;
 #[path = "shape.rs"] pub mod shape;
 use shape::{Row, Within};
 use textures::Paint;
@@ -133,7 +135,7 @@ impl Canvas {
         }
     }
     /// Whether there is a material of that number.
-    pub fn knows(material: u8) -> bool { materials::of(material).is_some() }
+    pub fn knows(material: u8) -> bool { materials::is_one(material) }
     /// Give every pixel its material, 0 for none. Returns whether there is one known number for
     /// each of them; if not, nothing changes.
     pub(crate) fn set_materials(&mut self, cells: Vec<u8>) -> bool {
@@ -143,13 +145,33 @@ impl Canvas {
         self.layer = (count > 0).then(|| Layer { cells: Arc::new(cells), count, moved: None });
         true
     }
+    /// The textures that people made and that some of it is painted with.
+    pub fn made(&self) -> Vec<Paint> {
+        let mut made = Vec::new();
+        if self.materials().is_some_and(|cells| cells.iter().any(|&m| brew::is_own(m))) {
+            self.living_runs(|run| { let paint = Paint { texture: run.material, color: run.color }; if paint.is_own() && !made.contains(&paint) { made.push(paint); } });
+        }
+        made
+    }
+    /// Give each pixel that has one paint of a texture that somebody made another one.
+    pub fn swap(&mut self, is: impl Fn(Paint) -> bool, to: Paint) {
+        let mut found = Vec::new();
+        self.living_runs(|run| if is(Paint { texture: run.material, color: run.color }) { found.push(run); });
+        for run in found { self.paint_row((run.y as i32, run.x as i32..(run.x + run.width) as i32), to, run.anchor); }
+    }
     /// The picture's RGB bytes, with what moves as it looks at the start of its loop.
     pub fn still(&self) -> Vec<u8> {
         let mut rgb = self.pixels.to_vec();
-        let mut looks = [const { None }; materials::MATERIALS.len()];
+        // The levels of each material that there is. Those of slime are the same in every color.
+        let mut looks: Vec<((u8, Color), _)> = Vec::new();
         self.living_runs(|run| {
-            let Some(material) = materials::of(run.material) else { return };
-            let look = looks[usize::from(run.material) - 1].get_or_insert_with(|| material.moment(0));
+            let Some(material) = materials::of(run.material, run.color) else {
+                if run.material != BARE { for x in run.x..run.x + run.width { let i = (run.y * self.width + x) * 3; rgb[i..i + 3].copy_from_slice(&materials::base(run.material, run.color)); } }
+                return;
+            };
+            let kind = (run.material, if brew::is_own(run.material) { run.color } else { [0; 3] });
+            let at = looks.iter().position(|(of, _)| *of == kind).unwrap_or_else(|| { looks.push((kind, material.clone().moment(0))); looks.len() - 1 });
+            let look = &mut looks[at].1;
             let (right, down) = run.anchor;
             for x in run.x..run.x + run.width {
                 let i = (run.y * self.width + x) * 3;

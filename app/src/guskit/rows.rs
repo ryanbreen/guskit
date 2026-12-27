@@ -1,6 +1,6 @@
 //! What the panel of layers lists (`super`): the rows of the drawing's tree as lines, the topmost first, and the words that
 //! each one has. Many strokes in a row by one person are one line, which opens. Nothing here knows of a window.
-use super::super::{canvas::textures::{Paint, TEXTURES}, node, scene::{tree::Who, Drawing, Thing}};
+use super::super::{canvas::{brew, textures::{Paint, TEXTURES}}, node, scene::{tree::Who, Drawing, Thing}};
 use libcollab::wire::{By, DrawOp, Id, Place, Row, MAX_ROWS};
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -36,6 +36,8 @@ impl Line {
         let kind = if thing.is_group() { Kind::Group } else { Kind::Thing };
         Self { key: (id, false), kind, at, many: 1, level, inner: false, open: false, thing: Some(thing.clone()), made: thing.note().made.clone(), last: thing.note().changed.last().cloned() }
     }
+    /// Whoever changed it last, if that is somebody else than who made it: one badge is enough for one person.
+    pub fn other(&self) -> Option<&Who> { self.last.as_ref().filter(|last| self.made.as_ref().is_none_or(|made| made.name != last.name)) }
     pub fn hidden(&self) -> bool { self.thing.as_ref().is_some_and(|thing| thing.note().hidden) }
     pub fn locked(&self) -> bool { self.thing.as_ref().is_some_and(|thing| thing.note().locked) }
     /// Whether it opens.
@@ -135,12 +137,13 @@ pub fn holder(lines: &[Line], at: usize) -> Option<usize> { lines.partition_poin
 fn called(thing: &Thing) -> String {
     let what = match thing.tool() { Some(2) => "line", Some(3) => "rectangle", Some(4) => { let place = thing.place(); if place.w == place.h { "circle" } else { "oval" } } Some(9) => "polygon", Some(7) => "text", Some(_) => "stroke", None => return "Picture".into() };
     let paint = thing.paint();
-    format!("{} {what}", if paint.is_plain() { color(paint.color) } else { texture(paint) })
+    format!("{} {what}", if paint.is_plain() { color(paint.color).into() } else { texture(paint) })
 }
-/// A wall of bricks is a brick wall.
-fn texture(paint: Paint) -> &'static str {
+/// A wall of bricks is a brick wall, and a texture that somebody made has the name that they gave it.
+fn texture(paint: Paint) -> String {
+    if paint.is_own() { return brew::recipe(paint).map_or_else(|| "Gray".into(), |recipe| recipe.name.clone()); }
     let name = TEXTURES.get(usize::from(paint.texture)).map_or("Plain", |texture| texture.name);
-    name.strip_suffix('s').filter(|one| !one.ends_with('s')).unwrap_or(name)
+    name.strip_suffix('s').filter(|one| !one.ends_with('s')).unwrap_or(name).into()
 }
 /// The word that a child has for a color.
 fn color(color: [u8; 3]) -> &'static str {

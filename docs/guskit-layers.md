@@ -8,9 +8,9 @@ drawing beside it keeps it closed, and the status line says so.
 
 ## A row
 
-A row has a small picture of the layer, its name, an eye, and a lock. The name says what the layer is, such as "Slime circle", until you
-give it another one. Below it is the avatar of whoever made the layer and, when somebody has changed it since, of whoever did last,
-with the time of that. The pointer over an avatar shows who it is.
+A row has a small picture of the layer, its name, an eye, and a lock. The name says what the layer is, such as "Slime circle", or "Unicorn goo circle" for a texture
+of your own, until you give it another one. Below it is the avatar of whoever made the layer and, when somebody else has changed it since, of whoever did last,
+with the time of the last change. The pointer over an avatar shows who it is.
 
 Many strokes in a row by one person are one row, "12 strokes", which the arrow at its left opens.
 
@@ -56,7 +56,7 @@ to draw something that it would hide, it ends by itself.
 
 A long stroke of the eraser goes on with what it began on, also when "Not touched" would hide that from then on.
 
-A change is anything that is done to a layer: another place, size, or color, a fill, something erased, a name, the eye, the lock, or another place in the
+A change is anything that is done to a layer: another place, size, or color, a fill, something erased, a texture that somebody changed for the whole drawing, a name, the eye, the lock, or another place in the
 tree. Only the rows that somebody moved count as changed, not those that they went past, and what you draw into a chosen group is not changed by that.
 
 Gus Kit knows who somebody is by the name that they joined a session with. Whoever draws alone has the name that the user group's file has
@@ -84,7 +84,7 @@ hidden. A text that finds no room stays in hand. In a session the host decides b
 stays, and a guest whose text came too late has it in hand again.
 
 `guskit/rows.rs` says which lines the list has, and `guskit/layers.rs` draws the panel. The graphics card has the pictures of 64 rows on one
-surface. A frame spends at most about 3 ms on making new ones, and none while a hand draws. They show slime and lava at rest.
+surface. A frame spends at most about 3 ms on making new ones, and none while a hand draws. They show slime, lava, and [textures of one's own](guskit-own-textures.md) at rest.
 
 Names in a file or a session come from outside. One has at most 64 bytes, and characters that would break a line or turn the direction of
 the writing are replaced.

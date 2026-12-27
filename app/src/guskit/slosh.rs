@@ -10,7 +10,7 @@
 //! A thing in which something flows is shown with patterns that have a name of its own (`Thing::named`). So the window has
 //! the exact parts in which it shows, whatever lies over it, and fills those with what is here (`Slosh::draw`): the skin,
 //! moved by a lattice with walls (`lattice`), and on it the bubbles, each as round as ever.
-use super::{bend::{Bend, Copy, BLOCK}, canvas::materials::LAVA, cursors::overlap, jiggle::{Sway, OWN}, lattice::{Field, Grid, Lattice, Stir, STEP, V}, libgfx, relief::Relief, living::{unnamed, Kind, Living, NAMED}, scene::{Drawing, Thing}, screen::Screen, union, view::View, Clip, Point, Surface};
+use super::{bend::{Bend, Copy, BLOCK}, canvas::materials::{alike, LAVA}, cursors::overlap, jiggle::{paint_of, Sway, OWN}, lattice::{Field, Grid, Lattice, Stir, Stuff, STEP, V}, libgfx, relief::Relief, living::{unnamed, Kind, Living, NAMED}, scene::{Drawing, Thing}, screen::Screen, union, view::View, Clip, Point, Surface};
 use libcollab::wire::{Area, Id};
 use std::{collections::BTreeSet, time::{Duration, Instant}};
 
@@ -33,7 +33,7 @@ const ALONG: f32 = 0.45;
 /// Where a material lies in a thing, as somebody sees it who is some way off.
 struct Lies { area: Area, far: u8, counts: Vec<u32> }
 impl Lies {
-    fn new(thing: &Thing, material: u8) -> Option<Self> {
+    fn new(thing: &Thing, of: (u8, [u8; 3])) -> Option<Self> {
         let all = thing.bounds();
         let far = (0..16).find(|far| all.w.max(all.h) >> far <= LOOK)?;
         let last = |at: i32, size: i32| (at + size - 1 >> far) + 1;
@@ -46,7 +46,7 @@ impl Lies {
         for y in 0..h {
             let mut row = 0;
             for x in 0..w {
-                row += u32::from(is[y * w + x] == material);
+                row += u32::from(alike((is[y * w + x], canvas.color(x, y)), of));
                 counts[(y + 1) * (w + 1) + x + 1] = counts[y * (w + 1) + x + 1] + row;
             }
         }
@@ -70,15 +70,16 @@ fn at_home(thing: &Thing, a: Area) -> Clip { let (x, y) = thing.shift(); Clip::n
 fn wide(r: Clip) -> [V; 2] { [[r.x as f32, r.y as f32], [(r.x + r.w) as f32, (r.y + r.h) as f32]] }
 
 /// `due`: the field is not as the lattice is.
-struct Body { material: u8, lattice: Lattice, field: Field, due: bool, rests: bool, stir: Stir, size: f32 }
+struct Body { material: u8, color: [u8; 3], lattice: Lattice, field: Field, due: bool, rests: bool, stir: Stir, size: f32 }
 impl Body {
-    fn new(thing: &Thing, material: u8, old: Option<Grid>) -> Option<Self> {
-        let lies = Lies::new(thing, material)?;
+    fn new(thing: &Thing, (material, color): (u8, [u8; 3]), old: Option<Grid>) -> Option<Self> {
+        let lies = Lies::new(thing, (material, color))?;
         let (area, pixels, (x, y)) = (at_home(thing, thing.bounds()), lies.pixels(), thing.shift());
         let grid = old.map_or_else(|| Grid::over(area, pixels), |old| old.moved(area, pixels));
-        let lattice = Lattice::new(material == LAVA, grid, pixels, true, |r| lies.part(Clip::new(r.x + x, r.y + y, r.w, r.h)));
-        Some(Self { material, lattice, field: Field::default(), due: true, rests: true, stir: Stir::default(), size: pixels.sqrt() })
+        let lattice = Lattice::new(Stuff::of(material, color), grid, pixels, true, |r| lies.part(Clip::new(r.x + x, r.y + y, r.w, r.h)));
+        Some(Self { material, color, lattice, field: Field::default(), due: true, rests: true, stir: Stir::default(), size: pixels.sqrt() })
     }
+    fn is_of(&self, of: (u8, [u8; 3])) -> bool { alike(of, (self.material, self.color)) }
 }
 struct Flow {
     id: Id,
@@ -99,7 +100,7 @@ struct Flow {
 }
 impl Flow {
     fn new(id: Id, number: i32, thing: &Thing, now: Instant) -> Option<Self> {
-        let bodies: Vec<Body> = thing.materials().into_iter().filter_map(|material| Body::new(thing, material, None)).collect();
+        let bodies: Vec<Body> = thing.stuffs().into_iter().filter_map(|of| Body::new(thing, of, None)).collect();
         if bodies.is_empty() { return None; }
         Some(Self { id, number, named: thing.named(|_| number * NAMED), thing: thing.clone(), came: [0.0; 2], going: [0.0; 2], changed: now, count: 0, held: true, own: false, bodies })
     }
@@ -117,8 +118,8 @@ impl Flow {
         let wider = self.thing.look().width != thing.look().width;
         self.thing = thing.clone();
         self.named = thing.named(|_| self.number * NAMED);
-        let kinds = thing.materials();
-        self.bodies.retain(|body| kinds.contains(&body.material));
+        let stuffs = thing.stuffs();
+        self.bodies.retain(|body| stuffs.iter().any(|of| body.is_of(*of)));
         if old == new && !bent && !wider { return; }
         let ([a, b], [c, d]) = (wide(old), wide(new));
         let size = [new.w.max(24) as f32, new.h.max(24) as f32];
@@ -140,15 +141,16 @@ impl Flow {
             })
         };
         self.bodies.retain_mut(|body| {
-            let Some(mut new) = Body::new(thing, body.material, Some(body.lattice.grid())) else { return false };
+            let of = stuffs.iter().find(|of| body.is_of(**of));
+            let Some(mut new) = of.and_then(|of| Body::new(thing, *of, Some(body.lattice.grid()))) else { return false };
             new.lattice.take_over(&mut body.lattice);
             if moves { new.lattice.drag(size.map(|v| v * ALONG), by, |p| by(p).map(|v| v / time)); }
             *body = Body { rests: false, stir: std::mem::take(&mut body.stir), field: std::mem::take(&mut body.field), ..new };
             true
         });
         // One that was too small to have any inside may have some now.
-        for material in kinds {
-            if self.bodies.iter().all(|body| body.material != material) { self.bodies.extend(Body::new(thing, material, None)); }
+        for of in stuffs {
+            if self.bodies.iter().all(|body| !body.is_of(of)) { self.bodies.extend(Body::new(thing, of, None)); }
         }
     }
     /// Go on for some time, in steps.
@@ -236,7 +238,7 @@ impl Slosh {
             let (a, owner) = (flow.thing.place(), if flow.own { OWN } else { 0 });
             let (count, held) = (flow.count, flow.held.then_some(owner));
             flow.bodies.iter_mut().map(move |body| Sway {
-                id: count, lava: body.material == LAVA, held, at: [a.x as f32 + a.w as f32 / 2.0, a.y as f32 + a.h as f32 / 2.0], way: body.stir.way, size: body.size,
+                id: count, paint: paint_of(body.material, body.color), held, at: [a.x as f32 + a.w as f32 / 2.0, a.y as f32 + a.h as f32 / 2.0], way: body.stir.way, size: body.size,
                 wet: body.stir.wet, slaps: std::mem::take(&mut body.stir.slaps),
             })
         })
@@ -335,9 +337,9 @@ fn skin(copies: &[Copy]) -> Vec<Clip> {
 }
 /// The one that flows in a kind, as a view from that level knows it.
 fn body(flows: &[Flow], kind: Kind, level: u8) -> Option<(&Flow, &Body)> {
-    let ((material, ..), number) = unnamed(kind, level);
+    let ((material, color, _), number) = unnamed(kind, level);
     let flow = flows.iter().find(|flow| flow.number == number)?;
-    Some((flow, flow.bodies.iter().find(|body| body.material == material && !body.rests)?))
+    Some((flow, flow.bodies.iter().find(|body| body.is_of((material, color)) && !body.rests)?))
 }
 fn clip(a: Area) -> Clip { Clip::new(a.x, a.y, a.w, a.h) }
 
