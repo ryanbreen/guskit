@@ -1001,6 +1001,54 @@ fn a_tool_redraws_what_it_covers_and_leaves_nothing_behind() {
     assert!(host.model.peer.log().is_empty() && app.image.state() == Drawing::default().state());
 }
 
+/// A bucket that rested until it faded out tips when its person fills after all. Whoever comes back to the drawing sees and
+/// hears nothing again that was over before.
+#[test]
+fn a_bucket_that_faded_out_tips_and_what_is_over_does_not_come_again() {
+    use hold::{Key, Struck, Tool};
+    use libcollab::wire::Presence;
+    use std::time::{Duration, Instant};
+    let mut app = App::new(Drawing::default());
+    let mut host = collab::Core::host("Father", Drawing::default());
+    let mut guest = collab::Core::join("Child");
+    host.connect(7);
+    for _ in 0..4 { carry(&mut guest, 1, &mut host, 7); carry(&mut host, 7, &mut guest, 1); }
+    let mut now = Instant::now();
+    let mut rests = |beat: u8, host: &mut collab::Core| {
+        guest.show(Presence { at: Some((300, 150)), hold: Tool::Bucket as u8, beat, ..Presence::default() });
+        carry(&mut guest, 1, host, 7);
+        // The answer makes room for the next message.
+        carry(host, 7, &mut guest, 1);
+    };
+    // Whether the bucket tips a tenth of a second later, and how often it was heard.
+    let tips = |app: &mut App, host: &mut collab::Core, now: &mut Instant| {
+        for _ in 0..2 {
+            app.cursors.step(*now, &mut host.model, &app.view, &mut app.hold.rack, |_| 9);
+            app.hold.order(*now, app.cursors.things(), false, Vec::new());
+            while app.hold.rack.working() { app.hold.rack.take(&[]); std::thread::sleep(Duration::from_millis(1)); }
+            *now += Duration::from_millis(50);
+        }
+        app.cursors.step(*now, &mut host.model, &app.view, &mut app.hold.rack, |_| 9);
+        let heard = app.cursors.strikes().len();
+        (app.cursors.carried().flat_map(hold::Carried::keys).any(|key| matches!(key, Key::Bucket(tip, _) if tip > 0)), heard)
+    };
+    let pour = |n: u8| (Struck::Pour as u8) << 5 | n;
+    rests(0, &mut host);
+    assert_eq!(tips(&mut app, &mut host, &mut now), (false, 0));
+    now += Duration::from_secs(10);
+    tips(&mut app, &mut host, &mut now);
+    assert!(!app.cursors.carried().any(hold::Carried::shows), "the bucket has faded out");
+    rests(pour(1), &mut host);
+    assert_eq!(tips(&mut app, &mut host, &mut now), (true, 1));
+    // As a tab does that comes to the front again.
+    app.cursors = cursors::Cursors::default();
+    host.model.moved = host.model.pointers.keys().copied().collect();
+    assert_eq!(tips(&mut app, &mut host, &mut now), (false, 0));
+    assert!(app.cursors.carried().any(hold::Carried::shows));
+    rests(pour(2), &mut host);
+    assert_eq!(tips(&mut app, &mut host, &mut now), (true, 1));
+}
+
 /// Wherever a tool shows, there is something of it to see, also at the edges of the view and in its corners, and it is missing
 /// nowhere but close to the lower and the right one. The plain pointer shows then.
 #[test]

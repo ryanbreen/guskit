@@ -255,14 +255,22 @@ impl Cursors {
             let Some(presence) = model.pointers.get(peer) else { continue };
             let cursor = self.others.entry(*peer).or_insert_with(|| {
                 let name = model.peers.get(peer).map_or("", |name| name);
-                Cursor::new(now, name, hold::color_of(&self.named, name, (*peer).into()))
+                let mut cursor = Cursor::new(now, name, hold::color_of(&self.named, name, (*peer).into()));
+                // What it struck before this window follows it is over.
+                cursor.presence.beat = presence.beat;
+                cursor
             });
             let was = cursor.presence.clone();
             cursor.take(now, presence);
             if let Some((kind, at)) = hold::struck(presence.beat).filter(|_| presence.beat != was.beat).zip(presence.at) {
                 let spot = view.spot(at);
                 if matches!(kind, Struck::Letter | Struck::Bell) && view.has(spot.0, spot.1) { cursor.typing.strike(now, spot); }
-                if kind == Struck::Pour { cursor.carried.pour(now); }
+                if kind == Struck::Pour {
+                    // A bucket that had faded out is in the hand again before it pours.
+                    let doing = cursor.doing(now, view);
+                    add(cursor.carried.step(now, doing, rack, view.window));
+                    cursor.carried.pour(now);
+                }
                 self.strikes.push((kind, at, presence.paint.into()));
             }
             add(stroke(&was, paper).change(&cursor.stroke(paper)).map(|part| view.damage(part)));
