@@ -89,6 +89,10 @@ more than 16,384 separate pages. In a window that is so large that it would show
 moved there is a second one with its picture, as large as the part of it that the window can show. If the card has no room for that, each move
 paints the thing.
 
+That picture does not grow with the thing. It has at most one row and one column of pieces more than the first surface, so 60 MB
+in the largest window, and it goes when the thing is let go of. A shape of 18,000 by 18,000 pixels that was moved in a window of
+1148 by 639 took 6.8 MiB at 100%, 6.8 MiB at 50%, 11 MiB at 25%, and 7.6 MiB at 5%, beside a first surface of 5.5 to 9.4 MiB.
+
 ## Measured
 
 In a running desktop on ARM64 in QEMU, with a window of 1148 by 639 at twice the pixels. "Before" is a canvas of 3000 by 2200
