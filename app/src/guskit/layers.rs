@@ -223,7 +223,7 @@ impl Layers {
             _ if column(spots.lock) => Part::Lock(line.key),
             Kind::Group | Kind::Run if x < spots.picture.x => Part::Open(line.key),
             _ if has(&spots.made) => Part::Made(line.key),
-            _ if line.last.is_some() && has(&spots.last) => Part::Last(line.key),
+            _ if line.other().is_some() && has(&spots.last) => Part::Last(line.key),
             _ => Part::Line(line.key),
         })
     }
@@ -288,7 +288,7 @@ impl Layers {
             Part::Person(i) => (*places.people.get(*i)?, if self.veil.as_ref().is_some_and(|veil| veil.names.iter().any(|name| **name == *self.people[*i].name)) { format!("{}: show everybody\u{2019}s work again", self.people[*i].name) } else { format!("Look at the work of {} alone", self.people[*i].name) }),
             Part::Eye(key) => { let (spots, line) = of(key)?; (spots.eye, if line.hidden() { "Show it for everybody".into() } else { "Hide it for everybody".into() }) }
             Part::Lock(key) => { let (spots, line) = of(key)?; (spots.lock, if line.locked() { "Unlock it".into() } else { "Lock it, so that nobody changes it".into() }) }
-            Part::Made(key) => { let (spots, line) = of(key)?; (spots.made, told("Made", line.made.as_ref())) }
+            Part::Made(key) => { let (spots, line) = of(key)?; (spots.made, match &line.last { Some(last) if line.other().is_none() => told("Made and last changed", Some(last)), _ => told("Made", line.made.as_ref()) }) }
             Part::Last(key) => { let (spots, line) = of(key)?; (spots.last, told("Changed", line.last.as_ref())) }
             _ => return None,
         })
@@ -326,7 +326,7 @@ impl Spots {
         let wide = |x: i32| (eye.x - 4 - x).max(0);
         let made = Rect::new(left, at.y + ROW - 5 - FACE, FACE, FACE);
         let last = Rect::new(made.right() + 2, made.y, FACE, FACE);
-        let time = if line.last.is_some() { last.right() } else { made.right() } + 5;
+        let time = if line.other().is_some() { last.right() } else { made.right() } + 5;
         // The paper has nobody and no time.
         let name = if line.kind == Kind::Paper { Rect::new(left, at.y, wide(left), ROW) } else { Rect::new(left, at.y + 3, wide(left), 18) };
         Self { arrow: Rect::new(x - 2, at.y + (ROW - 20) / 2, 20, 20), picture, name, made, last, time: Rect::new(time, made.y, wide(time), FACE), eye, lock }
@@ -392,6 +392,15 @@ impl Pictures {
     }
 }
 
+/// What lies in some groups, but for what a filter hides, the topmost first.
+fn within(of: &Drawing, mut groups: BTreeSet<Id>) -> Vec<Id> {
+    if groups.is_empty() { return Vec::new(); }
+    of.rows().filter(|(id, thing)| {
+        let inside = thing.note().group.is_some_and(|group| groups.contains(&group));
+        if inside && thing.is_group() { groups.insert(*id); }
+        inside && of.lists(thing)
+    }).map(|(id, _)| id).collect()
+}
 /// An open eye, or one that a line crosses out, in a square.
 fn draw_eye(fb: &mut Surface, r: Rect, open: bool, color: Color) {
     let s = fb.ui_scale() as i32;
@@ -557,7 +566,9 @@ impl App {
     }
     /// Do something to some rows: one step of Undo. Returns whether it changes anything.
     fn arrange(&mut self, rows: &[Id], row: Row) -> bool {
-        if !self.takes_strokes() || !self.place_all() || rows.is_empty() && !matches!(row, Row::Group(_)) { return false; }
+        if !self.takes_strokes() || rows.is_empty() && !matches!(row, Row::Group(_)) { return false; }
+        // What makes room for a text that waits for it goes on without that.
+        if !self.place_all() && !matches!(row, Row::Hide(false) | Row::Remove) { return false; }
         let ops = rows::ops(rows, row);
         let mut trial = self.whole().clone();
         for op in &ops { trial.act_alone(op); }
@@ -568,7 +579,13 @@ impl App {
     /// The rows that a sign of a line is for: that line's, or all chosen ones with it.
     fn rows_with(&self, key: Key) -> Vec<Id> { if self.layers.chosen.contains(&key) { self.layers.rows_of(&self.layers.chosen) } else { self.layers.rows_of(&[key]) } }
     /// Edit > Group: what is chosen goes into a new group, or a new one is there with nothing in it.
-    pub fn group_chosen(&mut self) { self.gather(&self.layers.chosen.clone(), None); }
+    pub fn group_chosen(&mut self) {
+        if !self.place_all() { return; }
+        // The panel can never have been open. While it is closed, what is selected on the drawing is all that is chosen.
+        self.list_layers(Instant::now());
+        let keys = if self.layout.layers.w > 0 { self.layers.chosen.clone() } else { Vec::new() };
+        self.gather(&keys, None);
+    }
     fn gather(&mut self, keys: &[Key], name: Option<&str>) {
         // What is in hand gets its number first.
         if !self.place_all() { return; }
@@ -583,6 +600,7 @@ impl App {
     }
     /// Edit > Ungroup: what is in the chosen groups lies where they were.
     pub fn ungroup_chosen(&mut self) {
+        self.list_layers(Instant::now());
         let is_group = |id: &Id| self.whole().thing(*id).is_some_and(|thing| thing.is_group());
         let groups: Vec<Id> = self.layers.chosen.iter().filter(|key| !key.1).map(|key| key.0).filter(is_group).collect();
         if !groups.is_empty() && !self.arrange(&groups, Row::Remove) { self.message = LOCKED.into(); }
@@ -591,17 +609,22 @@ impl App {
     fn delete_chosen(&mut self) {
         let mut rows = self.layers.rows_of(&self.layers.chosen);
         let Some(of) = &self.layers.of else { return };
-        let mut inside: BTreeSet<Id> = rows.iter().copied().filter(|id| of.thing(*id).is_some_and(|thing| thing.is_group())).collect();
-        if !inside.is_empty() {
-            for (id, thing) in of.rows() {
-                if !thing.note().group.is_some_and(|group| inside.contains(&group)) { continue; }
-                if thing.is_group() { inside.insert(id); }
-                if of.lists(thing) { rows.push(id); }
-            }
-        }
+        let groups = rows.iter().copied().filter(|id| of.thing(*id).is_some_and(|thing| thing.is_group())).collect();
+        rows.extend(within(of, groups));
         if rows.is_empty() { return; }
         self.deselect();
         if !self.arrange(&rows, Row::Remove) { self.message = LOCKED.into(); }
+    }
+    /// What the Select tool moves with a thing that lies in the group chosen in the panel: that group, or with a filter what
+    /// shows of it.
+    pub fn pack_of(&self, id: Id) -> Option<Vec<Id>> {
+        let group = self.layers.target().filter(|_| self.layout.layers.w > 0)?;
+        let whole = self.whole();
+        let mut round = whole.thing(id)?.note().group?;
+        while round != group { round = whole.thing(round)?.note().group?; }
+        let Some(veil) = &self.layers.veil else { return Some(vec![group]) };
+        let seen = whole.veiled(Some(veil.clone()));
+        Some(within(&seen, [group].into()).into_iter().filter(|id| seen.thing(*id).is_some_and(|thing| !thing.is_group())).collect())
     }
     /// A click on a line: it alone is chosen, or with Shift all from the last one to it, or with Command it as well. One thing
     /// alone is selected on the drawing, too.
@@ -795,7 +818,7 @@ impl App {
             if line.kind == Kind::Paper { continue; }
             if named.is_none() {
                 avatar(fb, spots.made, &layers.face(line.made.as_ref()), theme);
-                if let Some(who) = &line.last { avatar(fb, spots.last, &layers.face(Some(who)), theme); }
+                if let Some(who) = line.other() { avatar(fb, spots.last, &layers.face(Some(who)), theme); }
                 let told = if target == Some(line.key.0) && line.kind == Kind::Group { "Drawing in here".into() } else { line.last.as_ref().or(line.made.as_ref()).map_or_else(|| "unknown".into(), |who| ago(now, who.time)) };
                 text::draw_in(fb, &told, &spots.time, text::Align::Left, theme.text.small, faint(theme.text_secondary), theme);
             }
@@ -1138,6 +1161,83 @@ mod tests {
             let oval = &desk.app.layers.lines[1];
             assert_eq!((oval.made.as_ref().map(|who| &*who.name), oval.last.is_none()), (Some("Sam"), true), "{shared}");
         }
+    }
+    /// The panel need not be open, nor have been.
+    #[test]
+    fn a_group_is_of_what_is_selected_also_while_the_panel_is_closed() {
+        let mut app = canvas_area_app(1);
+        for x in [0, 60] { app.put(shape(3, (x, 0))); }
+        let low = app.whole().rows().last().unwrap().0;
+        app.choose(Choice::Tool(SELECT));
+        app.select_thing(low);
+        app.command(GROUP);
+        let told = |app: &App| app.whole().rows().map(|(_, thing)| (thing.is_group(), thing.note().group.is_some())).collect::<Vec<_>>();
+        assert_eq!(told(&app), [(false, false), (true, false), (false, true)]);
+        app.command(UNGROUP);
+        assert_eq!(told(&app), [(false, false); 2]);
+    }
+    #[test]
+    fn a_click_after_a_shortcut_chooses_that_row_alone() {
+        let mut desk = Desk::new();
+        desk.click("layer-0");
+        // Command 0. The window system keeps the Command key, and only the 0 comes with it.
+        let modifiers = Modifiers { logo: true, ..Modifiers::default() };
+        desk.send(Event::KeyPress { ascii: 0, keycode: 11, modifiers, text: String::new(), repeat: false });
+        assert!(desk.app.picking.held.primary);
+        desk.send(Event::KeyRelease { keycode: 11, modifiers });
+        desk.click("layer-1");
+        assert_eq!(desk.app.layers.chosen.len(), 1);
+    }
+    #[test]
+    fn a_chosen_group_goes_with_the_hand_by_anything_in_it() {
+        for shared in [false, true] {
+            let mut desk = Desk::new();
+            if shared { desk.app.share(Some("Sam")); desk.follow(); }
+            desk.click("layer-0");
+            desk.app.picking.held.shift = true;
+            desk.click("layer-1");
+            desk.app.picking.held.shift = false;
+            desk.click("layers-group");
+            let places = |app: &App| app.whole().rows().filter(|row| !row.1.is_group()).map(|row| (row.1.place().x, row.1.place().y)).collect::<Vec<_>>();
+            let (before, depth) = (places(&desk.app), desk.app.undo_depth());
+            assert_eq!(desk.told().iter().map(|line| line.1).collect::<Vec<_>>(), [0, 1, 1, 0, 0]);
+            let spot = |desk: &Desk, at| desk.app.view.spot(at);
+            // By the circle, which begins at 60 with its middle there.
+            let from = spot(&desk, (62, 2));
+            desk.button(true, from);
+            for by in [2, 30] { desk.send(Event::MouseMove { x: from.0 + by, y: from.1 + 2 * by }); }
+            // The window shows it there, the drawing has it as it was, and Escape puts it back.
+            assert!(places(&desk.app) == before && desk.app.picture().state() != desk.app.whole().state() && desk.app.can_undo());
+            desk.key(1);
+            assert!(desk.app.picture().state() == desk.app.whole().state());
+            desk.button(false, from);
+            assert_eq!(desk.app.undo_depth(), depth);
+            desk.button(true, from);
+            desk.send(Event::MouseMove { x: from.0 + 30, y: from.1 + 60 });
+            desk.button(false, (from.0 + 30, from.1 + 60));
+            let moved: Vec<_> = before.iter().enumerate().map(|(i, at)| if i < 2 { (at.0 + 30, at.1 + 60) } else { *at }).collect();
+            assert_eq!((places(&desk.app), desk.app.undo_depth(), desk.app.selected()), (moved, depth + 1, None), "{shared}");
+            assert!(desk.app.layers.target().is_some());
+            desk.app.command(UNDO);
+            assert_eq!(places(&desk.app), before, "{shared}");
+            // The rectangle is not in it, and a click is for one thing alone.
+            let out = spot(&desk, (10, 10));
+            desk.button(true, out);
+            desk.button(false, out);
+            assert!(desk.app.selected().is_some() && desk.app.whole().thing(desk.app.selected().unwrap()).unwrap().note().group.is_none());
+            desk.click("layer-0");
+            desk.button(true, from);
+            desk.button(false, from);
+            assert!(desk.app.whole().thing(desk.app.selected().unwrap()).unwrap().note().group.is_some());
+        }
+    }
+    #[test]
+    fn a_template_that_somebody_opens_beside_a_session_is_under_the_own_name() {
+        let mut desk = Desk::new();
+        desk.app.share(Some("Visitor"));
+        desk.app.begin(&shape(3, (0, 0)));
+        assert!(desk.app.session.is_none());
+        assert_eq!(desk.app.whole().rows().map(|(_, thing)| thing.note().made.as_ref().map(|who| who.name.to_string())).collect::<Vec<_>>(), [Some("Sam".to_string())]);
     }
     /// Hosting numbers the things first and then the groups, and the group that was chosen is another number.
     #[test]

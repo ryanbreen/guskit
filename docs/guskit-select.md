@@ -18,6 +18,9 @@ circles, polygons, texts, and the strokes of the pen and the brush.
 One drag is one step of Undo, and so is a removal, a choice in the panel, or an arrow key held down, also when Shift is
 let go before it.
 
+While a group is chosen in [the layers](guskit-layers.md), a drag of anything in it moves all of the group, but for what is locked. A click there
+selects that one thing. In a session the others see the group move once the hand lets go.
+
 The topmost thing under the pointer is taken, but nothing that is hidden or locked in [the layers](guskit-layers.md), or that their filter
 hides. What is selected is chosen in that list, too. An empty shape is taken by its edge, and by its inside when nothing else
 is there. The selected shape can be dragged also where something lies over it; a press there that moves nothing selects

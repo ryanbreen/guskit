@@ -12,7 +12,7 @@ fn ops() -> Vec<DrawOp> {
     let rows = |row| DrawOp::Rows { gesture: 6, rows: [thing, Id { local: 3, ..thing }, Id { peer: 0, local: u32::MAX }].into(), row };
     vec![
         rows(Row::Lay(Place::Into(thing))), rows(Row::Lay(Place::Over(thing))), rows(Row::Lay(Place::Under(thing))), rows(Row::Group([b'x'; 64].into())),
-        rows(Row::Hide(true)), rows(Row::Lock(false)), rows(Row::Name([][..].into())), rows(Row::Remove), DrawOp::Rows { gesture: 1, rows: [][..].into(), row: Row::Group(b"sky"[..].into()) },
+        rows(Row::Hide(true)), rows(Row::Lock(false)), rows(Row::Name([][..].into())), rows(Row::Remove), rows(Row::Move((-5, FAR))), DrawOp::Rows { gesture: 1, rows: [][..].into(), row: Row::Group(b"sky"[..].into()) },
         DrawOp::Veil { gesture: 300, by: By::Untouched, names: vec![b"Eve".to_vec(), vec![b'y'; 64]] }, DrawOp::Sign { name: b"Bob".to_vec(), time: u32::MAX },
         DrawOp::Stroke { gesture: 3, part: 2, tool: 1, look: LINE, points: [(1, 2), (-300, 4), (FAR, -FAR), (-FAR, FAR)].into() },
         DrawOp::Shape { gesture: 200, tool: 9, look: Look { width: 100, line: Some(RED), inside: Some(SLIME), edge: Some((3, RED)) }, points: [(1, 2), (30, 4), (5, 60)].into() },

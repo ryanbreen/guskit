@@ -642,7 +642,8 @@ pub struct Living {
 impl Living {
     /// How many moments each frame shows: as long as nothing of what moves looks another way.
     fn step(&self) -> u64 { u64::from(self.pace.max(self.calm).max(1)) }
-    fn moment(&self, now: Instant) -> u64 { self.start.map_or(0, |start| (now.duration_since(start).as_nanos() * u128::from(RATE) / 1_000_000_000) as u64) / self.step() * self.step() }
+    fn moment(&self, now: Instant) -> u64 { self.start_of(now, self.step()) }
+    fn start_of(&self, now: Instant, step: u64) -> u64 { self.start.map_or(0, |start| (now.duration_since(start).as_nanos() * u128::from(RATE) / 1_000_000_000) as u64) / step * step }
     /// Say what of all that is ready moves on the window, so that the next frame comes once some of that looks another way.
     pub fn pace(&mut self, kinds: impl Iterator<Item = Kind>) {
         let of = |kind: Kind| self.tiles.get(&dye(kind)).map_or(LOOP, |tile| if tile.settled { tile.lasts } else { 1 });
@@ -652,8 +653,11 @@ impl Living {
     pub fn due(&self, now: Instant) -> bool { self.start.is_none() || self.moment(now) > self.shown }
     pub fn is_away(&self) -> bool { self.away.is_some_and(|(_, away)| away) }
     /// How long until the next moment.
-    pub fn wake(&self, now: Instant) -> Duration {
-        self.start.map_or(Duration::ZERO, |start| (start + Duration::from_nanos((self.moment(now) + self.step()) * 1_000_000_000 / u64::from(RATE) + 1)).saturating_duration_since(now))
+    pub fn wake(&self, now: Instant) -> Duration { self.until(now, self.step()) }
+    /// The same for what a hand moves, which goes on at each moment, also while the textures look the same for longer.
+    pub fn beat(&self, now: Instant) -> Duration { self.until(now, 1) }
+    fn until(&self, now: Instant, step: u64) -> Duration {
+        self.start.map_or(Duration::ZERO, |start| (start + Duration::from_nanos((self.start_of(now, step) + step) * 1_000_000_000 / u64::from(RATE) + 1)).saturating_duration_since(now))
     }
     /// Go on to the moment that it is now. Returns whether that is another than the window shows.
     pub fn advance(&mut self, now: Instant) -> bool {
@@ -848,6 +852,14 @@ mod tests {
     use super::*;
     use super::super::canvas::shape::Style;
 
+    /// A texture that looks the same for four moments asks for a frame after them, and a hand that pulls at it for the next one.
+    #[test]
+    fn a_pull_does_not_wait_for_a_slow_texture() {
+        let start = Instant::now();
+        let living = Living { start: Some(start), pace: 4, calm: 1, ..Living::default() };
+        let now = start + Duration::from_millis(1);
+        assert_eq!([living.beat(now), living.wake(now)].map(|wait| wait.as_millis()), [15, 65]);
+    }
     /// A shape's rows become few parts that cover just its pixels.
     #[test]
     fn parts_hold_each_moving_pixel_once_and_a_rectangle_is_one() {

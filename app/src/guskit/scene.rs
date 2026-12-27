@@ -38,6 +38,10 @@ use tree::{Note, Veil, Who};
 /// The most things of a drawing, and the most bytes that they take.
 const MOST: usize = 20_000;
 const ROOM: usize = 24 << 20;
+/// How many times as much there can be over what somebody hid, for that does not become paper: before a gesture, which is
+/// refused as a whole beyond that, and once all of one that had room to begin is there. A file has no more.
+pub const BEGINS: usize = 2;
+pub const ENDS: usize = 3;
 /// How many boxes `Scene::press` compares at most to find what can become paper.
 const LOOKS: usize = 1 << 21;
 /// The side of a piece of the paper.
@@ -1108,13 +1112,12 @@ impl Scene {
     /// Paint the lowest things on the paper while there is too much (`is_over`). That changes no pixel, now or once
     /// somebody shows again what is hidden: this stays, and so does all that lies over it, or over what stays. A group stays
     /// while anything is in it. The pieces that the paper gets by that take their memory from `left`, in pixels: `None` once
-    /// that is not enough.
+    /// that is not enough. What stays goes by the things and their order alone, not by the chunks that they lie in: these are
+    /// others for somebody who joined later.
     fn press(&mut self, most: usize, room: usize, left: &mut i64) -> Option<()> {
         let (mut at, mut stay, mut looks): (Spot, Vec<Area>, usize) = ((0, 0), Vec::new(), LOOKS);
         while self.is_over(most, room) {
             let Some(chunk) = self.chunks.get(at.0) else { break };
-            // All of a chunk lies over one thing that stays.
-            if at.1 == 0 && stay.iter().rev().take(8).any(|old| old.shared(chunk.area) == chunk.area) { at.0 += 1; continue; }
             let Some((_, area, thing)) = chunk.things.get(at.1) else { at = (at.0 + 1, 0); continue };
             // Once that takes too long, it counts as over something.
             let on = stay.iter().rposition(|old| { looks = looks.saturating_sub(1); looks == 0 || old.touches(*area) });
@@ -1254,8 +1257,6 @@ pub struct Drawing {
     /// `state` and `used`, once somebody asked for them.
     state: OnceLock<[u8; 32]>,
     used: OnceLock<Option<Area>>,
-    /// How many operations found no room.
-    refused: u32,
 }
 impl Kept for Drawing {
     fn beside(&self, other: &Self) -> usize { self.scene.beside(&other.scene) }
@@ -1337,7 +1338,8 @@ impl Drawing {
         self.scene.last += 1;
         self.act(Id { peer: BEFORE, local: self.scene.last }, op);
     }
-    /// Do an operation: `id` is who did it, and its number among what they did.
+    /// Do an operation: `id` is who did it, and its number among what they did. It is done also if there is too much then
+    /// (`outgrows`), for what a session's log has must come out the same whenever it is done again.
     pub fn act(&mut self, id: Id, op: &DrawOp) {
         match op {
             DrawOp::Sign { name, time } => { if let Some(name) = tree::name(name) { self.scene.signed.insert(id.peer, Who { name, time: *time }); } return; }
@@ -1345,8 +1347,6 @@ impl Drawing {
             _ => {}
         }
         self.changes();
-        // Without anything hidden all that is too much becomes paper.
-        let before = self.scene.hides.then(|| self.scene.clone());
         if let Some(gesture) = op.gesture().filter(|gesture| self.scene.gestures.get(&id.peer).is_none_or(|last| last.0 != *gesture)) { self.scene.gestures.insert(id.peer, (gesture, id.local)); }
         self.scene.hand = self.scene.signed.get(&id.peer).cloned();
         let veil = self.scene.veils.get(&id.peer).filter(|veil| op.gesture() == Some(veil.0)).cloned();
@@ -1357,11 +1357,14 @@ impl Drawing {
         if let (Some(_), Some(veil)) = (&self.scene.veil, self.scene.veils.get_mut(&id.peer)) { veil.2 = met; }
         (self.scene.veil, self.scene.hand) = (shown, None);
         let _ = self.scene.press(MOST, ROOM, &mut { i64::MAX });
-        // So much lies over what is hidden that a file could not hold more.
-        if let Some(before) = before.filter(|_| self.scene.is_over(2 * MOST, 2 * ROOM)) { self.scene = before; self.refused = self.refused.wrapping_add(1); }
     }
-    /// How many operations did nothing, for the drawing had no more room: there is too much over what somebody hid.
-    pub fn refused(&self) -> u32 { self.refused }
+    /// Whether anything is hidden. Without that all that is too much becomes paper, and there is always room.
+    pub fn hides(&self) -> bool { self.scene.hides }
+    /// Whether there is so many `times` too much on it, and more than there was `before`.
+    pub fn outgrows(&self, before: &Self, times: usize) -> bool {
+        let (now, before) = (&self.scene, &before.scene);
+        now.is_over(times * MOST, times * ROOM) && (now.count > before.count || now.weight > before.weight)
+    }
     fn do_it(&mut self, id: Id, op: &DrawOp) {
         // The number of the operation that began what this one goes on with.
         let begins = id.local.wrapping_sub(match op { DrawOp::Stroke { part, .. } | DrawOp::Letters { part, .. } => *part, _ => 0 });

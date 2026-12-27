@@ -67,7 +67,7 @@ fn everybody_ends_with_one_tree_and_loses_nothing() {
                 8 => rows(&some, Row::Lay(Place::Under(one(&mut dice)))),
                 9 | 10 => rows(&some, Row::Group([][..].into())),
                 11 => rows(&some, if dice.next(2) == 0 { Row::Hide(dice.next(2) == 0) } else { Row::Lock(dice.next(3) == 0) }),
-                12 => rows(&some, Row::Remove),
+                12 => rows(&some, if dice.next(2) == 0 { Row::Remove } else { Row::Move((dice.next(40) as i32 - 20, 7)) }),
                 _ => rows(&some, Row::Name(b"sky"[..].into())),
             };
             next[peer] += 1;
@@ -256,7 +256,7 @@ fn what_becomes_paper_takes_no_name_and_nothing_hidden_along() {
 }
 
 /// What lies over something hidden does not become paper, for it would lie under that once it shows again. What lies
-/// elsewhere does. Once there is twice as much as a drawing keeps, nothing more is drawn, and all of it opens again.
+/// elsewhere does. With twice as much as a drawing keeps nothing more has room, and all of it opens again.
 #[test]
 fn what_is_hidden_comes_back_under_all_that_lay_over_it() {
     let mut drawing = Drawing::default();
@@ -284,17 +284,70 @@ fn what_is_hidden_comes_back_under_all_that_lay_over_it() {
     covered.act_alone(&shape(3, 1, None, Some(RED), &[(0, -50), (2000, 50)]));
     covered.act_alone(&rows(&[own(1)], Row::Hide(true)));
     for i in 0..39_999 { covered.act_alone(&dot(i % 1900)); }
-    let state = covered.state();
-    assert_eq!((covered.count(), covered.refused()), (40_000, 0));
-    // A stroke, and an eraser that would leave a mark on so many that they take too much memory.
-    covered.act_alone(&dot(1950));
-    covered.act_alone(&erase(1, &(0..2000).map(|x| (x, 2)).collect::<Vec<_>>()));
-    assert!((covered.count(), covered.refused()) == (40_000, 2) && covered.state() == state);
-    assert!(Drawing::from_bytes(&covered.to_bytes()).unwrap().state() == state);
+    let after = |op: &DrawOp| { let mut new = covered.clone(); new.act_alone(op); new };
+    let has_room = |op: &DrawOp| !after(op).outgrows(&covered, scene::BEGINS);
+    assert!(covered.count() == 40_000 && covered.hides());
+    // Not for a stroke, nor for an eraser that would leave a mark on so many that they take too much memory.
+    let more = dot(1950);
+    assert!(!has_room(&more) && !has_room(&erase(1, &(0..2000).map(|x| (x, 2)).collect::<Vec<_>>())));
+    // What had begun can go on, and opens too.
+    assert!(!after(&more).outgrows(&covered, scene::ENDS) && Drawing::from_bytes(&after(&more).to_bytes()).unwrap().state() == after(&more).state());
+    // Something else than more has room, and so has everything once nothing is hidden.
+    assert!([rows(&[own(5)], Row::Remove), rows(&[own(5)], Row::Lock(true)), rows(&[own(1)], Row::Hide(false))].iter().all(has_room));
     covered.act_alone(&rows(&[own(1)], Row::Hide(false)));
     assert_eq!((covered.rows().count(), color(&covered, (1999, 40))), (20_000, RED.color));
-    covered.act_alone(&dot(1950));
-    assert_eq!(covered.refused(), 2);
+    let before = covered.clone();
+    covered.act_alone(&more);
+    assert!(!covered.hides() && !covered.outgrows(&before, scene::BEGINS));
+}
+/// Somebody who joined later has the things in other chunks than whoever removed some meanwhile, and what becomes paper on
+/// one side does on the other.
+#[test]
+fn what_becomes_paper_does_not_go_by_who_joined_when() {
+    let mut host = Drawing::default();
+    let bar = |y: i32| shape(3, 1, None, Some(RED), &[(0, y), (2000, y + 50)]);
+    let dot = |x: i32, y: i32| stroke(2, BLUE, &[(x, y), (x + 5, y + 5)]);
+    for i in 0..32 { host.act_alone(&dot(i * 10, -500)); }
+    host.act_alone(&bar(0));
+    host.act_alone(&bar(100));
+    for i in 1..63 { host.act_alone(&dot(i * 10, 10)); }
+    // Each 64 lie over one of the two, so that they begin where a chunk does, or in the middle of one.
+    for i in 0..12_800 { host.act_alone(&dot(10 + i % 190 * 10, if i / 64 % 2 == 0 { 10 } else { 110 })); }
+    // So many more hidden ones, apart from all others, that nobody can look at all of them.
+    let first = host.count() as u32 + 1;
+    for i in 0..2044 { host.act_alone(&dot(i % 200 * 20, 1000 + i / 200 * 20)); }
+    for ids in (first..first + 2044).map(own).collect::<Vec<_>>().chunks(500) { host.act_alone(&rows(ids, Row::Hide(true))); }
+    host.act_alone(&rows(&[own(33), own(34)], Row::Hide(true)));
+    host.act_alone(&rows(&(1..=32).map(own).collect::<Vec<_>>(), Row::Remove));
+    for i in host.count() as i32..20_000 { host.act_alone(&dot(i % 200 * 20, 5000)); }
+    let mut guest = Drawing::from_bytes(&host.to_bytes()).unwrap();
+    for x in 0..3 {
+        for side in [&mut host, &mut guest] { side.act_alone(&dot(x * 20, 6000)); }
+        assert!(host.count() == guest.count() && host.state() == guest.state(), "{x}: {} and {}", host.count(), guest.count());
+    }
+}
+/// A group moves with all that is in it, in groups there too, but for what is locked, and nothing goes where no session
+/// would take it.
+#[test]
+fn a_group_moves_with_all_that_is_in_it() {
+    let mut drawing = Drawing::default();
+    for x in 0..5 { drawing.act_alone(&block((x * 30, 0), if x == 4 { BLUE } else { RED })); }
+    drawing.act_alone(&rows(&[own(2), own(3)], Row::Group([][..].into())));
+    let inner = Id { peer: BEFORE, local: 6 };
+    drawing.act_alone(&rows(&[own(1), inner], Row::Group([][..].into())));
+    let outer = Id { peer: BEFORE, local: 7 };
+    drawing.act_alone(&rows(&[own(3)], Row::Lock(true)));
+    let order = tree(&drawing);
+    let bob = Id { peer: 1, local: 2 };
+    drawing.act(Id { local: 1, ..bob }, &sign("Bob", 9));
+    drawing.act(bob, &rows(&[outer, own(1)], Row::Move((5, 40))));
+    let at = |n: u32| { let area = drawing.thing(own(n)).unwrap().place(); (area.x, area.y) };
+    assert_eq!([1, 2, 3, 4, 5].map(at), [(5, 40), (35, 40), (60, 0), (90, 0), (120, 0)]);
+    assert_eq!([1, 2, 3].map(|n| names(&drawing, own(n)).1), [vec!["Bob".to_string()], vec!["Bob".into()], vec![]]);
+    assert!(tree(&drawing) == order && color(&drawing, (40, 45)) == RED.color && color(&drawing, (40, 5)) == WHITE);
+    let state = drawing.state();
+    let far = libcollab::wire::FAR;
+    for by in [(0, 0), (far, 0), (0, -far)] { drawing.act(Id { local: 3, ..bob }, &rows(&[outer], Row::Move(by))); assert!(by == (0, -far) || drawing.state() == state, "{by:?}"); }
 }
 
 /// A fill ends at what is locked, also where that has the pressed color, and goes on under it.

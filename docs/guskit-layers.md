@@ -9,19 +9,20 @@ drawing beside it keeps it closed, and the status line says so.
 ## A row
 
 A row has a small picture of the layer, its name, an eye, and a lock. The name says what the layer is, such as "Slime circle", or "Unicorn goo circle" for a texture
-of your own, until you give it another one. Below it is the avatar of whoever made the layer and, when somebody has changed it since, of whoever did last,
-with the time of that. The pointer over an avatar shows who it is.
+of your own, until you give it another one. Below it is the avatar of whoever made the layer and, when somebody else has changed it since, of whoever did last,
+with the time of the last change. The pointer over an avatar shows who it is.
 
 Many strokes in a row by one person are one row, "12 strokes", which the arrow at its left opens.
 
 | To | Do |
 |---|---|
 | Choose a layer | Click its row, or the thing on the drawing with [Select](guskit-select.md). Each chooses it in both places |
-| Choose more | Shift and a click takes all rows up to that one, and Command and a click one more, or one less |
+| Choose more | Shift and a click takes all rows up to that one, and Control and a click one more, or one less |
 | Move a layer up or down | Drag its row. A blue line shows where it lands |
 | Put it into a group | Drop it on the group, which lights up. A closed group opens after a moment, for a place in it |
 | Take it out | Drag it past the group. Under the last row of a group, further to the left means outside |
 | Group what is chosen | Command G, or the button Group. With nothing chosen the new group is empty |
+| Move all of a group on the drawing | Choose its row, and drag anything in it with [Select](guskit-select.md). What is locked stays |
 | Take a group away and keep what is in it | Command Shift G, or the button Ungroup |
 | Hide a layer or a group, or show it | Click its eye |
 | Lock it, so that nobody changes it by accident | Click its lock |
@@ -77,8 +78,10 @@ numbers of the rows. One that names a row which is gone leaves that out, and one
 
 A drawing with more than 20,000 things makes the lowest that shows a part of the paper. That names nobody as having changed anything.
 What is hidden is never made a part of it, because the paper has no eye. What lies over something hidden stays too, for otherwise it would
-lie under that once it shows again. So with something hidden a drawing can have up to twice as many. If there is still too much then, nothing more
-is drawn, and the status line says to show or delete what is hidden.
+lie under that once it shows again. So with something hidden a drawing can have up to twice as many, or twice the memory. What
+would go beyond that is refused as a whole, whether a stroke, a long text, or an Undo, and the status line says to show or delete what is
+hidden. A text that finds no room stays in hand. In a session the host decides before anything is in the log, so whatever somebody saw there
+stays, and a guest whose text came too late has it in hand again.
 
 `guskit/rows.rs` says which lines the list has, and `guskit/layers.rs` draws the panel. The graphics card has the pictures of 64 rows on one
 surface. A frame spends at most about 3 ms on making new ones, and none while a hand draws. They show slime, lava, and [textures of one's own](guskit-own-textures.md) at rest.

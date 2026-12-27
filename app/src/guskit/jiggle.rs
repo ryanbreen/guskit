@@ -8,7 +8,7 @@
 //! none, nothing here has a time at which it is due.
 //!
 //! All of it happens on a part of the drawing round the view (`Scope`), by the texels that the view shows it by.
-use super::{bend::Bend, canvas::{materials::{self, Bubble, LAVA}, textures::Paint, Canvas}, cursors::overlap, lattice::{Field, Grid, Lattice, Stir, Stuff, STEP}, libgfx, living::{Fills, Kind, Living}, piece::{Paper, Piece}, relief::Relief, screen::moving_parts, shapes, union, view::View, Clip, Color, Drawing, Point, Surface};
+use super::{bend::{Bend, COPIES}, canvas::{brew, materials::{self, Bubble, LAVA}, textures::Paint, Canvas}, cursors::overlap, lattice::{Field, Grid, Lattice, Stir, Stuff, STEP}, libgfx, living::{Fills, Kind, Living}, piece::{Paper, Piece}, relief::Relief, screen::moving_parts, shapes, union, view::View, Clip, Color, Drawing, Point, Surface};
 use libcollab::wire::Area;
 use std::time::{Duration, Instant};
 
@@ -369,6 +369,9 @@ impl Jiggle {
             })?;
             let parts: Vec<_> = piece.parts.iter().map(|r| (Clip::new(r.x - area.x, r.y - area.y, r.w, r.h), (r.x, r.y))).collect();
             sprite.batch(|fb| libgfx::blit::blit_parts(fb, lit, &parts, 1));
+            // A texture that somebody made can have sharp stripes, and without bubbles there is time for twice as many copies.
+            let plain = bubbles.iter().flat_map(|(_, layers)| layers).all(|(whole, cut)| whole.is_empty() && cut.is_empty());
+            self.bend.most = if plain && brew::is_own(body.piece.material) { 2 * COPIES } else { COPIES };
             let copies: Vec<_> = self.bend.copies(&body.piece, &self.field, region).into_iter()
                 .map(|(r, (x, y))| (r, (x - area.x, y - area.y))).collect();
             bent.batch(|fb| {

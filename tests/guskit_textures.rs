@@ -15,7 +15,7 @@ extern crate alloc;
     #[path = "../app/src/guskit/scene.rs"] pub mod scene;
 }
 use here::{canvas::{brew, materials, recipe::{self, Drawn, Knob, Recipe, COLORS, KNOBS, SIDE}, textures::Paint}, files, scene::Drawing};
-use libcollab::wire::{Area, DrawOp, Look};
+use libcollab::wire::{Area, DrawOp, Look, Row};
 
 const KNOB: [Knob; KNOBS] = [Knob::Pattern, Knob::Size, Knob::Bumps, Knob::Shine, Knob::Glow, Knob::Way, Knob::Speed, Knob::Extra, Knob::Many, Knob::Squish, Knob::Sound, Knob::Deep, Knob::Seed];
 fn next(dice: &mut u64) -> u32 { *dice ^= *dice << 13; *dice ^= *dice >> 7; *dice ^= *dice << 17; (*dice >> 20) as u32 }
@@ -93,7 +93,13 @@ fn the_textures_go_along_in_the_file_and_look_the_same_elsewhere() {
         round(&mut drawing, n as u32 + 1, paint, 80 * n as i32);
         paints.push((recipe, paint));
     }
+    // One of them is hidden: it goes along with its texture, and shows again elsewhere as it was.
+    let (area, all) = (Area::new(-40, -40, 330, 80), drawing.clone());
+    let hide = |on: bool| DrawOp::Rows { gesture: 9, rows: [all.rows().nth(1).unwrap().0].into(), row: Row::Hide(on) };
+    drawing.act_alone(&hide(true));
+    assert_ne!(drawing.part(area).pixels(), all.part(area).pixels());
     let file = files::pack(&drawing, files::Look::default()).unwrap();
+    assert!(file.windows(4).any(|w| w == b"TREE"));
     let must = |file: &[u8]| file.windows(5).find(|w| &w[..4] == b"TXTR").map(|w| w[4] & 1);
     assert_eq!(must(&file), Some(1));
     let mut plain = Drawing::default();
@@ -102,10 +108,11 @@ fn the_textures_go_along_in_the_file_and_look_the_same_elsewhere() {
 
     let afar = |paint: Paint| there::canvas::textures::Paint { texture: paint.texture, color: paint.color };
     for (_, paint) in &paints { assert!(there::canvas::brew::recipe(afar(*paint)).is_none()); }
-    let opened = there::files::decode(&file).unwrap_or_else(|why| panic!("{why}")).drawing;
+    let mut opened = there::files::decode(&file).unwrap_or_else(|why| panic!("{why}")).drawing;
     assert_eq!(opened.made(), drawing.made());
-    let area = Area::new(-40, -40, 330, 80);
     assert_eq!(opened.part(area).pixels(), drawing.part(area).pixels());
+    opened.act_alone(&hide(false));
+    assert_eq!(opened.part(area).pixels(), all.part(area).pixels());
     for (recipe, paint) in &paints {
         assert_eq!(there::canvas::brew::recipe(afar(*paint)).unwrap().to_bytes(), recipe.to_bytes());
         let (one, other) = (materials::of(paint.texture, paint.color).unwrap(), there::canvas::materials::of(paint.texture, paint.color).unwrap());
@@ -127,8 +134,12 @@ fn a_changed_texture_changes_the_shapes_of_its_family_alone() {
     drawing.act_alone(&DrawOp::Fill { gesture: 0, at: (500, 500), paint: old.into() });
     round(&mut drawing, 1, old, 0);
     round(&mut drawing, 2, other, 80);
+    round(&mut drawing, 3, old, 160);
+    // Also what is hidden.
+    let hidden = drawing.rows().next().unwrap().0;
+    drawing.act_alone(&DrawOp::Rows { gesture: 4, rows: [hidden].into(), row: Row::Hide(true) });
     let edge = here::canvas::textures::edge;
-    drawing.act_alone(&DrawOp::Swap { gesture: 3, to: new.into(), edge: [edge(old), edge(new)] });
+    drawing.act_alone(&DrawOp::Swap { gesture: 5, to: new.into(), edge: [edge(old), edge(new)] });
     let key = |paint: Paint| (paint.texture, paint.color);
     assert_eq!(drawing.made(), [key(new), key(other)].into());
 }

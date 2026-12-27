@@ -70,8 +70,8 @@ A drawing has at most 20,000 things, and if there is more than one, they take at
 160 bytes there, and 8 for each of its points, 40 for each part of its letters and the bytes of that, 64 for each mark, 8
 for each point of an eraser, and 12 for each stretch that was poured. Gus Kit itself makes the lowest things a part of
 the paper before there is more, so it writes no such file, and it refuses one. Otherwise somebody who joins a session would have
-fewer things than the one who opened the file. Only a drawing with something hidden can have up to twice of both, for what lies over that
-does not become paper.
+fewer things than the one who opened the file. Only a drawing with something hidden can have up to three times of both, for what lies over that
+does not become paper. Gus Kit begins nothing new beyond twice of them, so only the end of a long stroke or text is ever there.
 
 ## The paper and the things
 

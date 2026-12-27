@@ -43,7 +43,7 @@ Each piece of the drawing that is made for the view holds a second layer beside 
 How a material looks is a function of place, color, and time (`guskit/materials.rs`). It is drawn for the screen and never
 stored: under green slime painted with black the drawing holds black, and so do a file and a session. A new built-in material is one
 entry in `BUILT` and one function, which knows nothing of the shape it fills. It draws a square tile that repeats
-without a seam, in the pictures that the 256 moments of a loop show, 60 of them a second.
+without a seam, in the pictures that the moments of a loop show, 60 of them a second.
 
 Lava has a tile of 256 by 256 pixels with a picture for each moment. Each tile on the canvas is a quarter or a half of
 the loop ahead of the one beside it, so four in a row differ. Slime's tile is 512 pixels wide and high, and each column
@@ -67,11 +67,13 @@ there is one, a frame copies its shape over the skin, and none of them repeat.
   holes. So a frame costs about the same however the lava is cut up.
 - From far off, bubbles are too many to copy each, and a tile shows as a few pixels. A frame then draws one tile with its
   bubbles, makes it as small as it shows, and lays that side by side. So lava and slime move at every zoom.
-- Only the parts of the window where something moves are drawn again.
+- Only the parts of the window where something moves are drawn again, 30 times a second while nobody touches it: only what somebody pulls,
+  moves, or resizes shows all 60 moments. With the list of textures open it is 15 times a second, and never more often than
+  something looks different.
 - In a thing that somebody moves or resizes the pattern flows as a thick liquid does ([Slime and lava in a thing](guskit-select.md#slime-and-lava-in-a-thing)).
 - A drawing where nothing moves has no timer, no layer, and no tile. The panel shows a texture still; in the
-  open popover lava and slime move.
-- While the window is minimized, or nothing of it shows on the screen, nothing is drawn. Gus Kit asks four times a
+  open list lava, slime, and the textures that people made move.
+- While another window is in front, nothing moves. While the window is minimized, or nothing of it shows on the screen, nothing is drawn. Gus Kit asks four times a
   second whether that is so (`Window::hidden`), and only while something moves.
 - At most 24 combinations of material and color move at once. An area of one more shows its plain color.
 

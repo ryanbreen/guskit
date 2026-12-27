@@ -36,6 +36,8 @@ impl Line {
         let kind = if thing.is_group() { Kind::Group } else { Kind::Thing };
         Self { key: (id, false), kind, at, many: 1, level, inner: false, open: false, thing: Some(thing.clone()), made: thing.note().made.clone(), last: thing.note().changed.last().cloned() }
     }
+    /// Whoever changed it last, if that is somebody else than who made it: one badge is enough for one person.
+    pub fn other(&self) -> Option<&Who> { self.last.as_ref().filter(|last| self.made.as_ref().is_none_or(|made| made.name != last.name)) }
     pub fn hidden(&self) -> bool { self.thing.as_ref().is_some_and(|thing| thing.note().hidden) }
     pub fn locked(&self) -> bool { self.thing.as_ref().is_some_and(|thing| thing.note().locked) }
     /// Whether it opens.
@@ -65,12 +67,14 @@ impl Line {
             Kind::Thing => self.thing.iter().cloned().collect(),
             Kind::Run => drawing.rows_from(self.at).filter(|(_, thing)| drawing.lists(thing)).take(self.many.min(most)).map(|(_, thing)| thing.clone()).collect(),
             Kind::Group => {
-                let mut round = vec![self.key.0];
-                drawing.rows_from(self.at + 1).take_while(|(id, thing)| {
-                    while round.last().is_some_and(|group| thing.note().group != Some(*group)) { round.pop(); }
-                    if thing.is_group() && !round.is_empty() { round.push(*id); }
-                    !round.is_empty()
-                }).filter(|(_, thing)| !thing.is_group() && !thing.note().hidden && drawing.lists(thing)).take(most).map(|(_, thing)| thing.clone()).collect()
+                // Each group round a row, and whether what is in it shows. The line's own one says by its eye that it does not.
+                let mut round = vec![(self.key.0, true)];
+                drawing.rows_from(self.at + 1).map_while(|(id, thing)| {
+                    while round.last().is_some_and(|(group, _)| thing.note().group != Some(*group)) { round.pop(); }
+                    let shows = round.last()?.1 && !thing.note().hidden;
+                    if thing.is_group() { round.push((id, shows)); }
+                    Some((shows, thing))
+                }).filter(|(shows, thing)| *shows && !thing.is_group() && drawing.lists(thing)).take(most).map(|(_, thing)| thing.clone()).collect()
             }
         }
     }
@@ -188,7 +192,7 @@ pub fn ops(rows: &[Id], row: Row) -> Vec<DrawOp> {
     let parts = rows.chunks(MAX_ROWS);
     match row {
         // The first of them come to lie next to the place, and the others beyond them.
-        Row::Lay(Place::Over(_)) | Row::Hide(_) | Row::Lock(_) | Row::Remove | Row::Name(_) => parts.map(|part| op(part, row.clone())).collect(),
+        Row::Lay(Place::Over(_)) | Row::Hide(_) | Row::Lock(_) | Row::Remove | Row::Name(_) | Row::Move(_) => parts.map(|part| op(part, row.clone())).collect(),
         Row::Lay(_) => parts.rev().map(|part| op(part, row.clone())).collect(),
         Row::Group(_) => {
             let under = Row::Lay(Place::Under(rows[MAX_ROWS - 1]));
@@ -203,6 +207,21 @@ mod tests {
 
     fn stroke(paint: Paint) -> DrawOp { collab::stroke(1, 5, Style::Outline, paint, &[(0, 0), (30, 10)]).remove(0) }
     fn shape(tool: usize, paint: Paint, to: (i32, i32)) -> DrawOp { collab::stroke(tool, 5, Style::Filled, paint, &[(0, 0), to]).remove(0) }
+    #[test]
+    fn a_groups_picture_leaves_out_what_a_hidden_one_in_it_has() {
+        let mut drawing = Drawing::default();
+        for x in [30, 40, 50] { drawing.act_alone(&shape(3, Paint { texture: 0, color: [220, 20, 20] }, (x, 20))); }
+        let own = |local| Id { peer: libcollab::wire::BEFORE, local };
+        let mut to = |rows: &[Id], row: Row| for op in ops(rows, row) { drawing.act_alone(&op); };
+        to(&[own(3), own(2)], Row::Group([][..].into()));
+        to(&[own(4), own(1)], Row::Group([][..].into()));
+        to(&[own(4)], Row::Hide(true));
+        let made = |drawing: &Drawing, i: usize| lines(drawing, &[(own(5), false)].into())[i].things(drawing, 9).len();
+        assert_eq!([made(&drawing, 0), made(&drawing, 1)], [1, 2]);
+        // Its own eye says that it does not show.
+        for op in ops(&[own(5)], Row::Hide(true)) { drawing.act_alone(&op); }
+        assert_eq!([made(&drawing, 0), made(&drawing, 1)], [1, 2]);
+    }
     fn who(name: &str, time: u32) -> Option<Who> { Some(Who { name: name.into(), time }) }
     fn told(drawing: &Drawing, open: &BTreeSet<Key>) -> Vec<(String, usize)> { lines(drawing, open).iter().map(|line| (line.title(), line.level + usize::from(line.inner))).collect() }
 

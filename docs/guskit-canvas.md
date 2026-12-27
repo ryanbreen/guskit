@@ -137,7 +137,7 @@ that the window scrolls over. Each pair is the median and the 99th percentile.
 | Memory of the program with nothing drawn, and with 5,000 strokes | 9.4 MB, 27 MB | 4.9 MB, 9.2 MB |
 | The same with 5,000 strokes spread over 100,000 pixels | | 7.2 MB |
 
-Lava shows a new picture 60 times a second at every one of those zooms. A moving view shows one every 8 ms in the median, and over
+Lava shows a new picture 30 times a second at every one of those zooms, and 60 times while somebody pulls at it. A moving view shows one every 8 ms in the median, and over
 5,000 strokes at 25% one of a hundred frames comes later than the screen's 60 a second. The surfaces on the graphics card
 take 34 to 110 MB of the 192 MB that a program may have.
 

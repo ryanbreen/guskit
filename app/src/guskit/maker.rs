@@ -392,7 +392,7 @@ impl Maker {
 
     /// Let the blob go on to `now`.
     pub fn feel(&mut self, now: Instant) {
-        self.jiggle.beat = self.living.wake(now);
+        self.jiggle.beat = self.living.beat(now);
         if let Some((since, by)) = self.tug {
             let part = now.saturating_duration_since(since).as_secs_f32() / TUG.as_secs_f32();
             if part < 1.0 && self.hand.is_none() { let far = |v: i32| (v as f32 * part) as i32; self.jiggle.held = Some(((0, 0), (far(by.0), far(by.1)))); } else { self.tug = None; }

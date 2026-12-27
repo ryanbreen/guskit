@@ -71,8 +71,12 @@ none can stop Gus Kit, hold up the screen, or be loud, and every place of every 
 
 **The same everywhere.** A recipe is drawn by `guskit/brew.rs` with whole numbers and the four operations on fractions, which every
 computer rounds alike. It makes a tile of 256 by 256 pixels in 64 pictures, which the screen shows as it does those of slime and
-lava ([What moves](guskit-textures.md#what-moves)): the same blocks, the same copies on the GPU, and the same limit on memory. Slime
-and lava themselves are as they were, to the pixel.
+lava ([What moves](guskit-textures.md#what-moves)): the same blocks, and the same copies on the GPU. Slime and lava themselves are as
+they were, to the pixel.
+
+**Many at once.** A whole loop of one takes 16 MiB on the graphics card. Up to three in a drawing keep all of theirs, up to six every second
+picture, and with more each keeps every fourth, which leaves room for a pull. While the maker is open, the drawing behind it
+stands still and leaves its room to the blob.
 
 **Nothing flashes.** Glow and gloss go round once in about four seconds. The finer a pattern is, the slower it flows, so that
 no place on it turns from one color to the other and back more than about once in a second. `tests/guskit_textures.rs` goes
@@ -97,11 +101,24 @@ A session sends a recipe once, before the first message that paints with it (`Dr
 
 ## Measured
 
-In a guest on ARM64 in QEMU, in a window of 1724 by 999 pixels, for four seconds each, in turns:
+In a guest on ARM64 in QEMU, in a window of 1724 by 999 pixels, for four seconds each, in turns, on a Mac that was busy with other
+work. Work is the time that a frame takes in the median.
 
 | | Slime | Textures that people made |
 |---|---|---|
-| All of the canvas, which nobody touches | 60 frames a second, 7.1 to 7.9 ms of work in each | 60, with 3.2 to 7.7 ms |
-| The same while somebody pulls at it | 32 to 34 | 35 to 55 |
-| Twelve circles, each in another color or texture | 23 to 24 | 47 |
-| The same while somebody pulls at one | 45 to 46 | 43 to 44 |
+| All of the canvas, which nobody touches | 30 frames a second, 4.2 to 6.7 ms of work in each | 30, with 2.4 to 5.9 ms; 17 for those that look different only so often |
+| The same while somebody pulls at it | 34 to 56, 17 to 26 ms | 45 to 61, 14 to 20 ms |
+| Twelve circles, each in another color or texture | 28 to 30, 14 to 21 ms | 30, 3.4 to 5.3 ms |
+| The same while somebody pulls at one | 48 to 58, 12 to 16 ms | 56 to 60, 10 to 15 ms |
+
+What a drawing that nobody touches costs the Mac, as parts of one of its processors, for all of QEMU. Before is with 60 frames a
+second for everything that moves:
+
+| | Before | Now |
+|---|---|---|
+| No Gus Kit | | 3% to 5% |
+| Lava and two shapes of slime | 28% to 45% | 18% to 29% |
+| Twelve circles of slime | 83% to 110% | 50% to 66% |
+| Twelve circles of textures that people made | 58% to 68% | 29% to 37% |
+| A picture that fills the canvas with ten textures that people made | 89% to 97% | 33% to 52% |
+| The same behind another window | | 5% |
