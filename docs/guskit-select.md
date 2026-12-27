@@ -112,6 +112,10 @@ And with slime and lava, in one of 1020 by 548, where before nothing flowed:
 | The same with lava | 14 ms, 21 ms | 14 ms, 29 ms |
 | After the hand let go, slime and lava | 2.3 ms and 0.9 ms | 5.4 ms and 1.0 ms |
 
+The first frame after a thing was taken in hand came late, for Gus Kit made the color picker anew for the thing's hue, open or
+not. That was 37 to 42 ms of drawing. The picker is now made when it shows, which takes 50 ms once for a hue, and in five
+drags over 5,000 strokes that first frame took less than 9 ms.
+
 ## In a session
 
 A move, a resize, another look, and a removal are one operation, `DrawOp::Change`. It names the thing and says how it is

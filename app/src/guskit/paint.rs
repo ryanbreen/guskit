@@ -237,8 +237,9 @@ pub(super) fn render(fb: &mut Surface, app: &mut App, menu: &MenuBar, font: &mut
     let accent = rgb(look.accent);
     let (strong, quiet) = (rgb(look.focused.title_text), theme.strip.text);
     // Input acknowledgments wait for this frame. Retain the hue-dependent picker
-    // on the GPU so unchanged input redraws only copy its pixels.
-    if app.palette.as_ref().is_none_or(|(hue, surface)| *hue != app.hue || surface.width() != l.palette.w as usize || surface.height() != l.palette.h as usize) {
+    // on the GPU so unchanged input redraws only copy its pixels, and make it only when it shows:
+    // a thing taken in hand brings its own hue, and the drag would wait for a picker that nobody sees.
+    if app.panel.shows(Well::Color) && app.palette.as_ref().is_none_or(|(hue, surface)| *hue != app.hue || surface.width() != l.palette.w as usize || surface.height() != l.palette.h as usize) {
         let mut palette = Surface::new(l.palette.w as usize, l.palette.h as usize, libgfx::surface::Format::BGRX)
             .map_err(|e| format!("picker surface: {e}"))?;
         palette.batch(|fb| {
