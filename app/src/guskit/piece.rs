@@ -222,12 +222,18 @@ fn surroundings(canvas: &Canvas, area: Clip, cells: &[bool], paper: Paper) -> Ve
         if new { found[n] = found[i]; }
         new
     });
+    // Of a piece that was poured on the paper itself, as all of an old picture is, the paper shows no more than the piece:
+    // what it has there, and the eyes in that.
+    let mut poured: Vec<bool> = (0..w * h).map(|i| all[i] && kind(i).0 != 0 && paper(i).0 == kind(i).0).collect();
+    spread((0..w * h).filter(|&i| poured[i]).collect(), &mut |n, _, _| {
+        let new = !poured[n] && all[n] && kind(n) == paper(n);
+        if new { poured[n] = true; }
+        new
+    });
     let (dx, dy) = ((area.x - x0) as usize, (area.y - y0) as usize);
     (0..cells.len()).map(|i| {
         let (x, y) = (i % area.w as usize, i / area.w as usize);
         let i = (y + dy) * w + x + dx;
-        // The piece itself can have been poured on the paper.
-        let own = is_paper.then(|| paper(i)).filter(|(material, ..)| *material == 0 || kind(i).0 != *material);
-        own.or(found[i]).unwrap_or(white)
+        (is_paper && !poured[i]).then(|| paper(i)).or(found[i]).unwrap_or(white)
     }).collect()
 }

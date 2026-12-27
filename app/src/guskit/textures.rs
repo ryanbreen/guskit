@@ -285,16 +285,16 @@ impl Star {
         }
     }
 }
-/// The stars that touch an area, which is from the first of two places to before the other.
-fn stars((x0, y0): (i32, i32), (x1, y1): (i32, i32)) -> impl Iterator<Item = Star> {
-    (0..STARS.len()).flat_map(move |kind| {
+/// The stars of some kinds that touch an area, which is from the first of two places to before the other.
+fn stars(kinds: Range<usize>, (x0, y0): (i32, i32), (x1, y1): (i32, i32)) -> impl Iterator<Item = Star> {
+    kinds.flat_map(move |kind| {
         let side = STARS[kind].0;
         (y0.div_euclid(side)..=(y1 - 1).div_euclid(side)).flat_map(move |j| (x0.div_euclid(side)..=(x1 - 1).div_euclid(side)).filter_map(move |i| Star::new(kind, i, j)))
     })
 }
 /// The pixels of an area on which there is a star.
 pub fn starlit(from: (i32, i32), to: (i32, i32)) -> Vec<(i32, i32)> {
-    let mut all: Vec<(i32, i32)> = stars(from, to).flat_map(|star| {
+    let mut all: Vec<(i32, i32)> = stars(0..STARS.len(), from, to).flat_map(|star| {
         let (less, more) = star.reach();
         (-less..=more).flat_map(move |dy| (-less..=more).map(move |dx| (dx, dy))).filter(|(dx, dy)| star.at(*dx, *dy) > 0).map(|(dx, dy)| (star.at.0 + dx, star.at.1 + dy)).collect::<Vec<_>>()
     }).filter(|(x, y)| (from.0..to.0).contains(x) && (from.1..to.1).contains(y)).collect();
@@ -304,12 +304,17 @@ pub fn starlit(from: (i32, i32), to: (i32, i32)) -> Vec<(i32, i32)> {
 }
 /// The mean color of a square of the night, 2 to the power of `far` pixels a side with the first one at `(x, y)`: a color
 /// with stars on it, which have so much of their light, of `FULL`.
+///
+/// A kind whose own squares are smaller than this one is left out: one of its stars is less than half a step of a color here,
+/// and so are all of them together. So at most four stars of a kind are looked for, however far off that is.
 pub fn night((x, y): (i32, i32), far: u8, c: Color, light: i32) -> Color {
     let side = 1 << far;
+    let large = STARS.iter().position(|(apart, _)| *apart >= side).unwrap_or(STARS.len());
+    if large == STARS.len() { return c; }
     // On a light color white stars would not show.
     let dark = (luma(c) > 176).then(|| shadow(c, 200));
     let mut more = [0i32; 3];
-    for star in stars((x, y), (x.saturating_add(side), y.saturating_add(side))) {
+    for star in stars(large..STARS.len(), (x, y), (x.saturating_add(side), y.saturating_add(side))) {
         let ((less, reach), (sx, sy)) = (star.reach(), star.at);
         let along = |from: i32, at: i32| from.max(at - less)..(from + side).min(at + reach + 1);
         let lit: i32 = along(y, sy).map(|j| along(x, sx).map(|i| star.at(i - sx, j - sy)).sum::<i32>()).sum::<i32>() * light / FULL;

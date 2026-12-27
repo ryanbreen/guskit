@@ -450,6 +450,28 @@ mod tests {
             assert_eq!(seen, 91 * 81);
         }
     }
+    /// A creature that was poured on the paper with its eyes, as in an old picture, takes them along and leaves none behind. A hole
+    /// in one that lies on the paper shows the paper, and still does when the creature is gone.
+    #[test]
+    fn a_pulled_creature_leaves_no_eyes_behind() {
+        use super::super::canvas::shape::{Shape, Style};
+        let disc = |canvas: &mut Canvas, at: Point, r: i32, paint: Paint| canvas.shape(&Shape::new(4, Style::Filled, 1, &[at, (at.0 + r, at.1)]), paint);
+        let mut bare = Canvas::new(300, 200);
+        disc(&mut bare, (60, 60), 300, Paint::plain([120, 170, 250]));
+        for x in [135, 165] { disc(&mut bare, (x, 90), 6, Paint::plain([120, 170, 249])); }
+        let mut canvas = bare.clone();
+        disc(&mut canvas, (150, 100), 50, SLIME);
+        for x in [135, 165] { disc(&mut canvas, (x, 90), 6, Paint::plain([10, 10, 10])); }
+        let mut holes = canvas.clone();
+        for x in [135, 165] { disc(&mut holes, (x, 90), 6, Paint::plain([120, 170, 249])); }
+        let part = |of: &Canvas, r: Clip| { let mut part = Canvas::new(r.w as usize, r.h as usize); part.copy(of, (-r.x, -r.y), &(0..r.w, 0..r.h)); part };
+        for (canvas, paper, holes) in [(&canvas, &canvas, false), (&holes, &bare, true)] {
+            let piece = Piece::at(canvas, (150, 120), &|r| part(paper, r)).unwrap();
+            assert_eq!(piece.count(Clip::new(135, 90, 1, 1)), 1);
+            let shows = |x: i32, y: i32| piece.under.iter().find(|(_, parts)| parts.iter().any(|r| (r.x..r.x + r.w).contains(&x) && (r.y..r.y + r.h).contains(&y))).unwrap().0;
+            assert_eq!([shows(150, 120), shows(135, 90)], [(0, [120, 170, 250], (0, 0)), (0, [120, 170, 250 - u8::from(holes)], (0, 0))]);
+        }
+    }
     /// Let everything go on by `ms`, and return the time then.
     fn go(jiggle: &mut Jiggle, canvas: &Canvas, now: Instant, ms: u64, pulls: &[Pull]) -> Instant {
         let now = now + Duration::from_millis(ms);

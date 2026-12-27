@@ -317,6 +317,18 @@ fn the_paper_fills_what_lies_between_and_comes_back() {
         }
     }
 }
+/// The small picture of a night with marks very far apart is made as fast as any other: unsaved work waits for it, too.
+#[test]
+fn a_night_with_marks_far_apart_has_a_small_picture_soon() {
+    let night = Paint { texture: canvas::textures::NIGHT, color: [5, 6, 14] };
+    for far in [(1_000_000, 1_000_000), (2_000_000, 0), (16_000_000, 16_000_000)] {
+        let d = drawing([ops::fill((0, 0), night), ops::stroke(9, RED, &[(0, 0)]), ops::stroke(9, RED, &[far])]);
+        let begun = Instant::now();
+        let (pixels, _) = files::glimpse(&encode(&d)[..]).unwrap();
+        assert!(begun.elapsed() < Duration::from_secs(2), "{:?} for {far:?}", begun.elapsed());
+        assert!(pixels.chunks_exact(3).filter(|p| **p == night.color).count() * 4 > pixels.len(), "{far:?}");
+    }
+}
 
 /// Where a chunk of that name begins, with the four bytes of its length, and where it ends.
 fn chunk(png: &[u8], name: &[u8; 4]) -> Option<std::ops::Range<usize>> {

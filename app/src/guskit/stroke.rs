@@ -54,7 +54,31 @@ impl Stroke<'_> {
     }
 }
 /// A paint as it shows by the texels of a level, and by how much finer its pattern is than they are. From farther off than
-/// one level a texel has the mean of a still texture.
+/// one level a texel has the mean of a still texture, but a night has its stars from there, too.
 pub fn far_off(paint: Paint, level: u8) -> (Paint, u8) {
-    if level == 0 || paint.is_plain() || paint.material() != 0 { (paint, 0) } else if level == 1 { (paint, 1) } else { (Paint::plain(paint.mean()), 0) }
+    if level == 0 || paint.is_plain() || paint.material() != 0 { (paint, 0) } else if level == 1 || paint.goes_far() { (paint, level) } else { (Paint::plain(paint.mean()), 0) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{*, super::{canvas::textures::NIGHT, scene::tiles}};
+    use libcollab::wire::Area;
+
+    /// What is being drawn with a night, or erased on one, has the stars at each zoom that the drawing has once it is done.
+    #[test]
+    fn a_night_in_hand_has_the_stars_that_it_has_when_it_is_drawn() {
+        let night = Paint { texture: NIGHT, color: [5, 6, 14] };
+        for level in 0..=tiles::LEVELS {
+            let (paint, far) = far_off(night, level);
+            let area = Area::new(-300, 40, 400, 300);
+            let drawn = tiles::paper(night.into(), area, level);
+            let mut stars = 0;
+            for y in 0..area.h { for x in 0..area.w {
+                let (a, b) = (paint.from_afar((area.x + x) << far, (area.y + y) << far, far), drawn.color(x as usize, y as usize));
+                assert!(a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 1), "{a:?} and then {b:?} at {x}, {y} of level {level}");
+                stars += i32::from(b[1] > 40);
+            } }
+            assert!(stars > 10, "{stars} at level {level}");
+        }
+    }
 }

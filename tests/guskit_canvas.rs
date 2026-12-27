@@ -252,6 +252,17 @@ fn a_night_from_far_off_is_the_mean_of_its_pixels() {
         } }
         assert!((10..6_000).contains(&bright), "{bright} from {far}");
     }
+    // So do a few from farther off, and from anywhere it takes no longer.
+    for far in 4..31u8 {
+        for (x, y) in [(0, 0), (-1, 2), (3, -2), (-4, -1)].map(|(x, y): (i32, i32)| (x.wrapping_shl(far.into()), y.wrapping_shl(far.into()))) {
+            let seen = night.from_afar(x, y, far);
+            if far > 9 { assert_eq!(seen, night.color); continue; }
+            let side = 1i64 << far;
+            let mut sum = [0i64; 3];
+            for j in 0..side as i32 { for i in 0..side as i32 { for (all, one) in sum.iter_mut().zip(night.fill(x + i, y + j)) { *all += i64::from(one); } } }
+            for (all, one) in sum.into_iter().zip(seen) { assert!((all / (side * side) - i64::from(one)).abs() <= 1, "{seen:?} at {x}, {y} from {far}"); }
+        }
+    }
 }
 
 /// Without a hue slime is green, and a green one is greener than it was painted. Any other color stays that color, and the

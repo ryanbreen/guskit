@@ -62,21 +62,16 @@ pub fn night(e: &mut Easel) {
     // The nearer to the horizon, the less of their light comes through.
     let ((middle, foot), (across, up)) = GLOW;
     let above = |at: Spot| at.1 < ridge(HILLS[0], at.0).min(ridge(HILLS[1], at.0));
-    e.stars(((middle - across, foot - up - 65), (middle + across, foot)), |at| {
-        let far = away(at, GLOW);
-        // The faint band goes on a little above the light.
-        ((far < 1000 || at.0 < 600) && above(at)).then(|| (sky(at), (90 + 166 * far / 1000).min(256)))
-    });
+    // The faint band goes on a little above the light.
+    e.stars(((middle - across, foot - up - 65), (middle + across, foot)), |at| if above(at) { (90 + 166 * away(at, GLOW) / 1000).min(256) } else { 0 });
     for (at, size, tint) in [((84, 84), 20, 0xDCE6FF), ((610, 42), 14, 0xFFF3DC), ((934, 400), 17, 0xD2E0FF), ((56, 330), 12, 0xFFE2C4), ((476, 452), 11, 0xE6ECFF), ((884, 48), 12, 0xFFF0E0)] { shining(e, at, size, tint); }
     shooting_star(e);
     saturn(e);
     half(e, LAND, 0.0, |away| faded(HILLS[1].2, away));
     for line in HILLS { hills(e, line); }
     e.stars(((middle - across, HILLS[0].0 - 20), (middle + across, LAND.0.1 + LAND.1.1)), |at| {
-        let far = away((at.0, at.1.max(foot)), LAND);
-        // Which of the lines is there.
-        let color = HILLS.iter().rev().find(|line| at.1 >= ridge(**line, at.0))?.2;
-        (far < 1000).then(|| (faded(color, far), (far - 400).max(0) * 256 / 600))
+        if above(at) { return 0; }
+        ((away((at.0, at.1.max(foot)), LAND) - 400) * 256 / 600).clamp(0, 256)
     });
     e.press();
 }
@@ -304,5 +299,15 @@ mod tests {
         drawing.act_alone(&DrawOp::Fill { gesture: 0, at: (-90_000, 7), paint: Paint::plain([240, 190, 210]).into() });
         assert!(drawing.base() == Paint::plain([240, 190, 210]) && drawing.part(saturn).same(&was));
         assert_eq!(drawing.part(Area::new(100, 60, 1, 1)).color(0, 0), [240, 190, 210]);
+        // No star of the night stays in the sky beside it.
+        let seen = drawing.part(all);
+        let mut beside = 0;
+        for y in 0..all.h { for x in 0..all.w {
+            let spot = ((all.x + x - 37) * 1000 / w, (all.y + y + 21) * 600 / h);
+            if (-230..1010).contains(&spot.0) || spot.1 > HILLS[0].0 - 2 * HILLS[0].1 || away(spot, GLOW) < 1005 { continue; }
+            assert_eq!(seen.color(x as usize, y as usize), [240, 190, 210], "{spot:?}");
+            beside += 1;
+        } }
+        assert!(beside > 100_000, "{beside}");
     }
 }

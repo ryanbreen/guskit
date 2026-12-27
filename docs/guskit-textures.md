@@ -31,7 +31,8 @@ goes up by one, and with it the version of the session protocol in `host.rs`, fo
 From far off a pixel shows a square of the drawing. Most patterns are then one color, the mean of them. The night sky
 (`textures::night`) has in each pixel the mean of that very square, so its larger stars show at every zoom, and a picture with
 the same stars meets it without an edge. There are four kinds of stars. For each kind a hash of a square's place says whether
-there is a star in it, where, and how bright, so a pixel asks for one square of each kind.
+there is a star in it, where, and how bright, so a pixel asks for one square of each kind, and from far off for four at most.
+Where a pixel shows more than a kind's square, the stars of that kind are too faint to see, and nothing asks for them.
 
 ## What moves
 
