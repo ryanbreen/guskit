@@ -202,6 +202,8 @@ impl Drawing {
             Layer::Colors { to, .. } => { picture = Some(to); Some((spot, None)) }
         });
         let owner = owner.and_then(|(spot, ink)| Some((spot, ink?)));
+        // One that is locked stays as it is.
+        if owner.is_some_and(|(spot, _)| self.scene.chunks[spot.0].things[spot.1].2.note.fast) { return; }
         let (seen, anchor) = match owner {
             Some((_, (now, anchor))) if now.material() == 0 => ((now, 0), anchor),
             _ => {
@@ -273,6 +275,7 @@ impl Drawing {
         // The numbers count from the topmost thing down, and no change here moves one.
         for (n, &spot) in owners.iter().enumerate() {
             let thing = self.scene.chunks[spot.0].things[spot.1].2.clone();
+            if thing.note.fast { continue; }
             let mine = |p: Point| whose.get(p) == Some(n as u32 + 1) && filled(p);
             if pixels(thing.bounds()) > exact() { self.pour_on(spot, &whose.rows(|i| whose.cells[i] == n as u32 + 1), paint); continue; }
             let new = thing.poured(paint, &self.covered(spot, thing.bounds()), mine);
@@ -325,7 +328,7 @@ impl Drawing {
     }
     /// Pour rows of the paper, in an area, inside the smallest shape that goes round all of them. Returns whether one does.
     fn pour_closed(&mut self, rows: &[Row], part: Area, paint: Paint) -> bool {
-        let mut round: Vec<_> = self.scene.each(part).filter(|(_, (_, area, thing))| thing.is_closed() && area.shared(part) == part).map(|(spot, (_, area, thing))| (pixels(*area), spot, thing)).collect();
+        let mut round: Vec<_> = self.scene.each_free(part).filter(|(_, (_, area, thing))| thing.is_closed() && area.shared(part) == part).map(|(spot, (_, area, thing))| (pixels(*area), spot, thing)).collect();
         round.sort_by_key(|(size, spot, _)| (*size, std::cmp::Reverse(*spot)));
         let round = round.into_iter().find(|(.., thing)| thing.path((0, 0)).is_some_and(|path| without(rows, &path.inside(&within(part))).is_empty()));
         let Some((_, spot, thing)) = round else { return false };
@@ -335,6 +338,7 @@ impl Drawing {
     }
     /// Pour rows that show a thing.
     fn pour_on(&mut self, spot: Spot, rows: &[Row], paint: Paint) {
+        if self.scene.chunks[spot.0].things[spot.1].2.note.fast { return; }
         let new = self.scene.chunks[spot.0].things[spot.1].2.poured_on(paint, |area| self.over(spot, area), rows);
         self.scene.set(spot, new);
     }
@@ -351,7 +355,7 @@ impl Drawing {
     /// The smallest thing that goes round all of these rows by itself.
     fn round(&self, rows: &[Row], part: Area) -> Option<(Spot, Cells)> {
         let around = part.wider(1);
-        let mut found: Vec<_> = self.scene.each(part).filter(|(_, (_, area, thing))| area.shared(around) == around && !thing.is_dot() && pixels(*area) <= exact())
+        let mut found: Vec<_> = self.scene.each_free(part).filter(|(_, (_, area, thing))| area.shared(around) == around && !thing.is_dot() && pixels(*area) <= exact())
             .map(|(spot, (_, area, thing))| (pixels(*area), spot, thing)).collect();
         found.sort_by_key(|(size, spot, _)| (*size, std::cmp::Reverse(*spot)));
         found.into_iter().find_map(|(_, spot, thing)| {
@@ -380,8 +384,11 @@ impl Drawing {
         if let Some(older) = older {
             let line = grid.rows(|i| cells.solid[i]);
             let crosses = self.scene.each(grid.area).any(|(s, (_, _, thing))| s >= older && s < spot && thing.layers(&within(grid.area)).iter().any(|layer| layer.meets(&line)));
-            if crosses && bare { return false; }
-            if !crosses { self.scene.lower(spot, older); place = older; }
+            // A pour takes nothing out of its group.
+            let group = |spot: Spot| self.scene.chunks[spot.0].things[spot.1].2.note.group;
+            let goes = !crosses && group(spot) == group(older);
+            if !goes && bare { return false; }
+            if goes { self.scene.lower(spot, older); place = older; }
         }
         let covered = self.covered(place, grid.area);
         let mut state = vec![Cell::Out; here.len()];
@@ -436,7 +443,7 @@ impl Drawing {
             let mut bare = Grid::new(part, false);
             for p in islands { if let Some(i) = bare.at(p) { bare.cells[i] = true; } }
             // The largest first, for what lies in it goes with it.
-            let mut round: Vec<_> = self.scene.each(part).filter(|(_, (_, area, thing))| area.w > 2 && area.h > 2 && !thing.is_dot() && pixels(*area) <= exact()).map(|(_, (id, area, _))| (pixels(*area), *id)).collect();
+            let mut round: Vec<_> = self.scene.each_free(part).filter(|(_, (_, area, thing))| area.w > 2 && area.h > 2 && !thing.is_dot() && pixels(*area) <= exact()).map(|(_, (id, area, _))| (pixels(*area), *id)).collect();
             round.sort_by_key(|(size, id)| (std::cmp::Reverse(*size), *id));
             for (_, id) in round {
                 let Some(spot) = self.scene.find(id) else { continue };

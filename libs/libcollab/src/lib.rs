@@ -34,6 +34,7 @@ impl Live {
             return gone;
         }
         let at = log.len() - 1;
+        if let wire::DrawOp::Sign { .. } = op { self.at.push(at); return Default::default(); }
         if let Some(key) = gesture_key(&log[at]).filter(|key| hand.last().is_none_or(|(last, _)| last != key)) { hand.push((key, at)); }
         self.at.push(at);
         Default::default()

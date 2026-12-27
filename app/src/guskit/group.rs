@@ -3,7 +3,7 @@
 //! While Gus Kit runs, the other members can open the user's own drawings, over one line to each (`lines`). A drawing's
 //! session begins with the first who opens it. A click in the `sidebar` goes to a drawing's tab, or opens another's in a new
 //! one. Everybody hears which drawing the others look at, and the sidebar has their avatars on it.
-use super::{collab::{Core, Session}, cursors::{color_at, Cursors}, door::Door, joining::Joining, lines::Lines, members::{self, Asker, Member, Said}, restore::Load, settings, sidebar::{Face, Item, Place, Row, Sidebar}, tabs::Visit,
+use super::{collab::{Core, Session}, cursors::{color_at, Cursors}, door::Door, joining::Joining, layers, lines::Lines, members::{self, Asker, Member, Said}, restore::Load, settings, sidebar::{Face, Item, Place, Row, Sidebar}, tabs::Visit,
     App, Clip, Event, Handled, InputState, Layout, MenuBar, Panel, Rect, Theme};
 use libbreenix::{io::{poll_events::POLLIN, PollFd}, types::Fd};
 use libcollab::{endpoint::COLLAB_PORT, host::VERSION, wire::{Id, Looks, Open, BEFORE, MAX_NAME, MAX_OPEN}};
@@ -51,10 +51,14 @@ impl Group {
         names.dedup();
         names.into_iter().enumerate().map(|(i, name)| (name, color_at(i))).collect()
     }
-    /// The layout of a client of that size, with the sidebar if it is wanted and leaves the image enough room.
-    pub fn layout(group: Option<&Self>, scale: u32, width: u32, height: u32) -> Layout {
-        let with = |people| Layout::with_people(scale, Theme::active(), people, width, height);
-        group.filter(|g| g.shown).map(|_| with(Theme::active().sidebar.width)).filter(|l| l.view.w >= ROOM * l.scale).unwrap_or_else(|| with(0))
+
+    /// The layout of a client of that size, with the layers and the sidebar, as far as they are wanted and leave the image
+    /// enough room. The layers go before the sidebar.
+    pub fn layout(group: Option<&Self>, layers: bool, scale: u32, width: u32, height: u32) -> Layout {
+        let people = group.filter(|g| g.shown).map_or(0, |_| Theme::active().sidebar.width);
+        let sides = [(people, layers, ROOM), (0, layers, layers::ROOM), (people, false, ROOM)];
+        let with = |people, layers| Layout::with_sides(scale, Theme::active(), people, if layers { layers::WIDTH } else { 0 }, width, height);
+        sides.into_iter().filter(|side| side.0 > 0 || side.1).map(|(people, layers, room)| (with(people, layers), room)).find(|(l, room)| l.view.w >= room * l.scale).map_or_else(|| with(0, false), |(l, _)| l)
     }
     /// Who comes from an address: of members that share one, as guests of the same computer do, the one of that name.
     fn who(&self, address: [u8; 4], name: &[u8]) -> Option<usize> {
@@ -211,11 +215,13 @@ impl App {
         self.commit();
         let selected = self.select.id.and_then(|id| self.canvas().number(id));
         self.deselect();
+        let before = self.canvas().clone();
         let name = name.map_or_else(|| self.my_name(), str::to_owned);
         self.session = Some(Session::among(Core::host(&name, self.canvas().clone())));
         self.cursors = self.fresh_cursors();
         // The things have other numbers from now on.
         if let Some(local) = selected { self.select_thing(Id { peer: BEFORE, local }); }
+        self.layers.renumber(|id| before.number(id));
     }
     /// A click in the sidebar: go to that drawing's tab, or open one for it.
     pub fn go_to(&mut self, place: Place) {
@@ -694,7 +700,7 @@ pub(super) mod tests {
         for (a, b) in [(without.well, with.well), (without.popover, with.popover), (without.sv, with.sv), (without.controls(), with.controls()), (without.size_card, with.size_card), (without.view, with.view), (without.tabs, with.tabs), (without.zoom[2], with.zoom[2]), (without.client, with.client)] { assert_eq!(moved(a), b); }
         assert_eq!(with.open_popover(super::super::Well::Texture, Theme::active()).rect(), with.texture_popover);
         assert!(layout::Layout::new(1, 1400, 900).people.w == 0);
-        let narrow = |width| Group::layout(app.group.as_ref(), 1, width, 900);
+        let narrow = |width| Group::layout(app.group.as_ref(), false, 1, width, 900);
         assert!(narrow(800).people.w == 0 && narrow(1000).people.w == people && narrow(1000).view.w >= ROOM);
     }
     /// The first who joins begins the session, and the user at the drawing need not notice.

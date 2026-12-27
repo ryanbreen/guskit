@@ -132,7 +132,7 @@ impl Tiles {
     /// Returns the areas of the pieces that have texels of a new picture (`picture`) already, for it to take them over
     /// before the next step.
     pub fn show(&mut self, drawing: &Drawing, held: Vec<(Id, Thing)>, level: u8) -> Vec<Area> {
-        let mut held: Vec<(Id, Arc<Thing>)> = held.into_iter().filter(|(id, _)| drawing.scene.find(*id).is_some()).map(|(id, thing)| (id, Arc::new(thing))).collect();
+        let mut held: Vec<(Id, Arc<Thing>)> = held.into_iter().filter(|(id, _)| drawing.scene.thing(*id).is_some_and(|thing| drawing.scene.sees(thing))).map(|(id, thing)| (id, Arc::new(thing))).collect();
         held.sort_by_key(|(id, _)| drawing.scene.find(*id));
         held.dedup_by_key(|(id, _)| *id);
         if level != self.level { self.tiles.clear(); self.carried = None; self.level = level; }
@@ -361,6 +361,19 @@ impl Tiles {
         Some(Patch { area, before: lifted.now.replace(canvas.clone()), now: Some(canvas) })
     }
 }
+/// As many of some numbers, of which no two are the same, as rise from one to the next.
+fn rising(of: &[Option<usize>]) -> Vec<usize> {
+    // For each length the row of numbers with the lowest last one: that one's place, and for each place the one before it.
+    let (mut ends, mut before): (Vec<usize>, Vec<Option<usize>>) = (Vec::new(), vec![None; of.len()]);
+    for (at, n) in of.iter().enumerate().filter(|(_, n)| n.is_some()) {
+        let length = ends.partition_point(|&end| of[end] < *n);
+        before[at] = length.checked_sub(1).map(|i| ends[i]);
+        if length == ends.len() { ends.push(at); } else { ends[length] = at; }
+    }
+    let mut found: Vec<usize> = std::iter::successors(ends.last().copied(), |&at| before[at]).filter_map(|at| of[at]).collect();
+    found.reverse();
+    found
+}
 type Listed = (Id, Area, Arc<Thing>);
 impl Scene {
     /// Add the things and the areas of the paper in which the other differs, each scene with its things as they are in
@@ -374,10 +387,13 @@ impl Scene {
             add(&self.paper, &other.paper);
             add(&other.paper, &self.paper);
         }
-        let first = self.chunks.iter().zip(&other.chunks).take_while(|(a, b)| Arc::ptr_eq(a, b)).count();
-        let last = self.chunks[first..].iter().rev().zip(other.chunks[first..].iter().rev()).take_while(|(a, b)| Arc::ptr_eq(a, b)).count();
+        // Whoever looks at other people's things sees others of the same chunk.
+        let alike = self.veil == other.veil;
+        let first = self.chunks.iter().zip(&other.chunks).take_while(|(a, b)| alike && Arc::ptr_eq(a, b)).count();
+        let last = self.chunks[first..].iter().rev().zip(other.chunks[first..].iter().rev()).take_while(|(a, b)| alike && Arc::ptr_eq(a, b)).count();
         let things = |scene: &Self, held: &[(Id, Arc<Thing>)]| -> Vec<Listed> {
-            scene.chunks[first..scene.chunks.len() - last].iter().flat_map(|chunk| &chunk.things).map(|(id, area, thing)| (*id, *area, shown(held, *id, thing).clone())).collect()
+            scene.chunks[first..scene.chunks.len() - last].iter().flat_map(|chunk| &chunk.things).filter(|(_, _, thing)| !thing.is_group() && scene.sees(thing))
+                .map(|(id, area, thing)| (*id, *area, shown(held, *id, thing).clone())).collect()
         };
         let (a, b) = (things(self, held), things(other, held_there));
         // Not by its number: the same drawing has others in a new session.
@@ -386,15 +402,11 @@ impl Scene {
         let last = a[first..].iter().rev().zip(b[first..].iter().rev()).take_while(|(a, b)| is(a, b)).count();
         let (a, b) = (&a[first..a.len() - last], &b[first..b.len() - last]);
         let places: BTreeMap<Id, usize> = b.iter().enumerate().map(|(i, thing)| (thing.0, i)).collect();
+        // Those that are on both and lie in the same order there, as many as can be: any other lies over others than it did.
+        let on_both: Vec<Option<usize>> = a.iter().map(|thing| places.get(&thing.0).copied().filter(|&i| is(thing, &b[i]))).collect();
         let mut kept = vec![false; b.len()];
-        // Of those that are on both, one that comes after another that was before it lies over others than it did.
-        let mut highest = 0;
-        for thing in a {
-            match places.get(&thing.0).filter(|&&i| is(thing, &b[i]) && i >= highest) {
-                Some(&i) => { highest = i; kept[i] = true; }
-                None => changed.push(thing.2.clone()),
-            }
-        }
+        for i in rising(&on_both) { kept[i] = true; }
+        changed.extend(a.iter().zip(&on_both).filter(|(_, at)| at.is_none_or(|i| !kept[i])).map(|(thing, _)| thing.2.clone()));
         changed.extend(b.iter().zip(&kept).filter(|(_, kept)| !**kept).map(|(thing, _)| thing.2.clone()));
         true
     }

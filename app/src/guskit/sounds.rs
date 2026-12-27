@@ -7,7 +7,7 @@
 #[path = "sounds/synth.rs"]
 mod synth;
 
-use super::{jiggle::OWN, settings, App, Point, ERASER, FILL, PULL, REDO, SELECT, SIDEBAR, SOUNDS, TEXT, UNDO};
+use super::{jiggle::OWN, layers, settings, App, Point, ERASER, FILL, PULL, REDO, SELECT, SIDEBAR, SOUNDS, TEXT, UNDO};
 use libbreenix::audio::Output;
 use libcollab::wire::{Change, Id};
 use std::path::PathBuf;
@@ -185,6 +185,8 @@ impl App {
         match action {
             SOUNDS => return if let Err(why) = self.sounds.turn() { self.message = why; },
             SIDEBAR => return self.turn_sidebar(),
+            layers::LAYERS => return self.turn_layers(),
+            layers::GROUP | layers::UNGROUP => return if self.place_all() { if action == layers::GROUP { self.group_chosen(); } else { self.ungroup_chosen(); } },
             UNDO => self.sounds.play(Cue::Undo { gain: 1.0 }),
             REDO => self.sounds.play(Cue::Redo { gain: 1.0 }),
             _ => {}

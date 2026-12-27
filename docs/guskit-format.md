@@ -36,11 +36,12 @@ A part is packed when that makes it shorter. The parts are, in this order:
 | `PAPR` | yes | The paper, below. There is exactly one |
 | `BACK` | no | The background as it was before somebody drew on it, below, for the eraser. Without it a drawing looks the same, and the eraser bares the paper there |
 | `THNG` | yes | Some of the things, below. A part ends with the thing that brings it to 1 MiB or more, so a large drawing has several, and damage in one leaves the others |
+| `TREE` | see below | The groups, the names, and who made and changed each thing, [below](#the-tree). An older Gus Kit does not know it. It must be known if there is a group, a name for a layer, or something hidden or locked, for that Gus Kit would show what is hidden and lose the rest when it saves. With only people in it, the file opens there without them |
 | `ROOM` | no | Zeros, which only make the file longer ([Memory](#memory)) |
 | `DONE` | yes | 4 bytes: how many things the drawing has. It is the last part, and nothing follows it |
 
-`COPY`, `VIEW`, `TINY`, and `ROOM` can be missing, a drawing without a background has no `BACK`, and one without things has
-no `THNG`.
+`COPY`, `VIEW`, `TINY`, and `ROOM` can be missing, a drawing without a background has no `BACK`, one without things has
+no `THNG`, and one in which nobody is known and nothing has a group, a name, an eye that is shut, or a lock has no `TREE`.
 
 ## What a reader does
 
@@ -122,6 +123,32 @@ A mark begins with the box that the thing lay in at that time, and 1 byte:
 | 1, poured into what is bare of it, or 2, poured over its line | An ink, a count, and as many stretches of pixels, by rows: for each a place, by how far it lies from the one before, and a count for its length |
 
 Letters are pixels, and not a text with a font, so a drawing looks the same where the font is another.
+
+## The tree
+
+`TREE` says what [the layers](guskit-layers.md) are beside what they paint. Its bytes, which a session sends in the same way:
+
+| | |
+|---|---|
+| a count, and names | Everybody who is named: for each a count of bytes, 1 to 64, and those in UTF-8 |
+| a count, and groups | At most 2,000, the lowest first |
+| a count, and notes | The number of all things, and for each its note, in the order of `THNG` |
+
+A group is a count for how many rows of the tree lie under it, things and groups, a count for how many of those right under it are in it,
+also in others there, and its note. No group has a part of another one, and at most 16 lie in each other.
+
+A note is 1 byte, and what its bits say, in this order:
+
+| Bit | Then |
+|---|---|
+| 0, somebody made it | A person |
+| 1, somebody changed it | A count of at most 16, and as many people, whoever did last at the end |
+| 2, it has a name | A count of bytes, 1 to 64, and those in UTF-8 |
+| 3, it is hidden | |
+| 4, it is locked | |
+
+The other bits are 0. A person is a count, the place in the list of names from 0, and an int: the time in seconds since 1970, by how much later it is than the last
+time that the part has. A thing of which nobody knows who made it has no bit 0, and Gus Kit says "unknown".
 
 ## Pictures of before
 

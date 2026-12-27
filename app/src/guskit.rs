@@ -23,6 +23,8 @@ use cursors::Cursors;
 #[path = "guskit/sidebar.rs"] mod sidebar;
 #[path = "guskit/group.rs"] mod group;
 use group::Group;
+#[path = "guskit/layers.rs"] mod layers;
+use layers::Layers;
 #[path = "guskit/lines.rs"] mod lines;
 #[path = "guskit/tabs.rs"] mod tabs;
 use tabs::Tabs;
@@ -43,7 +45,7 @@ use asking::{Asking, Picks};
 use file_io::{Over, Picture};
 use keeper::Keeper;
 use versions::Seen;
-use canvas::{textures::TEXTURES, History, Point};
+use canvas::{textures::{Paint, TEXTURES}, History, Point};
 
 /// As much of a name as has room in a title.
 fn cut(name: &str, room: usize) -> &str {
@@ -301,6 +303,8 @@ struct App {
     session_dialog: Option<SessionDialog>,
     /// The people who draw together, if a file names any: what they have open, and the way there.
     group: Option<Group>,
+    /// The tree of what is on the drawing, and whose of it this user looks at.
+    layers: Layers,
 }
 impl App {
     /// A window of that size with an empty drawing.
@@ -314,18 +318,19 @@ impl App {
             sheet: None, pictures: sheet::Pictures::default(), confirm: None, panel: Panel::new(&layout), file: None, known: None,
             message: String::new(), picker: None, picking: Picking::default(), file_io: file_io::State::default(), asking: None, picked: false, seen: None, keeper: Keeper::default(), book: None, tabs: Tabs::default(), hidden: false, looked: None,
             palette: None, controls: None, living: Living::default(), progress: Progress::default(), jiggle: Jiggle::default(), slosh: slosh::Slosh::default(), sounds: Sounds::default(),
-            select: Select::default(), hands: Vec::new(), session: None, joining: None, cursors: Cursors::default(), tree_stale: true, session_dialog: None, group: None,
+            select: Select::default(), hands: Vec::new(), session: None, joining: None, cursors: Cursors::default(), tree_stale: true, session_dialog: None, group: None, layers: Layers::default(),
         }
     }
     fn resize_view(&mut self, width: u32, height: u32) {
         self.window = (width, height);
         // The picker is laid out inside the client, so a resize lays it out again. The drawing stays where it is, and
         // more or less of it shows.
-        self.layout = Group::layout(self.group.as_ref(), self.layout.scale as u32, width, height);
+        self.layout = Group::layout(self.group.as_ref(), self.layers.shown, self.layout.scale as u32, width, height);
         self.view.set_window(part_of(self.layout.view));
         self.panel.lay_out(&self.layout, Theme::active());
         self.lay_out_people();
         self.lay_out_tabs();
+        self.lay_out_layers();
         self.cursors.measure_again();
         let window = self.logical_window();
         if let Some(p) = &mut self.picker { p.set_window(window, Theme::active()); }
@@ -348,10 +353,16 @@ impl App {
     /// The drawing as the window shows it, but for what is in hand: with the text that is being written.
     fn picture(&mut self) -> Drawing {
         let paint = self.paint();
-        let Some(mut text) = self.text.take() else { return self.canvas().clone() };
-        let shown = text.on(self.canvas(), paint);
+        let Some(mut text) = self.text.take() else { return self.seen(self.canvas()).into_owned() };
+        let mut drawing = self.canvas().clone();
+        drawing.sign(self.me());
+        let shown = text.on(&drawing, paint);
         self.text = Some(text);
-        shown
+        self.seen(&shown).into_owned()
+    }
+    /// A drawing as this user looks at it now, who can have asked for some people's work alone.
+    fn seen<'a>(&self, drawing: &'a Drawing) -> std::borrow::Cow<'a, Drawing> {
+        match &self.layers.veil { Some(veil) => std::borrow::Cow::Owned(drawing.veiled(Some(veil.clone()))), None => std::borrow::Cow::Borrowed(drawing) }
     }
     /// Bring the window's picture of the drawing up to date. Returns the parts of the window that changed.
     fn show(&mut self) -> Result<Vec<Clip>, String> {
@@ -366,6 +377,7 @@ impl App {
     fn start_over(&mut self) {
         self.screen = self.screen.again();
         (self.controls, self.palette) = Default::default();
+        self.layers.drop_pictures();
         self.living.yield_room();
         self.slosh.drop_pictures();
         // Their memory is free when the work that is under way is done, and what comes after that waits for all of it.
@@ -397,7 +409,9 @@ impl App {
             if self.session.as_ref().is_none_or(|s| !s.core.model.is_waiting(sent)) { self.select.hold = None; }
         }
         let Some(id) = self.select.id else { return };
-        let Some(paint) = self.whole().thing(id).map(|thing| thing.paint()) else { return self.deselect() };
+        // What is gone, hidden, or locked by now is not in anybody's hand.
+        let paint = Some(self.seen(self.whole())).filter(|whole| whole.is_free(id)).and_then(|whole| whole.thing(id).map(|thing| thing.paint()));
+        let Some(paint) = paint else { return self.deselect() };
         if !matches!(self.select.changes(), Some((_, Change::Look(_)))) && paint != self.paint() {
             self.show_color(paint.color);
             self.texture = paint.texture;
@@ -460,12 +474,12 @@ impl App {
             self.commit();
             // What was in hand is on the drawing now, and in a session it still shows.
             self.bring_up();
-            let taken = ready.then(|| self.select.take(self.whole(), self.select.id.and_then(|id| self.shown(id)), &self.view, there)).flatten();
+            let taken = ready.then(|| self.select.take(&self.seen(self.whole()), self.select.id.and_then(|id| self.shown(id)), &self.view, there)).flatten();
             let Some((id, grip)) = taken else { return self.deselect() };
             if self.select.id != Some(id) { self.select_thing(id); }
             let Some(start) = self.shown(id).cloned() else { return };
             self.aim = at;
-            let shows = self.whole().shows(at, 0);
+            let shows = self.seen(self.whole()).shows(at, 0);
             self.select.press(id, grip, at, start, shows);
         } else if self.select.drags() && (input.mouse_down || input.mouse_released) {
             self.aim = at;
@@ -475,7 +489,7 @@ impl App {
                 self.commit();
             }
         }
-        let over = || self.select.take(self.canvas(), self.select.id.and_then(|id| self.shown(id)), &self.view, there).map(|(_, grip)| grip);
+        let over = || self.select.take(&self.seen(self.canvas()), self.select.id.and_then(|id| self.shown(id)), &self.view, there).map(|(_, grip)| grip);
         if let Some(grip) = self.select.grip().or_else(|| if ready && on { over() } else { None }) { libbui::pointer::want(grip.pointer()); }
     }
     /// A key for the selected thing; returns whether it took it.
@@ -657,7 +671,9 @@ impl App {
     }
     /// A new drawing in a tab: bare paper, and what `ops` draw on it.
     fn begin(&mut self, ops: &[DrawOp]) {
+        // Who begins with a template made what is on it, as with a paste.
         let mut drawing = Drawing::default();
+        drawing.sign(self.me());
         for op in ops { drawing.act_alone(op); }
         self.begin_with(drawing);
     }
@@ -815,7 +831,7 @@ impl App {
         self.panel.draw_controls(fb, (c.x, c.y), self.chosen(), theme);
     }
     fn draw_popover(&self, fb: &mut Surface, theme: &Theme) { self.panel.draw_popover(fb, theme); }
-    fn draw_tooltip(&self, fb: &mut Surface, theme: &Theme) { self.panel.tooltip.draw(fb, theme); }
+    fn draw_tooltip(&self, fb: &mut Surface, theme: &Theme) { self.panel.tooltip.draw(fb, theme); self.layers.tooltip.draw(fb, theme); }
     /// What a choice in the palette, or the pointer over it, changes on the screen.
     fn look(&self) -> panel::Look<Colors> {
         let colors = (self.hue, self.sat, self.val, self.selected_color, self.recent, self.texture, (self.font, self.letters));
@@ -1150,7 +1166,7 @@ impl App {
     /// The left button and the pointer over the drawing while the Pull tool is chosen.
     fn pull_at(&mut self, input: &InputState, x: i32, y: i32) {
         let on = self.point(x, y);
-        let slime = on.is_some_and(|(x, y)| self.canvas().part(Area::new(x, y, 1, 1)).materials().is_some_and(|m| m[0] != 0));
+        let slime = on.is_some_and(|(x, y)| self.seen(self.canvas()).part(Area::new(x, y, 1, 1)).materials().is_some_and(|m| m[0] != 0));
         if slime || self.jiggle.held.is_some() { libbui::pointer::want(libbui::pointer::Shape::Hand); }
         if input.mouse_pressed && self.takes_strokes() { self.jiggle.held = on.map(|at| (at, at)); }
         if !input.mouse_down { self.jiggle.held = None; }
@@ -1215,13 +1231,17 @@ impl App {
     /// Draw those on the drawing: one step of undo.
     fn put(&mut self, ops: Vec<DrawOp>) {
         if ops.is_empty() { return; }
-        self.hear_put();
+        if !matches!(ops[0], DrawOp::Rows { .. }) { self.hear_put(); }
         self.own_again();
-        if let Some(session) = &mut self.session { return session.core.submit_stroke(ops); }
+        let ops = self.with_layers(ops);
+        if let Some(session) = &mut self.session { session.core.clock(collab::seconds()); return session.core.submit_stroke(ops); }
         let mut image = self.canvas().clone();
-        for op in &ops { image.act_alone(op); }
+        image.sign(self.me());
+        let gesture = image.next_alone().local;
+        for op in &ops { image.act_alone(&op.clone().of(gesture)); }
+        if let [DrawOp::Rows { .. }, ..] = &ops[..] { if image.state() != self.canvas().state() { self.history.push(image); } }
         // A thing can have moved without a trace, as white on white, and Undo takes that back too.
-        if let [DrawOp::Change { change, .. }] = &ops[..] {
+        else if let [DrawOp::Change { change, .. }] = &ops[..] {
             self.history.push(image);
             if matches!(change, Change::Look(_)) { self.remember_color(); }
         } else { self.drew(image); }
@@ -1256,6 +1276,7 @@ impl App {
         let Some(polygon) = &mut self.polygon else {
             let ready = self.takes_strokes();
             if let Some(point) = on.filter(|_| input.mouse_pressed && ready) {
+                self.see_own();
                 self.polygon = Some(Polygon::new(point, input.time_ms, reach));
                 self.message = CORNERS.into();
             }
@@ -1312,6 +1333,7 @@ impl App {
             // A text goes on after the end of its session, and no other one begins.
             _ if !ready => {}
             _ => {
+                self.see_own();
                 // A line goes as far as the view does, and has some room also at the right of that.
                 let area = self.view.area();
                 let room = (area.x + area.w - at.0 - self.view.units(2 * text::PAD)).max(area.w / 3);
@@ -1381,6 +1403,7 @@ impl App {
         let Some(point) = self.point(x, y) else { return };
         // A fill is at its press alone, and done then.
         if self.tool == FILL { let ops = self.ops(&[point]); return self.put(ops); }
+        if self.tool != ERASER { self.see_own(); }
         (self.stroke, self.aim) = (Some(vec![point]), point);
     }
 }
@@ -1390,12 +1413,13 @@ fn menu() -> MenuBar { menu_among(false) }
 fn menu_among(members: bool) -> MenuBar {
     let mut view = vec![MenuItem::new(b"Go to Drawing", travel::GO_THERE, Shortcut::NONE), MenuItem::new(b"Show Whole Drawing", travel::SHOW_ALL, Shortcut::NONE), MenuItem::separator(),
         MenuItem::new(b"Zoom In", travel::NEARER, Shortcut::cmd(b'+')), MenuItem::new(b"Zoom Out", travel::FARTHER, Shortcut::cmd(b'-')), MenuItem::new(b"Actual Size", travel::TRUE_SIZE, Shortcut::cmd(b'0'))];
-    if members { view.extend([MenuItem::separator(), MenuItem::new(b"Sidebar", SIDEBAR, Shortcut::NONE)]); }
+    view.extend([MenuItem::separator(), MenuItem::new(b"Layers", layers::LAYERS, Shortcut::cmd(b'L'))]);
+    if members { view.push(MenuItem::new(b"Sidebar", SIDEBAR, Shortcut::NONE)); }
     let view = [Menu { label: b"View", items: view }];
     let menus = vec![
         Menu { label: b"File", items: vec![MenuItem::new(b"New", NEW, Shortcut::cmd(b'N')), MenuItem::new(b"New from Template...", FROM_TEMPLATE, Shortcut::cmd_shift(b'N')), MenuItem::new(b"Open...", OPEN, Shortcut::cmd(b'O')), MenuItem::new(b"Open Version...", OPEN_VERSION, Shortcut::cmd_shift(b'O')), MenuItem::new(b"Save", SAVE, Shortcut::cmd(b'S')), MenuItem::new(b"Save As...", SAVE_AS, Shortcut::cmd_shift(b'S')), MenuItem::new(b"Save as Template...", SAVE_AS_TEMPLATE, Shortcut::NONE), MenuItem::new(b"Export as PNG...", EXPORT, Shortcut::cmd_shift(b'E')), MenuItem::separator(), MenuItem::new(b"Close Drawing", CLOSE, Shortcut::cmd(b'W')), MenuItem::new(b"Quit", QUIT, Shortcut::cmd(b'Q'))] },
         Menu { label: b"Session", items: vec![MenuItem::new(b"Host Session...", HOST_SESSION, Shortcut::NONE), MenuItem::new(b"Join Session...", JOIN_SESSION, Shortcut::NONE)] },
-        Menu { label: b"Edit", items: vec![MenuItem::disabled(b"Undo", UNDO, Shortcut::cmd(b'Z')), MenuItem::disabled(b"Redo", REDO, Shortcut::cmd_shift(b'Z')), MenuItem::separator(), MenuItem::new(b"Sounds", SOUNDS, Shortcut::NONE)] },
+        Menu { label: b"Edit", items: vec![MenuItem::disabled(b"Undo", UNDO, Shortcut::cmd(b'Z')), MenuItem::disabled(b"Redo", REDO, Shortcut::cmd_shift(b'Z')), MenuItem::separator(), MenuItem::new(b"Group", layers::GROUP, Shortcut::cmd(b'G')), MenuItem::new(b"Ungroup", layers::UNGROUP, Shortcut::cmd_shift(b'G')), MenuItem::separator(), MenuItem::new(b"Sounds", SOUNDS, Shortcut::NONE)] },
     ];
     let mut menu = MenuBar::new(Rect::new(0, 0, 800, 0), menus.into_iter().chain(view).collect());
     menu.layout(Theme::active()); menu
@@ -1486,6 +1510,7 @@ fn publish(win: &mut Window, app: &App, menu: &MenuBar, font_size: f32) {
         children.extend(p.tree_nodes(key, Some("root"), logical).into_iter().map(scaled));
     }
     children.extend(app.people_nodes().into_iter().map(scaled));
+    children.extend(app.layer_nodes().into_iter().map(scaled));
     children.extend(app.tab_nodes().into_iter().map(scaled));
     children.extend(app.sheet_nodes());
     if let Some(dialog) = &app.session_dialog { children.extend(dialog.nodes(&app.message, app.logical_window(), l.scale)); }
@@ -1721,7 +1746,7 @@ fn deliver(app: &mut App, menu: &mut MenuBar, delivered: &breengel::Delivered, r
         Event::PointerLeave { .. } if !app.panel.down => app.pointed = app.outside(),
         _ => {}
     }
-    if let Some(handled) = group::pointer(app, menu, delivered, redraw).or_else(|| tabs::pointer(app, menu, delivered, redraw)) { return handled; }
+    if let Some(handled) = layers::key(app, menu, delivered, redraw).or_else(|| layers::pointer(app, menu, delivered, redraw)).or_else(|| group::pointer(app, menu, delivered, redraw)).or_else(|| tabs::pointer(app, menu, delivered, redraw)) { return handled; }
     let changed = match delivered.event {
         Event::Timer { id: TIP, .. } => {
             let shows = change_panel(app, redraw, |p| { p.tooltip.tick(delivered.time_ns / 1_000_000); });
@@ -1816,12 +1841,15 @@ fn main() {
     let (window_width, window_height) = dimensions::initial_window(mode.width, mode.height, scale, chrome_room());
     let home = PathBuf::from(std::ffi::OsString::from_vec(breengel::folders::home()));
     let group = Group::of(&home);
-    let layout = Group::layout(group.as_ref(), scale, window_width, window_height);
+    let layers = Layers::of(&home);
+    let layout = Group::layout(group.as_ref(), layers.shown, scale, window_width, window_height);
     let mut app = App::new(layout, (window_width, window_height));
+    app.layers = layers;
     app.stage = options.explicit_canvas.then_some((options.width as i32, options.height as i32));
     (app.sounds, app.keeper) = (Sounds::new(home.clone()), Keeper::new(home.join(versions::FOLDER)));
     app.have_group(group);
     app.lay_out_tabs();
+    app.lay_out_layers();
     // The folder is looked into now, for the sheet to have its cards from the first time on.
     app.pictures.own = shelf::Shelf::new(home.join(shelf::FOLDER));
     app.pictures.own.refresh();
@@ -1846,7 +1874,7 @@ fn main() {
     let mut redraw = true;
     let mut menu_width = 0;
     let mut checked = false;
-    let mut sidebar = false;
+    let (mut sidebar, mut layers) = (false, false);
     let mut shape = Followed::default();
     // Readable while the window has an event, from the first session on.
     let mut events = None;
@@ -1861,6 +1889,7 @@ fn main() {
         }
         if app.sounds.on != checked { checked = app.sounds.on; menu.set_checked(SOUNDS, checked); }
         if let Some(group) = app.group.as_ref().filter(|group| group.shown != sidebar) { sidebar = group.shown; menu.set_checked(SIDEBAR, sidebar); }
+        if app.layers.shown != layers { layers = app.layers.shown; menu.set_checked(layers::LAYERS, layers); }
         // Its menus stay inside the client however the window is sized.
         menu.set_area(window);
         if app.settle() | app.fill_sheet() { app.tree_stale = true; invalidate(&mut app, &mut redraw, None); }
@@ -1879,6 +1908,7 @@ fn main() {
             invalidate(&mut app, &mut redraw, Some(part));
             app.tree_stale = true;
         }
+        if app.follow_layers(now) { let part = app.layers_damage(); if part.is_some() { invalidate(&mut app, &mut redraw, part); } }
         // What moves goes on to its next moment, unless nobody can see it.
         app.feel(now);
         let (shown, trouble) = match app.show() { Ok(parts) => (parts, None), Err(e) => (Vec::new(), Some(e)) };
@@ -1909,7 +1939,7 @@ fn main() {
         let next = (living && moves || !app.moving().is_empty() && !app.living.is_away()).then(|| app.living.wake(now));
         let wobble = app.jiggle.wake(now).into_iter().chain(app.slosh.wake(now)).min().filter(|_| !app.living.is_away());
         let behind = app.screen.is_behind().then_some(Duration::ZERO);
-        let wait = app.cursors.wake(now).into_iter().chain(next).chain(wobble).chain(behind).chain(app.go_wake(now)).fold(wait, Duration::min);
+        let wait = app.cursors.wake(now).into_iter().chain(next).chain(wobble).chain(behind).chain(app.layers.wake()).chain(app.go_wake(now)).fold(wait, Duration::min);
         let wait_ns = wait.as_nanos() as u64;
         // One wait for this window's events, the session's sockets, and the next thing due.
         let mut waits = connected.then(|| {
@@ -1944,6 +1974,8 @@ fn main() {
         if let Some(shape) = shape.news() { let _ = breengel::drag::pointer(win.id(), shape); }
         if let Some(delay_ms) = app.panel.tooltip.wake() { win.timer(TIP, delay_ms, 0); }
         if let Some(delay_ms) = app.sheet.as_mut().and_then(Sheet::wake) { win.timer(CARDS, delay_ms, 0); }
+        if let Some(delay_ms) = app.layers.tooltip.wake() { win.timer(layers::TIP, delay_ms, 0); }
+        if let Some(delay_ms) = app.layers.scroll.wake() { win.timer(layers::BAR, delay_ms, 0); }
         if let Some(delay_ms) = app.group.as_mut().and_then(|group| group.bar.scroll.wake()) { win.timer(PEOPLE, delay_ms, 0); }
         if let Some((width, height)) = resize {
             match win.apply_resize(width, height) {

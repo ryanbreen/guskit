@@ -184,7 +184,7 @@ host adds zeros at the end (`room` in `app/src/guskit/pack.rs`).
 Who joins begins where the host looks at that moment, at the host's zoom. From then on each person looks where they like
 ([The endless canvas](guskit-canvas.md)), and the size of one window means nothing to another.
 
-Both sides need the same version of the session protocol, which is 10
+Both sides need the same version of the session protocol, which is 11
 (`libs/libcollab/src/host.rs`). When one of them is older, the join is refused
 and the joining Gus Kit says which side needs the newer one.
 
@@ -216,6 +216,12 @@ resize, and remove what is on the drawing, whoever drew it, and the others see i
 Everybody sees the same textures, and lava and slime move on every side
 ([Textures in Gus Kit](guskit-textures.md)). A text goes to the others as
 painted letters, so they need none of its fonts ([Text in Gus Kit](guskit-text.md)).
+
+Everybody also has the same [tree of layers](guskit-layers.md): the groups, their order, the names, the eyes, the locks, and who
+made and changed what. The host's order decides, as it does for strokes. When two people drag the same row, the
+last one stays, and what somebody draws into a group that another one removes meanwhile is on the drawing without the group.
+Who somebody is, and when, is for the host alone to say. It puts that in the session's log before the first thing that a person
+does, and again once a minute while they go on, by the name they joined with and its own clock. A guest that says so itself is refused.
 
 ## Where the others point
 

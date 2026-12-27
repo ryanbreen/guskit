@@ -130,8 +130,10 @@ pub struct Layout {
     pub status: Rect,
     /// The zoom's control at the end of the status line: farther off, the percent, and nearer.
     pub zoom: [Rect; 3],
-    /// The part of the window that shows the drawing, to the window's right edge and its foot, and its corner.
+    /// The part of the window that shows the drawing, to the layers or the window's right edge and its foot, and its corner.
     pub view: Rect,
+    /// The layers, down the window's right edge; they have no width while they do not show.
+    pub layers: Rect,
     /// A hairline's width: the toolkit's border, at the display's scale.
     pub line: i32,
 }
@@ -141,6 +143,12 @@ impl Layout {
     pub fn new(scale: u32, width: u32, height: u32) -> Self { Self::with_theme(scale, Theme::active(), width, height) }
     #[cfg(test)]
     pub fn with_theme(scale: u32, theme: &Theme, width: u32, height: u32) -> Self { Self::with_people(scale, theme, 0, width, height) }
+    /// The same between a sidebar with the members and the layers, each so many logical units wide.
+    pub fn with_sides(scale: u32, theme: &Theme, people: i32, layers: i32, width: u32, height: u32) -> Self {
+        let (s, top) = (scale.max(1) as i32, bar_height(theme));
+        let left = (width as i32 - layers * s).max(0);
+        Self { layers: Rect::new(left, top * s, layers * s, (height as i32 - top * s).max(0)), ..Self::with_people(scale, theme, people, left as u32, height) }
+    }
     /// The same beside a sidebar with the members so many logical units wide: all of the rest lies right of it.
     pub fn with_people(scale: u32, theme: &Theme, people: i32, width: u32, height: u32) -> Self {
         let g = Grid::of(theme);
@@ -296,6 +304,7 @@ impl Layout {
             status: r(side + step, top + strip, (right - side - 2 * step).max(0), head - strip),
             zoom,
             view: Rect::new(canvas_x, canvas_y, (width as i32 - canvas_x).max(0), (height as i32 - canvas_y).max(0)),
+            layers: Rect::new(width as i32, 0, 0, 0),
             line: line * scale,
         }
     }

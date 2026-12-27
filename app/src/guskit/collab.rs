@@ -47,6 +47,9 @@ pub struct Model {
     pub sight: Sight,
     /// How many bytes of the host's drawing come.
     bytes: u32,
+    /// The time here, in seconds since 1970, and when the log last said who this user is, once the session has ended.
+    now: u32,
+    signed: u32,
 }
 impl Model {
     fn new(role: &'static str, name: &str, canvas: Drawing) -> Self {
@@ -73,6 +76,8 @@ impl Model {
             changes: 0,
             ahead: OnceCell::new(),
             bytes: 0,
+            now: 0,
+            signed: 0,
         }
     }
     fn receive(&mut self, msg: Message) -> Result<(), &'static str> {
@@ -210,12 +215,20 @@ impl Model {
     /// Once the session has ended, put an operation of this user's in the log, as the host did before: so
     /// it is drawn, and an undo takes it back.
     fn log_alone(&mut self, local: u32, op: DrawOp) {
+        if self.now.abs_diff(self.signed) >= 60 && op != DrawOp::Undo {
+            self.signed = self.now;
+            let name = self.name.as_bytes();
+            let op = DrawOp::Sign { name: name[..name.len().min(wire::MAX_NAME)].to_vec(), time: self.now };
+            let _ = self.receive(Message::Apply { global: self.peer.log().len() as u64 + 1, peer: self.id.unwrap_or(0), local: 0, op });
+        }
         let global = self.peer.log().len() as u64 + 1;
         // A join that ended before the host's drawing came has nothing to draw again, and stays as it is.
         let _ = self.receive(Message::Apply { global, peer: self.id.unwrap_or(0), local, op });
     }
 }
 
+/// The time, in seconds since 1970; 0 where a machine does not know it.
+pub fn seconds() -> u32 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |past| past.as_secs() as u32) }
 /// Why a session ended, for its user to read. What a host says in a sentence of its own stays as it is.
 pub fn plain(reason: &str) -> &str {
     match reason {
@@ -336,6 +349,11 @@ impl Core {
             closing: BTreeSet::new(),
             shown: Presence::default(),
         }
+    }
+    /// Say what time it is, in seconds since 1970, for the names of those who draw. A host that does not know it names nobody.
+    pub fn clock(&mut self, now: u32) {
+        self.model.now = now;
+        if let Some(host) = &mut self.host { host.now = now; }
     }
     pub fn connect(&mut self, conn: u32) {
         self.queues.connect(conn);
@@ -504,15 +522,16 @@ impl Core {
                         peer: 0,
                         local,
                         global,
-                        ..
+                        op,
                     } = &msg
                     {
-                        self.model
+                        // What the log says of itself nobody submitted.
+                        if !matches!(op, DrawOp::Sign { .. }) { self.model
                             .receive(Message::Ack {
                                 local: *local,
                                 global: *global,
                             })
-                            .expect("host answer");
+                            .expect("host answer"); }
                     }
                     self.model.receive(msg).expect("host global order");
                 }
@@ -673,6 +692,7 @@ impl Session {
             error::Error,
             io::{self, poll_events},
         };
+        self.core.clock(seconds());
         let ids: Vec<_> = self
             .transport
             .poll_fds(&self.core.queues)
