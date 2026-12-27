@@ -104,7 +104,7 @@ class AsyncFiles(unittest.TestCase):
         code = code.replace('// FILE_IO_INIT', 'file_io: file_io::State::default(), known: None,')
         code = code.replace('// FILE_METHODS', methods)
         code = code.replace('// DELIVER', item(window, '    fn deliver('))
-        code = code.replace('// PRESENT_FRAME', item(app, 'fn present_frame('))
+        code = code.replace('// PRESENT_FRAME', item(app, 'fn present_frame(') + '\n' + item(app, 'fn under_way('))
         code = code.replace('// FRAME', frame)
         code = code.replace('// BUSY_CHECK', 'if app.file_busy() { std::thread::yield_now(); }')
         code = code.replace('// POLL', 'app.poll_file_io();')

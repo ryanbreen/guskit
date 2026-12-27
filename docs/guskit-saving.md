@@ -98,7 +98,9 @@ most once a minute. Each drawing has one file there, named after its own file or
 time of its first copy. It is a `.gus` file with all of the drawing. Going to another tab, a session that ends, Don't Save, and
 closing the tab or the window each leave the last state there. An empty canvas
 leaves nothing, but white slime or a white shape on it is a drawing. The copies are written on a thread of their own, and a
-copy that fails is reported once in the status line.
+copy that fails is reported once in the status line. When the drawing is closed by then, as with a full disk, Gus Kit keeps it in
+memory and tries again every 10 seconds, and the first Quit does not end Gus Kit as long as a copy is not written: it says why, and a
+second Quit does.
 
 A copy that you open and save is yours from then on: Gus Kit writes no more to it, and makes a new copy of the unsaved drawing.
 In the file, an empty part `COPY` marks a copy that nobody saved over.

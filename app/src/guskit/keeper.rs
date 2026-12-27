@@ -2,19 +2,29 @@
 //! "Gus Kit Versions", at most once a minute, and its last state goes there when another one comes to the front, when it
 //! closes, and when Gus Kit does. Each drawing has one file, written on a thread of its own. The copy has all of the
 //! drawing, and a small picture of it.
+//!
+//! A drawing that closed is in no other place than its copy. So one that cannot be written stays in memory and is written
+//! again every few seconds, until it can be.
 use super::{scene::Drawing, file_io::{self, Look}, versions::{self, Publish, Stat}};
 use breengel::job::Job;
 use libbreenix::atomic_file::{self, SaveResult, StdOperations};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const EVERY: Duration = Duration::from_secs(60);
 /// How often the copies are looked at, whether they are still there.
 const LOOK: Duration = Duration::from_secs(2);
+/// How long the copy of a closed drawing that could not be written waits for the next try.
+const AGAIN: Duration = Duration::from_secs(10);
 
 /// A copy to write: whose drawing, under what name, and what it holds.
 struct Copy { drawing: u32, name: String, image: Drawing, look: Look }
+/// What the user has to hear about the copies.
+#[derive(Debug, PartialEq, Eq)]
+pub enum News { Fails(String), /** They are written again: what `Fails` said is over. */ Works(String) }
+type Done = (Option<Written>, Result<(), String>);
 /// The file that holds a drawing's copy, as this program last wrote it.
 #[derive(Clone)]
 struct Written { path: PathBuf, stat: Stat }
@@ -25,6 +35,8 @@ struct Kept {
     last: Option<[u8; 32]>,
     at: Option<Instant>,
     written: Option<Written>,
+    /// It is in no tab any more.
+    closed: bool,
 }
 
 #[derive(Default)]
@@ -33,10 +45,11 @@ pub struct Keeper {
     folder: Option<PathBuf>,
     /// By the numbers of the open drawings.
     kept: BTreeMap<u32, Kept>,
-    queue: VecDeque<Copy>,
-    job: Option<(u32, Job<(Option<Written>, Result<(), String>)>)>,
-    /// Whether the user has been told that a copy failed; the next good one resets it.
-    told: bool,
+    /// What there is to write, and from when on.
+    queue: VecDeque<(Arc<Copy>, Option<Instant>)>,
+    job: Option<(Arc<Copy>, Job<Done>)>,
+    /// What the user was told about a copy that failed, until the next good one.
+    told: Option<String>,
     looked: Option<Instant>,
 }
 impl Keeper {
@@ -51,22 +64,30 @@ impl Keeper {
     /// A drawing was opened from its copy, which goes on as such.
     pub fn resume(&mut self, drawing: u32, path: PathBuf, state: [u8; 32]) {
         let written = Stat::of(&path).ok().map(|stat| Written { path, stat });
-        self.kept.insert(drawing, Kept { last: Some(state), at: Some(Instant::now()), written });
+        self.kept.insert(drawing, Kept { last: Some(state), at: Some(Instant::now()), written, closed: false });
     }
     /// Give up each copy that somebody else wrote over or took away, as when one was opened and saved there: what its
     /// drawing has is in no file now, and is due for a new one.
     pub fn check(&mut self) {
-        let under_way = self.job.as_ref().map(|(drawing, _)| *drawing);
+        let under_way = self.job.as_ref().map(|(copy, _)| copy.drawing);
         for (_, kept) in self.kept.iter_mut().filter(|(drawing, _)| Some(**drawing) != under_way) {
-            if kept.written.as_ref().is_some_and(|w| !Stat::of(&w.path).is_ok_and(|now| now == w.stat)) { *kept = Kept::default(); }
+            if kept.written.as_ref().is_some_and(|w| !Stat::of(&w.path).is_ok_and(|now| now == w.stat)) { *kept = Kept { closed: kept.closed, ..Kept::default() }; }
         }
     }
-    /// The same every now and then.
+    /// The same every now and then, and another try with what could not be written.
     pub fn look(&mut self, now: Instant) {
-        if self.looked.is_none_or(|at| now.duration_since(at) >= LOOK) { self.looked = Some(now); self.check(); }
+        if self.looked.is_none_or(|at| now.duration_since(at) >= LOOK) { self.looked = Some(now); self.check(); self.start(now); }
     }
-    /// A drawing closed. Its copy stays where it is.
-    pub fn forget(&mut self, drawing: u32) { self.kept.remove(&drawing); }
+    /// A drawing closed. Its copy stays where it is, or is still to come there.
+    pub fn close(&mut self, drawing: u32) {
+        if let Some(kept) = self.kept.get_mut(&drawing) { kept.closed = true; }
+        self.clear_away();
+    }
+    /// Nothing more is to be known of a drawing that closed, once its copy is written.
+    fn clear_away(&mut self) {
+        let (queue, job) = (&self.queue, &self.job);
+        self.kept.retain(|drawing, kept| !kept.closed || queue.iter().map(|(copy, _)| copy).chain(job.iter().map(|(copy, _)| copy)).any(|copy| copy.drawing == *drawing));
+    }
     /// Keep `image`, the unsaved state of the drawing saved as `file`, on which its user looks there. An empty canvas, and a
     /// state already kept, leave nothing.
     pub fn keep(&mut self, drawing: u32, image: &Drawing, look: Look, file: Option<&Path>, now: Instant) {
@@ -75,45 +96,61 @@ impl Keeper {
         if kept.last.replace(image.state()) == Some(image.state()) || image.is_bare() { return; }
         kept.at = Some(now);
         // A newer state takes the place of one still waiting.
-        self.queue.retain(|copy| copy.drawing != drawing);
+        self.queue.retain(|(copy, _)| copy.drawing != drawing);
         let name = file_io::drawing_beside(file.and_then(Path::file_name).unwrap_or("Unsaved drawing".as_ref()).into()).to_string_lossy().into_owned();
-        self.queue.push_back(Copy { drawing, name, image: image.clone(), look });
-        self.start();
+        self.queue.push_back((Arc::new(Copy { drawing, name, image: image.clone(), look }), None));
+        self.start(now);
     }
-    fn start(&mut self) {
+    /// Begin to write the first copy whose time has come, unless one is under way.
+    fn start(&mut self, now: Instant) {
         if self.job.is_some() { return; }
-        let (Some(folder), Some(copy)) = (self.folder.clone(), self.queue.pop_front()) else { return };
-        let drawing = copy.drawing;
-        let written = self.kept.get(&drawing).and_then(|kept| kept.written.clone());
-        match Job::start("guskit-keeper", move |_| write(&folder, copy, written)) {
-            Ok(job) => self.job = Some((drawing, job)),
-            // The next minute tries again.
-            Err(_) => self.fail(drawing),
+        let (Some(folder), Some(i)) = (self.folder.clone(), self.queue.iter().position(|(_, from)| from.is_none_or(|from| now >= from))) else { return };
+        let Some((copy, _)) = self.queue.remove(i) else { return };
+        let written = self.kept.get(&copy.drawing).and_then(|kept| kept.written.clone());
+        let work = copy.clone();
+        match Job::start("guskit-keeper", move |_| write(&folder, &work, written)) {
+            Ok(job) => self.job = Some((copy, job)),
+            Err(_) => self.fail(copy, now),
         }
     }
-    fn fail(&mut self, drawing: u32) { if let Some(kept) = self.kept.get_mut(&drawing) { kept.last = None; } }
-    /// Take in a finished copy, start the next, and say once why copies fail.
-    pub fn poll(&mut self) -> Option<String> {
-        let (drawing, job) = self.job.as_mut()?;
-        let (drawing, result) = (*drawing, job.poll()?);
-        self.job = None;
+    /// An open drawing gives a new copy with the next minute. One that closed has no other place than this one.
+    fn fail(&mut self, copy: Arc<Copy>, now: Instant) {
+        let Some(kept) = self.kept.get_mut(&copy.drawing) else { return };
+        kept.last = None;
+        if kept.closed && !self.queue.iter().any(|(newer, _)| newer.drawing == copy.drawing) { self.queue.push_back((copy, Some(now + AGAIN))); }
+    }
+    /// Take in a finished copy and start the next. Returns why it failed, if it did.
+    fn take(&mut self, now: Instant) -> Option<Result<(), String>> {
+        let result = self.job.as_mut()?.1.poll()?;
+        let (copy, _) = self.job.take()?;
         let (written, result) = result.unwrap_or_else(|_| (None, Err("the copy did not finish".into())));
-        if let Some(kept) = self.kept.get_mut(&drawing) { kept.written = written; }
-        if result.is_err() { self.fail(drawing); }
-        self.start();
-        match result {
-            Ok(()) => { self.told = false; None }
+        if let Some(kept) = self.kept.get_mut(&copy.drawing) { kept.written = written; }
+        if result.is_err() { self.fail(copy, now); }
+        self.start(now);
+        self.clear_away();
+        Some(result)
+    }
+    /// The same, for what the user has to hear of it: once why copies fail, and that they do no more.
+    pub fn poll(&mut self, now: Instant) -> Option<News> {
+        match self.take(now)? {
+            Ok(()) => self.told.take().map(News::Works),
             Err(why) => {
-                (!std::mem::replace(&mut self.told, true)).then(|| format!("Unsaved work is not being kept: {why}"))
+                if self.told.is_some() { return None; }
+                let text = if self.queue.iter().any(|(_, from)| from.is_some()) { format!("The copy of a closed drawing waits here until it can be written: {why}") } else { format!("Unsaved work is not being kept: {why}") };
+                self.told = Some(text.clone());
+                Some(News::Fails(text))
             }
         }
     }
-    /// Wait for the copies under way, before the program ends.
+    /// Wait for all copies, before the program ends, with one more try for each that failed before. Returns why one of them
+    /// is not written.
     pub fn finish(&mut self) -> Result<(), String> {
+        let now = Instant::now();
+        for (_, from) in &mut self.queue { *from = None; }
+        self.start(now);
         let mut failed = Ok(());
         while self.job.is_some() {
-            if let Some(why) = self.poll() { failed = Err(why); }
-            std::thread::sleep(Duration::from_millis(1));
+            match self.take(now) { Some(Err(why)) => failed = Err(why), Some(Ok(())) => {} None => std::thread::sleep(Duration::from_millis(1)) }
         }
         failed
     }
@@ -121,7 +158,7 @@ impl Keeper {
 
 /// Write `copy` over the drawing's earlier copy, or to a new file if there is none or somebody
 /// changed it since. Returns the drawing's file, and why the write failed.
-fn write(folder: &Path, copy: Copy, written: Option<Written>) -> (Option<Written>, Result<(), String>) {
+fn write(folder: &Path, copy: &Copy, written: Option<Written>) -> Done {
     let encode = || file_io::pack_copy(&copy.image, copy.look).map_err(|e| e.to_string());
     let done = |path: PathBuf, result: SaveResult| match result {
         SaveResult::Saved => match Stat::of(&path) {

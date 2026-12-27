@@ -575,9 +575,22 @@ impl App {
         let now = Instant::now();
         self.keeper.look(now);
         for i in 0..self.tabs.pages.len() { if self.keeper.due(self.tabs.pages[i].id, now) { self.keep_at(i); } }
-        let Some(why) = self.keeper.poll() else { return false };
-        self.message = why;
+        match self.keeper.poll(now) {
+            Some(keeper::News::Fails(why)) => self.message = why,
+            Some(keeper::News::Works(said)) => self.end_message(&said),
+            None => return false,
+        }
         true
+    }
+    /// Whether every drawing's last state is written, which the end of the program waits for. The first time that one cannot
+    /// be, the window stays and says so, for that state is nowhere else.
+    pub(crate) fn all_kept(&mut self) -> bool {
+        for i in 0..self.tabs.pages.len() { self.keep_at(i); }
+        let Err(why) = self.keeper.finish() else { return true };
+        let text = format!("Not everything here could be kept, so Gus Kit is still open. Quit again to lose it: {why}");
+        let told = self.message == text;
+        self.message = text;
+        told
     }
     fn request_quit(&mut self) {
         if self.place_all() { self.ask(unsaved::Pending::Quit); }
@@ -624,7 +637,7 @@ impl App {
     fn perform(&mut self, pending: unsaved::Pending) {
         self.keeper.check();
         match pending {
-            unsaved::Pending::Quit => { for i in 0..self.tabs.pages.len() { self.keep_at(i); } self.quit = true; }
+            unsaved::Pending::Quit => self.quit = self.all_kept(),
             unsaved::Pending::Close => { self.keep(); self.close_page(self.tabs.front); }
         }
     }
@@ -1023,7 +1036,12 @@ impl App {
         }
     }
     fn poll_file_io(&mut self) -> bool {
-        if let Some(result) = self.file_io.poll() { self.apply_file_result(result); true } else { false }
+        let said = self.file_io.status();
+        let Some(result) = self.file_io.poll() else { return false };
+        // An opened drawing comes in another tab than the one that said "Loading".
+        if let Some(said) = said { for text in [said.to_owned(), under_way(said)] { self.end_message(&text); } }
+        self.apply_file_result(result);
+        true
     }
     /// An open drawing's own folder, else the home folder, which outlives a restart and an upgrade.
     /// A version's folder is for versions: the one it stands in is offered instead.
@@ -1494,7 +1512,7 @@ fn handle(app: &mut App, menu: &mut MenuBar, delivered: &breengel::Delivered) ->
         }
         return match delivered.event {
             Event::CloseRequested | Event::KeyPress { .. } | Event::MouseButton { pressed: true, .. } => {
-                app.message = format!("{}: file operation already in progress", app.file_io.status().unwrap_or("File operation")); Handled::Redraw
+                app.message = under_way(app.file_io.status().unwrap_or("File operation")); Handled::Redraw
             }
             Event::PointerCancel | Event::MouseButton { pressed: false, .. } => {
                 let (before, drawn) = (app.look(), app.stroke.is_some());
@@ -1780,6 +1798,8 @@ fn present_frame(win: &mut Window, app: &mut App, menu: &MenuBar,
 }
 #[path = "guskit/options.rs"] mod options;
 use options::Options;
+/// What a press says while a file is on its way.
+fn under_way(work: &str) -> String { format!("{work}: file operation already in progress") }
 fn main() {
     let options=Options::parse(std::env::args().skip(1)).unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(2) });
     let mode = libbreenix::gpu::current_mode().expect("Gus Kit display mode");
@@ -4356,6 +4376,11 @@ mod tests {
         app.start_file_io();
         assert!(escape(&mut app) == Handled::Redraw && !app.file_busy());
         assert!(!app.settle() && app.canvas().digest() == digest && app.status().is_empty());
+        // The file comes in a tab of its own, and the one that said so is done with it.
+        app.open_file(dir.join("other.gus"));
+        app.start_file_io();
+        while app.file_busy() { app.settle(); std::thread::yield_now(); }
+        assert!(app.tabs.front == 1 && app.turn_to(0) && app.canvas().digest() == digest && app.status().is_empty(), "{}", app.status());
         app.open_file(dir.join("missing.gus"));
         app.start_file_io();
         while app.file_busy() { app.settle(); std::thread::yield_now(); }
@@ -4620,6 +4645,36 @@ mod tests {
             let Ok(file_io::Completion::Opened { image, .. }) = file_io::Request::Open(kept[0].clone()).run() else { panic!("{kept:?}") };
             assert!(image.same(app.canvas()), "{name}");
         }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The last state of a drawing that closed is nowhere but in its copy. While that cannot be written, as on a full disk, it
+    /// waits in memory, and Quit does not take it along unasked.
+    #[test]
+    fn a_closed_drawing_whose_copy_cannot_be_written_is_written_later() {
+        let dir = std::env::temp_dir().join(format!("guskit-no-room-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let folder = dir.join(versions::FOLDER);
+        std::fs::write(&folder, "in its place").unwrap();
+        let (mut app, _) = unsaved_app(PathBuf::from("/nowhere/cat.gus"));
+        app.keeper = Keeper::new(folder.clone());
+        let drawn = app.canvas().state();
+        let settled = |app: &mut App, said: &str| while !app.status().contains(said) { app.settle(); std::thread::yield_now(); };
+        app.action(NEW);
+        app.request_close(0);
+        app.answer(DialogEvent::Chose(libbui::widget::dialog::unsaved::DONT_SAVE));
+        assert_eq!(app.tabs.pages.len(), 1);
+        settled(&mut app, "waits here");
+        app.request_quit();
+        assert!(!app.quit && app.status().contains("Quit again") && app.status_kind() == StatusKind::Error, "{}", app.status());
+        // It can be written now.
+        std::fs::remove_file(&folder).unwrap();
+        app.request_quit();
+        assert!(app.quit);
+        let kept: Vec<_> = std::fs::read_dir(&folder).unwrap().map(|e| e.unwrap().path()).collect();
+        let Ok(file_io::Completion::Opened { image, .. }) = file_io::Request::Open(kept[0].clone()).run() else { panic!("{kept:?}") };
+        assert!(kept.len() == 1 && image.state() == drawn && kept[0].file_name().unwrap().to_str().unwrap().starts_with("cat ("), "{kept:?}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

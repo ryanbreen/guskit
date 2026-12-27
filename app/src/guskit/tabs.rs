@@ -102,6 +102,10 @@ impl App {
     }
     pub fn set_file(&mut self, i: usize, file: Option<PathBuf>) { *self.parts(i).file = file; }
     pub fn set_message(&mut self, i: usize, message: String) { *self.parts(i).message = message; }
+    /// What a status line said is over, in whichever tab it stands.
+    pub fn end_message(&mut self, text: &str) {
+        for i in 0..self.tabs.pages.len() { let message = self.parts(i).message; if message == text { message.clear(); } }
+    }
     /// A drawing was saved there, as it was then.
     pub fn has_saved(&mut self, i: usize, path: PathBuf, state: [u8; 32], now: Known) {
         let Parts { file, clean, known, .. } = self.parts(i);
@@ -259,12 +263,17 @@ impl App {
     pub fn close_page(&mut self, i: usize) {
         self.hear_out(i..i + 1);
         if i == self.tabs.front {
-            if self.tabs.pages.len() == 1 { self.keep(); self.leave_page(0); (self.tabs.closed, self.quit) = (true, true); return; }
+            if self.tabs.pages.len() == 1 {
+                if !self.all_kept() { return; }
+                self.leave_page(0);
+                (self.tabs.closed, self.quit) = (true, true);
+                return;
+            }
             if !self.turn_to(if i + 1 < self.tabs.pages.len() { i + 1 } else { i - 1 }) { return; }
         }
         self.leave_page(i);
         self.keep_at(i);
-        self.keeper.forget(self.tabs.pages[i].id);
+        self.keeper.close(self.tabs.pages[i].id);
         self.tabs.turned = true;
         self.tabs.pages.remove(i);
         self.tabs.bar.remove_tab(i);
