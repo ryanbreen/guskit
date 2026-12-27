@@ -1067,9 +1067,9 @@ impl Scene {
                         if many(rows) == pixels(area) { pieces.insert(at, Arc::new(Piece::One(*paint, if paint.is_plain() { (0, 0) } else { *anchor }))); continue; }
                     }
                     let old = pieces.entry(at).or_insert_with(|| Arc::new(Piece::bare()));
-                    // As it shows on the paper: the soft edge of a letter has some of that.
+                    // As it shows on the paper: the soft edge of a letter has some of that. Nothing else does, and a pattern takes long.
                     let mut shown = Canvas::new(TILE as usize, TILE as usize);
-                    shown.paint_rows((area.x, area.y), &all_rows(area), self.base, (0, 0));
+                    if layers.iter().any(|layer| matches!(layer, Layer::Levels { .. })) { shown.paint_rows((area.x, area.y), &rows, self.base, (0, 0)); }
                     old.paint(&mut shown, at, (area.x, area.y), area, 0);
                     for layer in layers { layer.paint(&mut shown, (area.x, area.y)); }
                     let old = Arc::make_mut(old).each(at);
