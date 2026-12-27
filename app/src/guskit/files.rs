@@ -32,7 +32,7 @@
 //! Integers are big-endian, as elsewhere in a PNG. A chunk that says anything else, or belongs to another picture, is left
 //! out, and the still picture opens.
 use super::{scene::{pack::{FIRST, LAYOUT}, Drawing}, Canvas};
-use libimg::crc::{crc32, crc32_parts};
+use gus_image::crc::{crc32, crc32_parts};
 use libcollab::wire::Area;
 use std::{io::Read, path::Path};
 
@@ -113,8 +113,8 @@ pub fn pack(drawing: &Drawing, look: Look) -> Result<Vec<u8>, Error> { gus::writ
 /// The same for a copy that Gus Kit makes of unsaved work.
 pub fn pack_copy(drawing: &Drawing, look: Look) -> Result<Vec<u8>, Error> { gus::write(drawing, look, true) }
 /// The bytes of a PNG with these strips of RGB pixels, one below the other. All that Gus Kit makes PNGs of comes here.
-pub(super) fn encode((w, h): (u32, u32), strips: impl Iterator<Item = Vec<u8>>) -> Result<Vec<u8>, libimg::png::PngError> {
-    libimg_encode::encode((w, h, strips, Vec::new))
+pub(super) fn encode((w, h): (u32, u32), strips: impl Iterator<Item = Vec<u8>>) -> Result<Vec<u8>, gus_image::png::PngError> {
+    gus_image::encode::encode((w, h, strips, Vec::new))
 }
 /// The bytes of a PNG with a picture of a drawing, and nothing else.
 pub fn export(drawing: &Drawing, look: Look, picture: Picture) -> Result<Vec<u8>, Error> {
@@ -163,7 +163,7 @@ fn small(file: &[u8]) -> Option<(Vec<u8>, (usize, usize))> {
     let side = |at: usize| Some(u32::from_be_bytes(png.get(at..at + 4)?.try_into().ok()?) as usize);
     let size = (side(16)?, side(20)?);
     if size.0.max(size.1) > TINY as usize { return None; }
-    let image = libimg::png::decode(png).ok()?;
+    let image = gus_image::png::decode(png).ok()?;
     Some((image.pixels.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0]]).collect(), size))
 }
 const TINY_WITHIN: u64 = 1 << 20;
@@ -292,8 +292,8 @@ fn pixels(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
     if let Some((w, h)) = native {
         if w > LONGEST.into() || h > LONGEST.into() || w * h > LARGEST { return Err(format!("Image {w}x{h} is too large ({LONGEST} per side, 16 megapixels); drawing unchanged")); }
     }
-    if bmp { return libimg::bmp::decode_bmp(bytes).map(|image| (image.width, image.height, image.rgb)).map_err(|e| format!("BMP decode: {e:?}")); }
-    let image = libimg::png::decode(bytes).map_err(|e| format!("PNG decode: {e:?}"))?;
+    if bmp { return gus_image::bmp::decode_bmp(bytes).map(|image| (image.width, image.height, image.rgb)).map_err(|e| format!("BMP decode: {e:?}")); }
+    let image = gus_image::png::decode(bytes).map_err(|e| format!("PNG decode: {e:?}"))?;
     // Decoded PNG is premultiplied BGRA; composite transparent pixels on white.
     let rgb = image.pixels.chunks_exact(4).flat_map(|p| [p[2].saturating_add(255-p[3]), p[1].saturating_add(255-p[3]), p[0].saturating_add(255-p[3])]).collect();
     Ok((image.width, image.height, rgb))

@@ -4,13 +4,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from extract import APP
 
-ROOT = Path(__file__).resolve().parents[1]
 
 
 class GusKitIdleTimeout(unittest.TestCase):
     def test_idle_timeout_keeps_window_alive_and_other_errors_remain_fatal(self):
-        source = (ROOT / 'userspace/programs/src/guskit.rs').read_text()
+        source = (APP / 'guskit.rs').read_text()
         start = source.index('        let count=result.')
         end = source.index('\n', start)
         expression = source[start:end]

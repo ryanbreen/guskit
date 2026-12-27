@@ -900,7 +900,7 @@ impl Piece {
     fn moves(&self) -> bool { match self { Self::One(paint, _) => paint.material() != 0, Self::Each(canvas) => canvas.materials().is_some_and(|cells| cells.iter().any(|&m| m != 0 && m != BARE)) } }
     fn digest(&self) -> [u8; 32] {
         match self {
-            Self::One(paint, (x, y)) => libpixcheck::sha256(&[&[paint.texture][..], &paint.color, &x.to_le_bytes(), &y.to_le_bytes()].concat()),
+            Self::One(paint, (x, y)) => gus_image::sha256::sha256(&[&[paint.texture][..], &paint.color, &x.to_le_bytes(), &y.to_le_bytes()].concat()),
             Self::Each(canvas) => canvas.digest(),
         }
     }

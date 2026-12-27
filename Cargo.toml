@@ -1,0 +1,29 @@
+# The parts of Gus Kit that need no Breenix: `cargo test --workspace --release` builds and tests them
+# on any system with Rust. The program itself is in app/, and builds in a Breenix checkout.
+[workspace]
+members = [".", "libs/gus-image", "libs/libcollab"]
+exclude = ["app"]
+resolver = "2"
+
+[workspace.package]
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("breenix"))'] }
+
+[package]
+name = "guskit-parts"
+version = "0.1.0"
+description = "Gus Kit's drawing model, textures, files, and sounds, without its window"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+gus-image = { path = "libs/gus-image" }
+libcollab = { path = "libs/libcollab" }

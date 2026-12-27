@@ -1,4 +1,4 @@
-#[path = "../userspace/programs/src/guskit/session_dialog.rs"]
+#[path = "../src/guskit/session_dialog.rs"]
 mod session_dialog;
 use session_dialog::{Dialog, Mode, Outcome};
 

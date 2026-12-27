@@ -283,12 +283,12 @@ impl App {
     }
     /// The nodes of the zoom's control and of the arrows, in device pixels.
     pub fn travel_nodes(&self) -> Vec<Node> {
-        let node = |key: String, name: &str, value: serde_json::Value, bounds: [i64; 4]| Node { key, parent: Some("root".into()), role: Role::Button, name: name.into(), value, bounds, clip: bounds, flags: vec![Flag::Enabled, Flag::Visible] };
+        let node = |key: String, name: &str, value: libjson::Value, bounds: [i64; 4]| Node { key, parent: Some("root".into()), role: Role::Button, name: name.into(), value, bounds, clip: bounds, flags: vec![Flag::Enabled, Flag::Visible] };
         let mut nodes: Vec<Node> = [("zoom-out", "Zoom Out"), ("zoom", "Actual Size"), ("zoom-in", "Zoom In")].into_iter().zip(self.layout.zoom)
-            .map(|((key, name), r)| node(key.into(), name, serde_json::json!({"percent": self.view.percent()}), r.as_tree_rect())).collect();
+            .map(|((key, name), r)| node(key.into(), name, libjson::json!({"percent": self.view.percent()}), r.as_tree_rect())).collect();
         let rect = |r: Clip| [r.x, r.y, r.w, r.h].map(i64::from);
-        nodes.extend(self.travel.back.map(|(at, _)| node("arrow-drawing".into(), "Go to Drawing", serde_json::Value::Null, rect(around(at, self.view.scale)))));
-        nodes.extend(self.cursors.arrows().enumerate().map(|(i, (name, r))| node(format!("arrow-{i}"), name, serde_json::Value::Null, rect(r))));
+        nodes.extend(self.travel.back.map(|(at, _)| node("arrow-drawing".into(), "Go to Drawing", libjson::Value::Null, rect(around(at, self.view.scale)))));
+        nodes.extend(self.cursors.arrows().enumerate().map(|(i, (name, r))| node(format!("arrow-{i}"), name, libjson::Value::Null, rect(r))));
         nodes
     }
 }

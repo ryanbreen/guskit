@@ -3,12 +3,11 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from gt710_gr_live_unwind_test import item
-ROOT = Path(__file__).resolve().parents[1]
+from extract import APP, item
 
 class PresentError(unittest.TestCase):
     def test_acquire_and_commit_errors_return_to_the_event_loop(self):
-        source = (ROOT / 'userspace/programs/src/guskit.rs').read_text()
+        source = (APP / 'guskit.rs').read_text()
         if 'fn present_frame(' in source:
             function = item(source, 'fn present_frame(')
         else:

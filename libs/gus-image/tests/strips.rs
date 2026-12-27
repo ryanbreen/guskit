@@ -1,4 +1,4 @@
-use libimg_encode::encode;
+use gus_image::encode::encode;
 
 fn no_more() -> Vec<([u8; 4], Vec<u8>)> { Vec::new() }
 /// A picture that is written in strips of any height opens as the pixels that were given, with a pattern or without one,
@@ -16,7 +16,7 @@ fn strips_make_the_picture_that_was_given() {
             assert!(encode((w as u32, h as u32 + 1, rows(), no_more)).is_err(), "a row too few");
             let file = encode((w as u32, h as u32, rows(), || vec![(*b"gkXX", b"more".to_vec())])).unwrap();
             assert!(strip == 1 || file.len() < most, "{strip}: {}", file.len());
-            let image = libimg::png::decode(&file).unwrap();
+            let image = gus_image::png::decode(&file).unwrap();
             assert_eq!((image.width as usize, image.height as usize), (w, h));
             assert!(image.pixels.chunks_exact(4).zip(rgb.chunks_exact(3)).all(|(a, b)| a == [b[2], b[1], b[0], 255]));
         }

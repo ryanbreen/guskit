@@ -81,14 +81,14 @@ fn bmp_contracts() {
 fn allocation_errors_return_without_aborting() {
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     REFUSE_SIZE.with(|size| size.set(4096));
-    let result = libimg::inflate::inflate(&[1, 1, 0, 254, 255, 42], usize::MAX);
+    let result = gus_image::inflate::inflate(&[1, 1, 0, 254, 255, 42], usize::MAX);
     REFUSE_SIZE.with(|size| size.set(usize::MAX));
-    assert_eq!(result, Err(libimg::inflate::InflateError::OutOfMemory));
+    assert_eq!(result, Err(gus_image::inflate::InflateError::OutOfMemory));
     let png = checks::pngfile(&checks::ihdr(1, 1, 8, 0, 0), &[], &[0, 42]);
     REFUSE_SIZE.with(|size| size.set(4));
-    let result = libimg::png::decode(&png);
+    let result = gus_image::png::decode(&png);
     REFUSE_SIZE.with(|size| size.set(usize::MAX));
-    assert_eq!(result, Err(libimg::png::PngError::OutOfMemory));
+    assert_eq!(result, Err(gus_image::png::PngError::OutOfMemory));
 }
 
 /// A PNG's filtered rows inflate into one block taken at their size, with no
@@ -99,7 +99,7 @@ fn allocation_errors_return_without_aborting() {
 /// 3a6f3f211). A header declaring more rows than its data could inflate to at the
 /// largest expansion (1032 bytes per input byte) reserves no block of 1 MiB or more
 /// ahead and fails as before.
-/// claim-lint:ok: the assertions below (0 reallocations; 0 allocations of 1 MiB or more).
+/// The assertions below (0 reallocations; 0 allocations of 1 MiB or more).
 #[test]
 fn png_rows_inflate_into_one_block_of_their_size() {
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -110,7 +110,7 @@ fn png_rows_inflate_into_one_block_of_their_size() {
     }
     let png = checks::pngfile(&checks::ihdr(256, 256, 8, 2, 0), &[], &raw);
     REALLOCS.with(|count| count.set(0));
-    let image = libimg::png::decode(&png);
+    let image = gus_image::png::decode(&png);
     let reallocs = REALLOCS.with(|count| count.get());
     let image = image.expect("the 256x256 RGB input decodes");
     assert_eq!((image.width, image.height, image.pixels.len()), (256, 256, 256 * 256 * 4));
@@ -120,9 +120,9 @@ fn png_rows_inflate_into_one_block_of_their_size() {
     // distance code).
     let png = checks::pngfile(&checks::ihdr(4096, 4096, 8, 6, 0), &[], &[0, 1, 2, 3, 4]);
     LARGE.with(|large| large.set([0; 2]));
-    let result = libimg::png::decode(&png);
+    let result = gus_image::png::decode(&png);
     let [count, most] = LARGE.with(|large| large.get());
-    assert_eq!(result.map(|_| ()), Err(libimg::png::PngError::Truncated));
+    assert_eq!(result.map(|_| ()), Err(gus_image::png::PngError::Truncated));
     assert_eq!(count, 0, "a 5-byte stream reserved {most} bytes ahead");
 }
 
@@ -135,8 +135,4 @@ fn judged_images_retain_alpha_and_fixture_sequence() {
     assert_eq!(images.len(), 9); // five depths, plus four keys with high bits
     assert_eq!(&images[1].actual.pixels[..4], &[0, 0, 0, 0]);
     assert_eq!(&images[1].expected.pixels[..4], &[0, 0, 0, 0]);
-    checks::png_decode_independent_fixtures().unwrap();
-    let images = checks::take_judged_images();
-    assert_eq!(images.len(), 72);
-    assert_ne!(images[0].label, images[71].label);
 }

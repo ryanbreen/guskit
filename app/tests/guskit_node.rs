@@ -1,8 +1,5 @@
-extern crate alloc;
-extern crate self as libbui;
-#[path = "../libs/libbui/src/tree.rs"]
-pub mod tree;
-#[path = "../userspace/programs/src/guskit/node.rs"]
+#[allow(dead_code)] // The app builds the rest.
+#[path = "../src/guskit/node.rs"]
 mod node;
 use libbui::tree::Role;
 use libjson::json;

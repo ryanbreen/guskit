@@ -1,9 +1,9 @@
-//! What Gus Kit sounds like (`userspace/programs/src/guskit/sounds/synth.rs`), played on a host by hands that move as
+//! What Gus Kit sounds like (`app/src/guskit/sounds/synth.rs`), played on a host by hands that move as
 //! people's do.
 //!
 //! With GUSKIT_SOUNDS=DIRECTORY each sound also goes there as a WAV file, to look at and to listen to
-//! (`docs/gui/guskit-sounds.md`).
-#[path = "../userspace/programs/src/guskit/sounds/synth.rs"]
+//! (`docs/guskit-sounds.md`).
+#[path = "../app/src/guskit/sounds/synth.rs"]
 mod synth;
 
 use synth::{Cue, Hand, Sound, Synth, RATE, STEP};

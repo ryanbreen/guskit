@@ -636,7 +636,7 @@ mod tests {
     /// picture ends, so that nobody finds an edge there.
     #[test]
     fn mars_is_paper_and_has_no_edge_on_it() {
-        let faces = Faces::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fonts"));
+        let faces = Faces::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../fonts"));
         let mars = TEMPLATES.iter().find(|t| t.name == "Mars").unwrap();
         for (w, h) in [(300, 200), (584, 520), (1148, 654)] {
             let mut drawing = Drawing::default();

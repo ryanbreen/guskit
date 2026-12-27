@@ -585,14 +585,13 @@ impl Core {
     }
 }
 
-#[cfg(any(test, target_os = "breenix"))]
+#[path = "net.rs"] pub mod net;
 pub struct Session {
     pub core: Core,
-    transport: libcollab::net::TcpTransport,
+    transport: net::TcpTransport,
     /// How many of the model's changes the app has shown.
     shown: u64,
 }
-#[cfg(any(test, target_os = "breenix"))]
 impl Session {
     pub fn host(
         address: [u8; 4],
@@ -602,12 +601,12 @@ impl Session {
     ) -> Result<Self, libbreenix::error::Error> {
         Ok(Self {
             core: Core::host(name, canvas),
-            transport: libcollab::net::TcpTransport::bind(address, port)?,
+            transport: net::TcpTransport::bind(address, port)?,
             shown: 0,
         })
     }
     pub fn join(address: [u8; 4], port: u16, name: &str) -> Result<Self, libbreenix::error::Error> {
-        let mut transport = libcollab::net::TcpTransport::client();
+        let mut transport = net::TcpTransport::client();
         transport.connect(address, port)?;
         Ok(Self {
             core: Core::join(name),
@@ -616,7 +615,7 @@ impl Session {
         })
     }
     /// A session of a drawing whose connections somebody else accepts and gives to `adopt`, or that goes over a line.
-    pub fn among(core: Core) -> Self { Self { core, transport: libcollab::net::TcpTransport::client(), shown: 0 } }
+    pub fn among(core: Core) -> Self { Self { core, transport: net::TcpTransport::client(), shown: 0 } }
     /// Whether anything came since the app last asked.
     pub fn news(&mut self) -> bool { let now = self.core.model.changes; std::mem::replace(&mut self.shown, now) != now }
     /// Go on with somebody's connection, on which `bytes` came so far.
@@ -716,8 +715,8 @@ impl Session {
 pub(super) fn session_fixture(core: Core) -> Session { Session::among(core) }
 
 impl super::node::Collaboration for Model {
-    fn collab_value(&self) -> serde_json::Value {
-        use serde_json::json;
+    fn collab_value(&self) -> libjson::Value {
+        use libjson::json;
         let submitted: Vec<_> = self
             .submitted
             .iter()

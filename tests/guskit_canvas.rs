@@ -1,4 +1,5 @@
-#[path = "../userspace/programs/src/guskit/canvas.rs"]
+#[allow(dead_code)] // The app uses the rest.
+#[path = "../app/src/guskit/canvas.rs"]
 mod canvas;
 
 use canvas::{shape::{self, Shape, Style}, textures::Paint, Canvas};
@@ -141,7 +142,7 @@ fn digest_covers_row_major_rgb_bytes() {
     let mut bytes = [255u8; 192];
     bytes[..3].copy_from_slice(&K);
     assert_eq!(c.pixels(), bytes);
-    assert_eq!(c.digest(), libpixcheck::sha256(&bytes));
+    assert_eq!(c.digest(), gus_image::sha256::sha256(&bytes));
 }
 
 #[test]
@@ -259,7 +260,7 @@ fn cached_digests_and_retained_frames_follow_canvas_mutations() {
             _ => image.pixels_mut()[0..3].copy_from_slice(&[4, 5, 6]),
         }
         assert_eq!(previous.digest(), digest, "shared snapshot changed at edit {edit}");
-        assert_eq!(image.digest(), libpixcheck::sha256(image.pixels()), "stale digest at edit {edit}");
+        assert_eq!(image.digest(), gus_image::sha256::sha256(image.pixels()), "stale digest at edit {edit}");
         assert_ne!(image.digest(), digest, "edit {edit} did not change the drawing");
         let width = image.dimensions().0;
         let mut rendered = previous.pixels().to_vec();
@@ -277,15 +278,15 @@ fn cached_digests_and_retained_frames_follow_canvas_mutations() {
     let preview = patch.preview(&[(0, 0)], |c, p| c.pencil(p, [7, 8, 9]));
     patch.clone_from(&preview);
     assert_ne!(patch.digest(), before);
-    assert_eq!(patch.digest(), libpixcheck::sha256(patch.pixels()));
+    assert_eq!(patch.digest(), gus_image::sha256::sha256(patch.pixels()));
     let mut history = canvas::History::new(image);
     let clean = history.canvas().digest();
     let mut next = history.canvas().clone();
     next.pencil(&[(0, 0)], W);
     history.push(next);
-    assert_eq!(history.canvas().digest(), libpixcheck::sha256(history.canvas().pixels()));
+    assert_eq!(history.canvas().digest(), gus_image::sha256::sha256(history.canvas().pixels()));
     assert!(history.undo());
     assert_eq!(history.canvas().digest(), clean);
     assert!(history.redo());
-    assert_eq!(history.canvas().digest(), libpixcheck::sha256(history.canvas().pixels()));
+    assert_eq!(history.canvas().digest(), gus_image::sha256::sha256(history.canvas().pixels()));
 }

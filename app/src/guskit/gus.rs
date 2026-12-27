@@ -1,4 +1,4 @@
-//! A drawing as a `.gus` file, and back. docs/gui/guskit-format.md has the format byte by byte.
+//! A drawing as a `.gus` file, and back. docs/guskit-format.md has the format byte by byte.
 //!
 //! After four bytes that name the format and its version come parts, each with its type, its length, and a checksum: where
 //! somebody looked, a small picture, the paper, the things (`super::scene::pack`), and one that ends the file. A reader
@@ -7,7 +7,7 @@
 //! What a file unpacks to and how many pixels it gives are limited by how long it is (`allowed`), so that a small file from
 //! a stranger takes no large memory. A drawing that needs more gets a part that only makes its file longer.
 use super::{super::scene::{pack::Gathered, Drawing}, tiny, Error, Look, Opened};
-use libimg::{crc::crc32, deflate::zlib_compact, inflate::zlib_decompress_exact};
+use gus_image::{crc::crc32, deflate::zlib_compact, inflate::zlib_decompress_exact};
 
 /// The first byte is no letter, so that nothing takes the file for a text.
 const MAGIC: [u8; 4] = *b"\x89GUS";

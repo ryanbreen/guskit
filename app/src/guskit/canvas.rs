@@ -235,12 +235,12 @@ impl Canvas {
     }
     pub fn digest(&self) -> [u8; 32] {
         *self.digest.get_or_init(|| match self.materials() {
-            None => libpixcheck::sha256(&self.pixels),
+            None => gus_image::sha256::sha256(&self.pixels),
             Some(cells) => {
                 let mut all = [self.pixels.as_slice(), cells].concat();
                 // A list of anchors that no pixel has any more makes no other picture.
                 if let Some(moved) = self.moved().filter(|moved| moved.cells.iter().any(|&n| n != 0)) { all.extend((0..cells.len()).map(|i| moved.at(i)).flat_map(|(x, y)| [x.to_le_bytes(), y.to_le_bytes()]).flatten()); }
-                libpixcheck::sha256(&all)
+                gus_image::sha256::sha256(&all)
             }
         })
     }

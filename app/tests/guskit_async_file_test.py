@@ -9,16 +9,15 @@ import re
 import subprocess
 import tempfile
 import unittest
-from gt710_gr_live_unwind_test import item
+from extract import APP, BREENIX, GUSKIT, item
 
-ROOT = Path(__file__).resolve().parents[1]
 
 
 def run_host(test, code):
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory)
-        dependencies = '\n'.join(f'{name} = {{ path = "{ROOT / "libs" / name}" }}'
-                                 for name in ['libpixcheck', 'libimg', 'libimg-encode', 'libcollab'])
+        dependencies = '\n'.join(f'{name} = {{ path = "{GUSKIT / "libs" / name}" }}'
+                                 for name in ['gus-image', 'libcollab'])
         (work / 'Cargo.toml').write_text('[package]\nname="guskit-review-host"\nversion="0.0.0"\nedition="2021"\n[lints.rust]\nunexpected_cfgs={level="warn",check-cfg=["cfg(target_os, values(\\"breenix\\"))"]}\n[workspace]\n[dependencies]\n' + dependencies)
         (work / 'src').mkdir()
         (work / 'src/lib.rs').write_text(code.replace('// SCENE', scene_module()))
@@ -33,13 +32,13 @@ def run_host(test, code):
 
 def scene_module():
     """What a drawing knows, for the fixtures that open and save one."""
-    path = ROOT / 'userspace/programs/src/guskit/scene.rs'
+    path = APP / 'guskit/scene.rs'
     return f'extern crate alloc; #[allow(dead_code, unused_imports)] #[path = "{path}"] mod scene; use scene::Drawing;'
 
 
 def stand_ins(methods):
     # These fixtures have no scroll view, picker, text or polygon in hand, kept copies, join on its way, or question about a file.
-    asking = (ROOT / 'userspace/programs/src/guskit/asking.rs').read_text()
+    asking = (APP / 'guskit/asking.rs').read_text()
     saved = re.search(r'const SAVED: &str = ("[^"]*");', asking).group(1)
     methods = methods.replace('asking::saved(self.file_at(i), &path)', f'{saved}.to_owned()')
     for left_out in ['self.deselect();', 'if action == UNDO && self.select.put_back() { return; }', 'self.keeper.next_drawing();', 'self.keep();', 'self.close_session();', 'self.picked = false;', 'if !self.place_all() { return; }', 'if self.joining.is_some() && !matches!(action, SAVE | SAVE_AS | QUIT) { return; }', 'if action == UNDO && self.polygon.is_some() { return self.take_back(); }']:
@@ -69,10 +68,10 @@ def nest_file_module(source):
         source = source.replace('libbreenix::crypto::sha256::sha256', 'super::sha256::sha256')
         return f'#[allow(dead_code, unused_imports)] mod {name} {{ use super::libbreenix;\n' + source + '\n}\n'
 
-    programs = ROOT / 'userspace/programs/src'
+    programs = APP
     # Only the image formats, which the fixture has beside this, take these from here.
     source = source.replace('canvas::Canvas, scene::{self, Drawing}', 'scene::Drawing')
-    return (f'#[allow(dead_code)] #[path = "{ROOT / "libs/libbreenix/src/crypto/sha256.rs"}"] mod sha256;\n'
+    return (f'#[allow(dead_code)] #[path = "{BREENIX / "libs/libbreenix/src/crypto/sha256.rs"}"] mod sha256;\n'
             f'#[path = "{programs / "no_replace.rs"}"] mod no_replace;\n'
             + nested('versions', (programs / 'guskit/versions.rs').read_text())
             + nested('file_io', job_module() + source) + '#[allow(unused_imports)] use file_io::{Over, Picture};\n')
@@ -80,41 +79,38 @@ def nest_file_module(source):
 
 def job_module():
     # The file worker is breengel's job, which needs only std. No fixture reads a version's date.
-    return (f'#[allow(dead_code)] mod breengel {{ #[path = "{ROOT / "libs/breengel/src/job.rs"}"] pub mod job;\n'
+    return (f'#[allow(dead_code)] mod breengel {{ #[path = "{BREENIX / "libs/breengel/src/job.rs"}"] pub mod job;\n'
             'pub mod local_time { pub fn now() -> i64 { 0 } pub fn in_file_name(_: i64) -> String { "now".into() } } }\n')
 
 
 class AsyncFiles(unittest.TestCase):
     def test_save_and_open_acknowledge_a_busy_frame_before_io(self):
-        revision = os.environ.get('GUSKIT_IO_BASELINE')
-        def source(path):
-            return subprocess.check_output(['git', 'show', f'{revision}:{path}'], cwd=ROOT, text=True) if revision else (ROOT / path).read_text()
-        app = source('userspace/programs/src/guskit.rs')
-        window = source('libs/breengel/src/window.rs')
+        app = (APP / 'guskit.rs').read_text()
+        window = (BREENIX / 'libs/breengel/src/window.rs').read_text()
         names = ['save', 'save_to', 'open_file', 'file_busy', 'request_file', 'start_file_io', 'poll_file_io', 'apply_drawing_result']
-        methods = '\n'.join(item(app, f'    fn {name}(') for name in names if f'    fn {name}(' in app)
-        io_module = source('userspace/programs/src/guskit/file_io.rs') if 'mod file_io;' in app else ''
+        methods = '\n'.join(item(app, f'    fn {name}(') for name in names)
+        io_module = (APP / 'guskit/file_io.rs').read_text()
         methods = stand_ins(methods)
-        # These are the I/O boundary replacements, including baseline synchronous I/O.
+        # These are the I/O boundary replacements, so that the test decides when a read ends.
         methods = methods.replace('std::fs::read(&path)', 'blocked_read(&path)')
         io_module = io_module.replace('std::fs::read(&path)', 'crate::check::blocked_read(&path)')
         io_module = io_module.replace('std::fs::read(file)', 'crate::check::blocked_read(file)')
         io_module = io_module.replace('#[path = "files.rs"]\nmod files;', 'use super::files;')
         frame = item(app[app.index('fn main()'):], '        let presentation_failed = if redraw') + ' else { false };'
         frame = frame.replace(' || !shown.is_empty() || trouble.is_some() || moves && due', '').replace('trouble.map_or_else(|| present_frame', 'present_frame').replace('redraw, shown), Err)', 'redraw, Vec::new())').replace('&mut win', 'win').replace('&mut app', 'app').replace('app.start_over();', '')
-        code = (ROOT / 'tests/fixtures/guskit_async_file.rs').read_text()
-        code = code.replace('// FILE_IO_MODULE', nest_file_module(io_module) if io_module else '')
-        code = code.replace('// FILE_IO_FIELD', 'file_io: file_io::State, known: Option<file_io::Known>,' if io_module else '')
-        code = code.replace('// FILE_IO_INIT', 'file_io: file_io::State::default(), known: None,' if io_module else '')
+        code = (GUSKIT / 'tests/fixtures/guskit_async_file.rs').read_text()
+        code = code.replace('// FILE_IO_MODULE', nest_file_module(io_module))
+        code = code.replace('// FILE_IO_FIELD', 'file_io: file_io::State, known: Option<file_io::Known>,')
+        code = code.replace('// FILE_IO_INIT', 'file_io: file_io::State::default(), known: None,')
         code = code.replace('// FILE_METHODS', methods)
         code = code.replace('// DELIVER', item(window, '    fn deliver('))
         code = code.replace('// PRESENT_FRAME', item(app, 'fn present_frame('))
         code = code.replace('// FRAME', frame)
-        code = code.replace('// BUSY_CHECK', 'if app.file_busy() { std::thread::yield_now(); }' if io_module else '')
-        code = code.replace('// POLL', 'app.poll_file_io();' if 'fn poll_file_io(' in app else '')
-        run_host(self, code.replace('CANVAS_PATH', str(ROOT / 'userspace/programs/src/guskit/canvas.rs'))
-                 .replace('FILES_PATH', str(ROOT / 'userspace/programs/src/guskit/files.rs'))
-                 .replace('ATOMIC_PATH', str(ROOT / 'libs/libbreenix/src/atomic_file.rs')))
+        code = code.replace('// BUSY_CHECK', 'if app.file_busy() { std::thread::yield_now(); }')
+        code = code.replace('// POLL', 'app.poll_file_io();')
+        run_host(self, code.replace('CANVAS_PATH', str(APP / 'guskit/canvas.rs'))
+                 .replace('FILES_PATH', str(APP / 'guskit/files.rs'))
+                 .replace('ATOMIC_PATH', str(BREENIX / 'libs/libbreenix/src/atomic_file.rs')))
 
 
 if __name__ == '__main__':

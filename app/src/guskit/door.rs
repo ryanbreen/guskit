@@ -3,7 +3,8 @@
 //! another version of the protocol learns this one's number, and begins neither. A connection from any other address is
 //! closed without a word.
 use libbreenix::{io::{self, poll_events, PollFd}, types::OwnedFd};
-use libcollab::{host::{version_refusal, VERSION}, net::TcpTransport, queue::{OutputQueues, SendError, Transport}, wire::{self, Looks, Message}};
+use super::collab::net::TcpTransport;
+use libcollab::{host::{version_refusal, VERSION}, queue::{OutputQueues, SendError, Transport}, wire::{self, Looks, Message}};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 

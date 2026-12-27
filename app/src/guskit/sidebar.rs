@@ -3,7 +3,7 @@
 //! of the file manager's sidebar. `group` says what is in it. With more rows than room it scrolls.
 use super::{libgfx, Color, Rect, Surface, Theme};
 use libbui::{drawing, text, tree::{Flag, Node, Role}, widget::{file_browser::icons::{self, mix, Icon, Palette}, scroll_bar::ScrollBar, scroll_view::ScrollView}, InputState};
-use serde_json::{json, Value};
+use libjson::{json, Value};
 
 /// An avatar, and how far the next one stands from it; at most so many stand in a row.
 const FACE: i32 = 18;

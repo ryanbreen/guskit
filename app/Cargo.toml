@@ -1,0 +1,59 @@
+# The program. It is built in a Breenix checkout, where `guskit` leads to this repository and
+# `libs` holds the libraries that the paths below name (README.md, "Build and test").
+[package]
+name = "guskit"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "A drawing app for Breenix"
+
+# The oldest Breenix commit that has what Gus Kit uses. `bdev sync-userland` stops at an older machine.
+[package.metadata]
+breenix = "9a4de8fe9c446a632b0d4defd8138e16dbe4ddf5"
+
+[workspace]
+
+[[bin]]
+name = "guskit"
+path = "src/guskit.rs"
+
+# Two programs that draw on one canvas over a real network, for Breenix's scripts/collab-pair.py.
+[[bin]]
+name = "collab-lan-host"
+path = "src/collab_lan_host.rs"
+
+[[bin]]
+name = "collab-lan-join"
+path = "src/collab_lan_join.rs"
+
+[dependencies]
+gus-image = { path = "../libs/gus-image" }
+libcollab = { path = "../libs/libcollab" }
+bgl = { path = "../../libs/bgl" }
+breengel = { path = "../../libs/breengel" }
+bwm-look = { path = "../../libs/bwm-look" }
+libbreenix = { path = "../../libs/libbreenix", features = ["std"] }
+libbui = { path = "../../libs/libbui" }
+libfont = { path = "../../libs/libfont" }
+libgfx = { path = "../../libs/libgfx" }
+libimg = { path = "../../libs/libimg" }
+libjson = { path = "../../libs/libjson" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("breenix"))'] }
+
+# As Breenix builds the rest of its desktop.
+[profile.release]
+panic = "abort"
+lto = "thin"
+opt-level = "z"
+
+[profile.release.package.gus-image]
+opt-level = 3
+
+[profile.release.package.libimg]
+opt-level = 3
+
+[profile.release.package.libbreenix]
+opt-level = 3

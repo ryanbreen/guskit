@@ -1,10 +1,10 @@
 #![allow(dead_code)]
 extern crate alloc;
-#[path = "../userspace/programs/src/guskit/canvas.rs"]
+#[path = "../app/src/guskit/canvas.rs"]
 mod canvas;
-#[path = "../userspace/programs/src/guskit/files.rs"]
+#[path = "../app/src/guskit/files.rs"]
 mod files;
-#[path = "../userspace/programs/src/guskit/scene.rs"]
+#[path = "../app/src/guskit/scene.rs"]
 mod scene;
 #[path = "fixtures/guskit_ops.rs"]
 mod ops;
@@ -26,7 +26,7 @@ fn encode(drawing: &Drawing) -> Vec<u8> { files::pack(drawing, LOOK).unwrap() }
 fn decode(file: &[u8]) -> Drawing { files::decode(file).unwrap_or_else(|why| panic!("{why}")).drawing }
 /// What every other program sees of a PNG: its size and its RGB pixels.
 fn seen(png: &[u8]) -> ((usize, usize), Vec<u8>) {
-    let image = libimg::png::decode(png).unwrap();
+    let image = gus_image::png::decode(png).unwrap();
     ((image.width as usize, image.height as usize), image.pixels.chunks(4).flat_map(|p| [p[2], p[1], p[0]]).collect())
 }
 /// Slime with an outline, lava, and a line through them, on both sides of the middle, with a strip erased.
@@ -58,8 +58,8 @@ fn parts(file: &[u8]) -> Vec<([u8; 4], u8, Vec<u8>)> {
     let word = |at: usize| u32::from_be_bytes(file[at..at + 4].try_into().unwrap());
     while at < file.len() {
         let (how, end) = (file[at + 4], at + 13 + word(at + 5) as usize);
-        assert_eq!(word(end), libimg::crc::crc32(&file[at..end]));
-        let body = if how & PACKED != 0 { libimg::inflate::zlib_decompress_exact(&file[at + 13..end], word(at + 9) as usize).unwrap() } else { file[at + 13..end].to_vec() };
+        assert_eq!(word(end), gus_image::crc::crc32(&file[at..end]));
+        let body = if how & PACKED != 0 { gus_image::inflate::zlib_decompress_exact(&file[at + 13..end], word(at + 9) as usize).unwrap() } else { file[at + 13..end].to_vec() };
         assert_eq!(body.len(), word(at + 9) as usize);
         all.push((file[at..at + 4].try_into().unwrap(), how, body));
         at = end + 4;
@@ -69,14 +69,14 @@ fn parts(file: &[u8]) -> Vec<([u8; 4], u8, Vec<u8>)> {
 /// A part under the right checksum, whose body is `length` bytes long by its own account.
 fn claims(kind: &[u8], how: u8, body: &[u8], length: usize) -> Vec<u8> {
     let part = [kind, &[how], &(body.len() as u32).to_be_bytes(), &(length as u32).to_be_bytes(), body].concat();
-    [&part[..], &libimg::crc::crc32(&part).to_be_bytes()].concat()
+    [&part[..], &gus_image::crc::crc32(&part).to_be_bytes()].concat()
 }
 fn file_of<'a>(parts: impl IntoIterator<Item = (&'a [u8; 4], u8, &'a [u8])>) -> Vec<u8> {
     parts.into_iter().fold(b"\x89GUS\x01".to_vec(), |file, (kind, how, body)| [file, claims(kind, how & !PACKED, body, body.len())].concat())
 }
 fn body(file: &[u8], kind: &[u8; 4]) -> Vec<u8> { parts(file).into_iter().find(|part| part.0 == *kind).unwrap().2 }
 
-/// The parts are in the order and of the kinds that docs/gui/guskit-format.md says, and all of the drawing is in them.
+/// The parts are in the order and of the kinds that docs/guskit-format.md says, and all of the drawing is in them.
 #[test]
 fn a_drawing_comes_back_thing_by_thing_and_pixel_by_pixel() {
     let mut drawn = everything();
@@ -142,12 +142,12 @@ fn a_hostile_drawing_is_refused_without_harm() {
     let paper = Drawing::default().paper_to_bytes();
     let refused = |parts: &[Vec<u8>]| matches!(files::decode(&[&b"\x89GUS\x01"[..], &parts.concat()].concat()), Err(Trouble::TooLarge));
     // A part that says it is huge, and many that are large in turn.
-    let zeros = libimg_encode::deflate::zlib_compact(&vec![0; 6 << 20]);
+    let zeros = gus_image::deflate::zlib_compact(&vec![0; 6 << 20]);
     assert!(refused(&[claims(b"PAPR", MUST | PACKED, &zeros, u32::MAX as usize)]));
     assert!(refused(&vec![claims(b"THNG", MUST | PACKED, &zeros, 6 << 20); 8]));
     // Three pictures of the largest size in few bytes.
     let picture = things(&Drawing::of_picture(Canvas::new(4096, 4096).into()).unwrap()).remove(0);
-    assert!(refused(&[claims(b"PAPR", MUST, &paper, paper.len()), claims(b"THNG", MUST | PACKED, &libimg_encode::deflate::zlib_compact(&picture), picture.len()).repeat(3)]));
+    assert!(refused(&[claims(b"PAPR", MUST, &paper, paper.len()), claims(b"THNG", MUST | PACKED, &gus_image::deflate::zlib_compact(&picture), picture.len()).repeat(3)]));
     println!("three that want much memory: {:?}", start.elapsed());
     assert!(start.elapsed() < Duration::from_secs(10));
 }
@@ -327,7 +327,7 @@ fn chunk_body(png: &[u8], name: &[u8; 4]) -> Vec<u8> { let at = chunk(png, name)
 /// The file with that chunk's body changed, under the right checksum.
 fn with(png: &[u8], name: &[u8; 4], body: &[u8]) -> Vec<u8> {
     let (at, chunk) = (chunk(png, name).unwrap(), [name, body].concat());
-    [&png[..at.start], &(body.len() as u32).to_be_bytes(), &chunk, &libimg::crc::crc32(&chunk).to_be_bytes(), &png[at.end..]].concat()
+    [&png[..at.start], &(body.len() as u32).to_be_bytes(), &chunk, &gus_image::crc::crc32(&chunk).to_be_bytes(), &png[at.end..]].concat()
 }
 /// The pictures that Gus Kit saved before it had files of its own open as the drawings that they are: with a chunk of
 /// everything, and with the one of a copy of unsaved work, whose picture is smaller than the drawing.

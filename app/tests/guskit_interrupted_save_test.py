@@ -1,23 +1,14 @@
 """Interrupt the app's production save adapter after an actual partial write."""
-from pathlib import Path
-import os
-import subprocess
 import unittest
-from suite_collection_test import run_rust
-ROOT = Path(__file__).resolve().parents[1]
+from extract import APP, BREENIX, run_rust
 
 class InterruptedSave(unittest.TestCase):
     def test_partial_write_then_disconnect_preserves_destination_and_cleans_temp(self):
-        rel = 'userspace/programs/src/guskit.rs'
-        old = os.environ.get('GUSKIT_OLD_COMMIT')
-        app = subprocess.check_output(['git', 'show', f'{old}:{rel}'], text=True) if old else (ROOT / rel).read_text()
-        if 'mod file_io;' in app:
-            rel = 'userspace/programs/src/guskit/file_io.rs'
-            app = subprocess.check_output(['git', 'show', f'{old}:{rel}'], text=True) if old else (ROOT / rel).read_text()
+        app = (APP / 'guskit/file_io.rs').read_text()
         self.assertEqual(app.count('save_barrier::save(&mut publish, file, &self.bytes)'), 1)
-        source = (ROOT / 'userspace/programs/src/guskit/save_barrier.rs').read_text()
+        source = (APP / 'guskit/save_barrier.rs').read_text()
         source = source.replace('//! Deterministic interruption of an app save in a suite-mode boot.', '')
-        source = source.replace('atomic_file::{self,', 'atomic_file::{').replace('#[path = "save_wait.rs"]', f'#[path = "{ROOT}/userspace/programs/src/guskit/save_wait.rs"]')
+        source = source.replace('atomic_file::{self,', 'atomic_file::{').replace('#[path = "save_wait.rs"]', f'#[path = "{APP}/guskit/save_wait.rs"]')
         run_rust(self, r'''
 extern crate self as libbreenix;
 #[path = "ATOMIC"] pub mod atomic_file;
@@ -60,6 +51,6 @@ impl Operations for Remote {
  server.join().unwrap(); assert_eq!(fs::read(dest).unwrap(),b"old drawing");
  assert_eq!(fs::read_dir(&root).unwrap().count(),2); fs::remove_dir_all(root).unwrap();
 }
-'''.replace('ATOMIC', str(ROOT / 'libs/libbreenix/src/atomic_file.rs')).replace('SOURCE', source))
+'''.replace('ATOMIC', str(BREENIX / 'libs/libbreenix/src/atomic_file.rs')).replace('SOURCE', source))
 
 if __name__ == '__main__': unittest.main()

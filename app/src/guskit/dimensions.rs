@@ -11,7 +11,7 @@ pub const MIN_HEIGHT: u32 = 600;
 
 /// The first window's client size on a screen of that size in device pixels. `chrome` is the
 /// logical width and height the desktop's bars and the window's frame take
-/// (`Look::chrome_room`, in `room.rs`); a tenth of what they leave stays free.
+/// (`chrome_room`, in `room.rs`); a tenth of what they leave stays free.
 pub fn initial_window(screen_width: u32, screen_height: u32, scale: u32, chrome: [u32; 2]) -> (u32, u32) {
     let scale = scale.max(1);
     // CURRENT_MODE reports device dimensions.

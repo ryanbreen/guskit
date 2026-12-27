@@ -139,10 +139,10 @@ impl Drawing {
             b.extend_from_slice(paper.digest.get_or_init(|| {
                 let mut b = Vec::new();
                 for (at, piece) in paper.iter() { put_place(*at, &mut b); b.extend_from_slice(&piece.digest()); }
-                libpixcheck::sha256(&b)
+                gus_image::sha256::sha256(&b)
             }));
             for (_, _, thing) in self.scene.chunks.iter().flat_map(|chunk| &chunk.things) { b.extend_from_slice(thing.digest()); }
-            libpixcheck::sha256(&b)
+            gus_image::sha256::sha256(&b)
         })
     }
     /// The drawing that `to_bytes` gave, in that layout; `None` for bytes that are none. `shown` are the width, the
@@ -257,7 +257,7 @@ impl Thing {
                 b.extend_from_slice(&image.pixels().digest());
             } else { self.put_form(&mut b); }
             self.put_rest(&mut b);
-            libpixcheck::sha256(&b)
+            gus_image::sha256::sha256(&b)
         })
     }
     fn put(&self, b: &mut Vec<u8>) {

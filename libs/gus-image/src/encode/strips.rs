@@ -1,9 +1,9 @@
 //! A PNG of RGB pixels that is written some rows at a time, so that a picture of any size takes no more memory than its
 //! file and a few of its rows. RFC 1951 sections 3.2.3 to 3.2.6, and PNG section 9.2 for the filter Up.
 use crate::deflate::Bits;
-use crate::{dimensions, write_chunk, Picture, SIGNATURE};
+use super::{dimensions, write_chunk, Picture, SIGNATURE};
 use alloc::{vec, vec::Vec};
-use libimg::png::PngError;
+use crate::png::PngError;
 
 /// How much of the picture's data goes into one chunk, at the least.
 const CHUNK: usize = 1 << 16;

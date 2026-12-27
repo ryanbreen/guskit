@@ -286,7 +286,7 @@ impl Sheet {
     /// device pixels.
     pub fn nodes(&self, pictures: &Pictures, theme: &Theme, scale: i32) -> Vec<Node> {
         let node = |key: String, parent: &str, role: Role, name: &str, r: Rect, clip: Rect| Node {
-            key, parent: Some(parent.into()), role, name: name.into(), value: serde_json::Value::Null, bounds: [r.x, r.y, r.w, r.h].map(i64::from), clip: [clip.x, clip.y, clip.w, clip.h].map(i64::from), flags: vec![Flag::Enabled, Flag::Visible],
+            key, parent: Some(parent.into()), role, name: name.into(), value: libjson::Value::Null, bounds: [r.x, r.y, r.w, r.h].map(i64::from), clip: [clip.x, clip.y, clip.w, clip.h].map(i64::from), flags: vec![Flag::Enabled, Flag::Visible],
         };
         let mut nodes = vec![node("templates".into(), "root", Role::Dialog, TITLE, self.panel, self.panel)];
         let view = self.scroll.view();
@@ -297,7 +297,7 @@ impl Sheet {
                 None => { let i = i - self.own.len(); (format!("template-{i}"), TEMPLATES[i].name, i < pictures.textures.len(), false) }
             };
             let mut card = node(key, "templates", Role::Button, name, self.whole(i, theme), view);
-            card.value = serde_json::json!({"drawn": drawn, "damaged": damaged});
+            card.value = libjson::json!({"drawn": drawn, "damaged": damaged});
             if i == self.chosen { card.flags.push(Flag::Selected); }
             nodes.push(card);
             if let Some(more) = self.more(i, theme) { nodes.push(node(format!("own-{i}-more"), "templates", Role::Button, "More", more, view)); }

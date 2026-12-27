@@ -1,7 +1,7 @@
 //! Nonblocking TCP transport for collaboration sessions.
-use crate::queue::OutputQueues;
-pub use crate::queue::{SendError, Transport};
-use alloc::{collections::BTreeMap, vec::Vec};
+use libcollab::queue::OutputQueues;
+pub use libcollab::queue::{SendError, Transport};
+use std::collections::BTreeMap;
 use libbreenix::{
     errno::Errno,
     error::Error,

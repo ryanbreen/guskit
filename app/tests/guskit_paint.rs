@@ -5,56 +5,56 @@ use libgfx::surface::Rect as Clip;
 use std::cell::Cell;
 
 #[allow(dead_code)] // The painter uses pixel regions and runs, beside the app's editing API.
-#[path = "../../../userspace/programs/src/guskit/canvas.rs"]
+#[path = "../src/guskit/canvas.rs"]
 mod canvas;
 use canvas::{textures::Paint, Canvas, Point};
 #[allow(dead_code)] // The app opens, saves, and changes drawings.
-#[path = "../../../userspace/programs/src/guskit/scene.rs"]
+#[path = "../src/guskit/scene.rs"]
 mod scene;
 use scene::{Drawing, Thing};
 #[allow(dead_code)] // The app's pointer and keys select and pull.
-#[path = "../../../userspace/programs/src/guskit/select.rs"]
+#[path = "../src/guskit/select.rs"]
 mod select;
 use libcollab::wire::{Area, Change, DrawOp, Id};
 
 #[allow(dead_code)] // The host exercises scale-one painting, not window creation.
-#[path = "../../../userspace/programs/src/guskit/dimensions.rs"]
+#[path = "../src/guskit/dimensions.rs"]
 mod dimensions;
 #[allow(dead_code)] // Interaction uses the same layout as painting.
-#[path = "../../../userspace/programs/src/guskit/layout.rs"]
+#[path = "../src/guskit/layout.rs"]
 mod layout;
 #[allow(dead_code)] // Tree publication shares the production integer HSV functions.
-#[path = "../../../userspace/programs/src/guskit/node.rs"]
+#[path = "../src/guskit/node.rs"]
 mod node;
 use layout::Layout;
 #[allow(dead_code)] // Painting reads the palette's state; the toolkit draws its buttons.
-#[path = "../../../userspace/programs/src/guskit/panel.rs"]
+#[path = "../src/guskit/panel.rs"]
 mod panel;
 use panel::{Panel, Well};
-#[path = "../../../userspace/programs/src/guskit/stroke.rs"]
+#[path = "../src/guskit/stroke.rs"]
 mod stroke;
 #[allow(dead_code)] // The app's pointer sets the corners.
-#[path = "../../../userspace/programs/src/guskit/polygon.rs"]
+#[path = "../src/guskit/polygon.rs"]
 mod polygon;
 #[allow(dead_code)] // A session's messages move the pointers; the app sends them.
-#[path = "../../../userspace/programs/src/guskit/collab.rs"]
+#[path = "../src/guskit/collab.rs"]
 mod collab;
 #[allow(dead_code)] // The app sends its own presence and measures again in a new font.
-#[path = "../../../userspace/programs/src/guskit/cursors.rs"]
+#[path = "../src/guskit/cursors.rs"]
 mod cursors;
 #[allow(dead_code)] // The app's loop asks for the time of the next moment.
-#[path = "../../../userspace/programs/src/guskit/living.rs"]
+#[path = "../src/guskit/living.rs"]
 mod living;
 #[allow(dead_code)] // The app's pointer, keys, and arrows move the view.
-#[path = "../../../userspace/programs/src/guskit/view.rs"]
+#[path = "../src/guskit/view.rs"]
 mod view;
 #[allow(dead_code)] // The app shows another drawing when its tab comes to the front.
-#[path = "../../../userspace/programs/src/guskit/screen.rs"]
+#[path = "../src/guskit/screen.rs"]
 mod screen;
-#[path = "../../../userspace/programs/src/guskit/progress.rs"]
+#[path = "../src/guskit/progress.rs"]
 mod progress;
 #[allow(dead_code)] // The app's own damage asks where its stroke lies.
-#[path = "../../../userspace/programs/src/guskit/paint.rs"]
+#[path = "../src/guskit/paint.rs"]
 mod paint;
 
 thread_local! {
@@ -214,11 +214,8 @@ mod libgfx {
     }
 }
 
-#[allow(dead_code)] // Gus Kit reads only the chrome's tones, line, and type from bwm's look.
-#[path = "../../../userspace/programs/src/bwm/look.rs"]
-mod look;
-fn chrome() -> &'static look::Look {
-    look::active()
+fn chrome() -> &'static bwm_look::Look {
+    bwm_look::active()
 }
 
 mod shapes {

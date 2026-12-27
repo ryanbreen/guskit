@@ -1,11 +1,8 @@
 //! PNG encoding for capture/export consumers without GPU upload authority.
-#![no_std]
-extern crate alloc;
-pub use libimg::deflate;
 mod strips;
 use alloc::vec::Vec;
-use libimg::{crc::crc32_parts, work};
-use libimg::png::{Image, PngError, PngError::*};
+use crate::{crc::crc32_parts, work};
+use crate::png::{Image, PngError, PngError::*};
 const SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
 fn dimensions(w:u32,h:u32)->Result<(),PngError> {
     if w==0 || h==0 {return Err(BadHeader);}
@@ -28,7 +25,6 @@ fn straight(c: u8, a: u8) -> u8 {
 /// What `encode` makes a file of.
 pub trait Picture { fn file(self) -> Result<Vec<u8>, PngError>; }
 /// Premultiplied BGRA becomes depth-8 RGB or RGBA, filter zero, one IDAT.
-/// claim-lint:ok: docs/gui/breengel.md sections 7, 8 and 13 and docs/gui/gpu.md section 2 specify this contract.
 impl Picture for &Image {
     fn file(self) -> Result<Vec<u8>, PngError> { encode_with(self, crate::deflate::zlib_compress) }
 }

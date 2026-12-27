@@ -1,9 +1,9 @@
 //! What Gus Kit's drawing remembers: taking a thing, moving and resizing it as it looks, and keeping it in a file.
 #![allow(dead_code)]
 extern crate alloc;
-#[path = "../userspace/programs/src/guskit/canvas.rs"] mod canvas;
-#[path = "../userspace/programs/src/guskit/files.rs"] mod files;
-#[path = "../userspace/programs/src/guskit/scene.rs"] mod scene;
+#[path = "../app/src/guskit/canvas.rs"] mod canvas;
+#[path = "../app/src/guskit/files.rs"] mod files;
+#[path = "../app/src/guskit/scene.rs"] mod scene;
 #[path = "fixtures/guskit_ops.rs"] mod ops;
 use canvas::{shape::{Shape, Style}, textures::Paint, Canvas};
 use libcollab::wire::{self, Area, Change, DrawOp, Point};

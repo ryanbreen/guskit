@@ -1,13 +1,11 @@
 #![allow(dead_code)]
 extern crate alloc;
-#[path = "../userspace/programs/src/guskit/dimensions.rs"] mod dimensions;
-extern crate self as libbui;
-#[path = "../libs/libbui/src/tree.rs"] pub mod tree;
-#[path = "../userspace/programs/src/guskit/canvas.rs"] mod canvas;
-#[path = "../userspace/programs/src/guskit/scene.rs"] mod scene;
-#[path = "../userspace/programs/src/guskit/collab.rs"] mod collab;
-#[path = "fixtures/guskit_ops.rs"] mod ops;
-#[path = "../userspace/programs/src/guskit/node.rs"] mod node;
+#[path = "../src/guskit/dimensions.rs"] mod dimensions;
+#[path = "../src/guskit/canvas.rs"] mod canvas;
+#[path = "../src/guskit/scene.rs"] mod scene;
+#[path = "../src/guskit/collab.rs"] mod collab;
+#[path = "../../tests/fixtures/guskit_ops.rs"] mod ops;
+#[path = "../src/guskit/node.rs"] mod node;
 use canvas::{shape::{Shape, Style}, textures::{Paint, TEXTURES}, Canvas};
 use collab::Core;
 use libcollab::{coverage, queue::{SendError, Transport, QUEUE_LIMIT}, wire::{encode, Area, Change, DrawOp, Id, Message, Point, Sight, BEFORE, MAX_POINTS}};
@@ -77,7 +75,7 @@ fn undo_removes_only_its_owners_target_and_node_reports_answers() {
     expected.pencil(&[(1,0),(1,3)],[4,5,6]);
     assert_eq!(host.model.canvas.seen(4,4).pixels(),expected.pixels());
     let n=node::collab([0,0,4,4],&host.model);
-    assert_eq!(n.key,"collab"); assert_eq!(n.role,tree::Role::Status);
+    assert_eq!(n.key,"collab"); assert_eq!(n.role,libbui::tree::Role::Status);
     assert_eq!(n.value["role"],"host"); assert_eq!(n.value["name"],"Host");
     assert_eq!(n.value["peers"],json!([{"id":1,"name":"Guest"}]));
     assert_eq!(n.value["state"],"connected"); assert!(n.value["reason"].is_null());
@@ -209,7 +207,7 @@ fn pending_peers_wait_at_the_sequencing_barrier_and_converge() {
     assert_eq!(b.model.peer.response(1),Some(&libcollab::peer::Response::Ack {global:1}));
 }
 
-#[path = "../userspace/programs/src/collab_lan_script.rs"] mod lan_script;
+#[path = "../src/collab_lan_script.rs"] mod lan_script;
 #[test]
 fn lan_script_converges_through_two_cores() {
     struct Buffer(Vec<u8>);

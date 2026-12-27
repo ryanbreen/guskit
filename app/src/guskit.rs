@@ -79,19 +79,16 @@ fn retitle<E>(title: &mut String, next: String, window: u64, set_title: impl FnO
 }
 
 #[path = "guskit/dimensions.rs"] mod dimensions;
-// bwm's look, of which Gus Kit reads only the room its bars and a window's frame take.
-#[allow(dead_code)]
-#[path = "bwm/look.rs"] mod look;
 #[path = "guskit/room.rs"] mod room;
 /// The room bwm's chrome takes in the look the session chose, once `breengel::look::apply`
 /// has run.
 fn chrome_room() -> [u32; 2] {
-    chrome().chrome_room()
+    room::chrome_room(chrome())
 }
 /// bwm's look in the session's choice: the chrome's tones, accent, hairline and type, which
 /// Gus Kit's palette continues.
-fn chrome() -> &'static look::Look {
-    look::Look::named(Theme::active_name()).unwrap_or(&look::Look::CURRENT)
+fn chrome() -> &'static bwm_look::Look {
+    bwm_look::Look::named(Theme::active_name()).unwrap_or(&bwm_look::Look::CURRENT)
 }
 #[path = "guskit/layout.rs"] mod layout;
 use layout::Layout;
@@ -219,7 +216,7 @@ impl SessionDialog {
     /// and its `session-address` and `session-name` fields.
     fn nodes(&self, message: &str, window: Rect, scale: i32) -> Vec<breengel::tree::Node> {
         let status = if self.model.status().is_empty() { message } else { self.model.status() };
-        node::dialog(self.dialog.tree_nodes("session-dialog", Some("root"), window), "session-dialog", &[Self::ADDRESS, Self::NAME], serde_json::json!({"status": status}), scale)
+        node::dialog(self.dialog.tree_nodes("session-dialog", Some("root"), window), "session-dialog", &[Self::ADDRESS, Self::NAME], libjson::json!({"status": status}), scale)
     }
 }
 /// What the file picker keeps between uses in a run: the reader that lists and makes folders off
@@ -1468,13 +1465,13 @@ fn publish(win: &mut Window, app: &App, menu: &MenuBar, font_size: f32) {
     children.extend(app.tab_nodes().into_iter().map(scaled));
     children.extend(app.sheet_nodes());
     if let Some(dialog) = &app.session_dialog { children.extend(dialog.nodes(&app.message, app.logical_window(), l.scale)); }
-    if let Some(q) = app.confirm.as_ref().filter(|q| q.shown()) { children.extend(node::dialog(q.dialog.tree_nodes("confirm", Some("root"), app.logical_window()), "confirm", &[], serde_json::json!({"error": q.dialog.error()}), l.scale)); }
-    if let Some((d, _)) = &app.pictures.own.asking { children.extend(node::dialog(d.tree_nodes("template", Some("root"), app.logical_window()), "template", &[], serde_json::json!({"error": d.error()}), l.scale)); }
+    if let Some(q) = app.confirm.as_ref().filter(|q| q.shown()) { children.extend(node::dialog(q.dialog.tree_nodes("confirm", Some("root"), app.logical_window()), "confirm", &[], libjson::json!({"error": q.dialog.error()}), l.scale)); }
+    if let Some((d, _)) = &app.pictures.own.asking { children.extend(node::dialog(d.tree_nodes("template", Some("root"), app.logical_window()), "template", &[], libjson::json!({"error": d.error()}), l.scale)); }
     if let Some(asking) = &app.asking {
         let key = asking.key();
-        children.extend(node::dialog(asking.dialog.tree_nodes(key, Some("root"), app.logical_window()), key, &[], serde_json::Value::Null, l.scale));
+        children.extend(node::dialog(asking.dialog.tree_nodes(key, Some("root"), app.logical_window()), key, &[], libjson::Value::Null, l.scale));
     }
-    win.set_tree(Tree { root: Node { key: "root".into(), parent: None, role: Role::Window, name: app.live().map_or_else(||"Gus Kit".into(),|s|format!("Gus Kit ({})",s.core.model.name)), value: serde_json::Value::Null, bounds, clip: bounds, flags: vec![Flag::Enabled, Flag::Visible] }, children });
+    win.set_tree(Tree { root: Node { key: "root".into(), parent: None, role: Role::Window, name: app.live().map_or_else(||"Gus Kit".into(),|s|format!("Gus Kit ({})",s.core.model.name)), value: libjson::Value::Null, bounds, clip: bounds, flags: vec![Flag::Enabled, Flag::Visible] }, children });
 }
 /// The keys that only change what others mean: Control, Shift, Alt, and Command.
 fn is_modifier(keycode: u32) -> bool { matches!(keycode, 29 | 42 | 54 | 56 | 97 | 100 | 125 | 126) }
@@ -2217,10 +2214,10 @@ mod tests {
         assert_eq!((app.color(), app.panel.is_open()), (node::hsv_to_rgb(120, 254, 254), true), "the square's corner");
     }
 
-    /// An app with the fonts of this checkout and the Text tool chosen.
+    /// An app with the fonts of the Breenix that this is checked out in and the Text tool chosen.
     fn writing_app() -> (App, Pointer) {
         let mut app = canvas_area_app(1);
-        app.faces = Faces::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fonts"));
+        app.faces = Faces::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../fonts"));
         let mut pointer = Pointer::new();
         pointer.key(&mut app, 20, "t", Modifiers::default());
         assert_eq!((app.tool, app.faces.list().len()), (TEXT, app.layout.fonts.len()));
@@ -2567,7 +2564,7 @@ mod tests {
     /// Every template in a view of every size is the same drawing after a save, for a guest, and after an Undo.
     #[test]
     fn every_template_comes_back_from_a_file_and_takes_an_undo_in_a_session() {
-        let faces = Faces::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fonts"));
+        let faces = Faces::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../fonts"));
         for size in [(300, 200), (1000, 600), (1148, 654), (2400, 1600)] { for template in &templates::TEMPLATES {
             let drawing = sheet::picture(template, size, &faces);
             let (same, _) = Drawing::from_bytes(scene::pack::LAYOUT, &drawing.to_bytes(), None).unwrap_or_else(|| panic!("{} at {size:?}", template.name));
@@ -2877,7 +2874,7 @@ mod tests {
         assert!(picture_in(&path).same(&drawn));
 
         open_sheet(&mut app);
-        assert_eq!((sheet_node(&app, "own-0").name.as_str(), &sheet_node(&app, "own-0").value["drawn"]), ("Miez- 1-2 \u{1f431}", &serde_json::json!(true)));
+        assert_eq!((sheet_node(&app, "own-0").name.as_str(), &sheet_node(&app, "own-0").value["drawn"]), ("Miez- 1-2 \u{1f431}", &libjson::json!(true)));
         press_node(&mut app, &mut pointer, "own-0");
         let_work_end(&mut app);
         assert!(app.unsaved_at(0) && app.tabs.front == 1, "the other drawing is in its tab");
@@ -2923,12 +2920,12 @@ mod tests {
         for op in lava_and_line() { page.act_alone(&op); }
         let file = file_io::pack(&page, file_io::Look::default()).unwrap();
         // One is still a picture, as Gus Kit saved them before.
-        std::fs::write(folder.join("Picture 00.png"), include_bytes!("../../../tests/fixtures/guskit_moving.png")).unwrap();
+        std::fs::write(folder.join("Picture 00.png"), include_bytes!("../../tests/fixtures/guskit_moving.png")).unwrap();
         for i in 1..50 { std::fs::write(folder.join(format!("Picture {i:02}.gus")), &file).unwrap(); }
         for (name, bytes) in [("Broken.gus", &file[..file.len() / 2]), ("Empty.gus", b""), ("notes.txt", b"\x89PNG"), ("letter.gus", b"Dear cat"), (".hidden.gus", &file)] { std::fs::write(folder.join(name), bytes).unwrap(); }
         open_sheet(&mut app);
         let own: Vec<_> = app.sheet_nodes().into_iter().filter(|n| n.key.starts_with("own-") && !n.key.ends_with("-more")).collect();
-        assert_eq!((own.len(), own[0].name.as_str(), &own[0].value["damaged"]), (51, "Broken", &serde_json::json!(true)));
+        assert_eq!((own.len(), own[0].name.as_str(), &own[0].value["damaged"]), (51, "Broken", &libjson::json!(true)));
         assert!(own[1..].iter().all(|n| n.value["drawn"] == true));
         // The damaged one opens nothing.
         press_node(&mut app, &mut pointer, "own-0");
@@ -3712,7 +3709,7 @@ mod tests {
         assert_eq!(pointer.move_to(&mut app, (r[0] + r[2] - 2, y)), Handled::Redraw);
         pointer.button(&mut app, false, (r[0] + r[2] - 2, y));
         let caret = session_node(&app, "session-address/caret");
-        assert_eq!((caret.parent.as_deref(), &caret.value["selection"]), (Some("session-address"), &serde_json::json!([0, 8])));
+        assert_eq!((caret.parent.as_deref(), &caret.value["selection"]), (Some("session-address"), &libjson::json!([0, 8])));
         pointer.send(&mut app, Event::Text { text: "h".into() });
         assert_eq!(app.session_dialog.as_ref().unwrap().address(), "h", "typing replaces what was selected");
     }
@@ -3814,10 +3811,10 @@ mod tests {
     fn the_first_window_leaves_a_tenth_of_what_each_look_s_chrome_leaves() {
         // The size once held the old chrome's (4, 100), giving 1148x630 in every look.
         for name in ["current", "fixture", "alt"] {
-            let look = look::Look::named(name).unwrap();
+            let look = bwm_look::Look::named(name).unwrap();
             let frame = 2 * look.border_width;
             let room = (1280 - frame as u32, 800 - (look.taskbar_height + look.appbar_height + look.title_bar_height + frame) as u32);
-            assert_eq!(dimensions::initial_window(1280, 800, 1, look.chrome_room()), (room.0 * 9 / 10, room.1 * 9 / 10), "{name}");
+            assert_eq!(dimensions::initial_window(1280, 800, 1, room::chrome_room(look)), (room.0 * 9 / 10, room.1 * 9 / 10), "{name}");
         }
     }
 
@@ -4038,8 +4035,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let finish = |app: &mut App| { app.start_file_io(); while app.file_busy() { app.settle(); std::thread::yield_now(); } };
-        let bmp = libimg::bmp::encode_bmp_24(904, 710, &[90; 904 * 710 * 3]);
-        for (name, photo, moves) in [("Boat.PNG", &include_bytes!("../../../tests/fixtures/guskit_moving.png")[..], true), ("photo.bmp", &bmp, false)] {
+        let bmp = gus_image::bmp::encode_bmp_24(904, 710, &[90; 904 * 710 * 3]);
+        for (name, photo, moves) in [("Boat.PNG", &include_bytes!("../../tests/fixtures/guskit_moving.png")[..], true), ("photo.bmp", &bmp, false)] {
             let (path, beside) = (dir.join(name), dir.join(name).with_extension("gus"));
             std::fs::write(&path, photo).unwrap();
             let mut app = canvas_area_app(1);
@@ -4129,7 +4126,7 @@ mod tests {
         // An export is no save.
         assert_eq!((app.file.as_deref(), app.status(), app.status_kind(), app.dirty()), (None, "Exported \u{201c}dots.png\u{201d}", StatusKind::Success, true));
         let png = std::fs::read(dir.join("dots.png")).unwrap();
-        let image = libimg::png::decode(&png).unwrap();
+        let image = gus_image::png::decode(&png).unwrap();
         assert!(image.width > 8000 && image.width <= 16_384, "{}", image.width);
         // Another file there is asked about in the picker, and kept as a version.
         app.put(pen(&[(80_000, 90)], [0, 0, 200]));

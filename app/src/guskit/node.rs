@@ -1,6 +1,6 @@
 //! Pure semantic nodes and the restored integer HSV picker mapping.
 use libbui::tree::{Flag, Node, Role};
-use serde_json::{json, Value};
+use libjson::{json, Value};
 
 fn node(key: &str, role: Role, bounds: [i64; 4], value: Value) -> Node {
     Node { key: key.into(), parent: Some("root".into()), role, name: key.into(), value,
