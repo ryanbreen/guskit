@@ -7,9 +7,8 @@ Version 2.0 (LICENSE-APACHE), at your option.
 It has no code from anyone else, and depends on no crate from a registry. The app for Breenix
 links libraries of Breenix, which keep their own license, version 2 of the GPL:
 https://github.com/ryanbreen/breenix/blob/main/LICENSE
-All of them but bwm-look also have the Classpath exception:
+All of them have the Classpath exception, so a binary of the app need not be under the GPL:
 https://github.com/ryanbreen/breenix/blob/main/EXCEPTIONS.md
-Because of bwm-look, a binary of the app is under version 2 of the GPL as a whole.
 
 Fonts
 -----

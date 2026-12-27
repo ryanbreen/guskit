@@ -93,6 +93,6 @@ it](CLEAN-ROOM.md). Nothing here picks up an issue by itself, and I decide what 
 Gus Kit is under MIT OR Apache-2.0, whichever you like ([MIT](LICENSE-MIT),
 [Apache-2.0](LICENSE-APACHE)). The [NOTICE](NOTICE) names its fonts, which come with Breenix.
 
-The app for Breenix is built with Breenix's `libs/bwm-look`, which is under version 2 of the
-GPL with no exception for programs that link it. So a copy that you give out as a binary is
-under version 2 of the GPL as a whole, while the source here stays MIT OR Apache-2.0.
+The app links Breenix's libraries. They're under version 2 of the GPL, with [an
+exception](https://github.com/ryanbreen/breenix/blob/main/EXCEPTIONS.md) for programs that link
+them, so a binary that you give out can stay MIT OR Apache-2.0, too.
