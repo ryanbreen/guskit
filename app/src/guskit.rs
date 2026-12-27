@@ -1944,7 +1944,7 @@ fn main() {
         let next = (living && moves || !app.moving().is_empty() && !app.living.is_away()).then(|| app.living.wake(now));
         let wobble = app.jiggle.wake(now).into_iter().chain(app.slosh.wake(now)).min().filter(|_| !app.living.is_away());
         let behind = app.screen.is_behind().then_some(Duration::ZERO);
-        let wait = app.cursors.wake(now).into_iter().chain(next).chain(wobble).chain(behind).chain(app.layers.wake()).chain(app.go_wake(now)).fold(wait, Duration::min);
+        let wait = app.cursors.wake(now).into_iter().chain(next).chain(wobble).chain(behind).chain(app.layers.wake(now)).chain(app.go_wake(now)).fold(wait, Duration::min);
         let wait_ns = wait.as_nanos() as u64;
         // One wait for this window's events, the session's sockets, and the next thing due.
         let mut waits = connected.then(|| {

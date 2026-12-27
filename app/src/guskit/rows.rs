@@ -135,7 +135,11 @@ fn called(thing: &Thing) -> String {
     let paint = thing.paint();
     format!("{} {what}", if paint.is_plain() { color(paint.color) } else { texture(paint) })
 }
-fn texture(paint: Paint) -> &'static str { TEXTURES.get(usize::from(paint.texture)).map_or("Plain", |texture| texture.name) }
+/// A wall of bricks is a brick wall.
+fn texture(paint: Paint) -> &'static str {
+    let name = TEXTURES.get(usize::from(paint.texture)).map_or("Plain", |texture| texture.name);
+    name.strip_suffix('s').filter(|one| !one.ends_with('s')).unwrap_or(name)
+}
 /// The word that a child has for a color.
 fn color(color: [u8; 3]) -> &'static str {
     let (hue, sat, val) = node::rgb_to_hsv(color);

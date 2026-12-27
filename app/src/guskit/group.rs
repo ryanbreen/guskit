@@ -454,7 +454,9 @@ pub(super) mod tests {
         for name in ["fish", "dog", "moon", "boat"] {
             let (one, other) = (session_of(&alex, name).unwrap(), session_of(&sam, name).unwrap());
             assert!(one.core.model.canvas.state() == other.core.model.canvas.state(), "{name}");
-            assert_eq!(one.core.model.peer.log().len(), match name { "dog" => 2, "boat" => 0, _ => 1 }, "{name}");
+            // Without the host's own words about who did it, and when.
+            let done = one.core.model.peer.log().iter().filter(|said| !matches!(said, libcollab::wire::Message::Apply { op: DrawOp::Sign { .. }, .. })).count();
+            assert_eq!(done, match name { "dog" => 2, "boat" => 0, _ => 1 }, "{name}");
         }
         // One takes back only what is theirs, and only there.
         alex.turn_to(alex.tabs.visit_of((1, sam.tabs.pages[1].id)).unwrap());

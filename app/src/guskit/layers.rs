@@ -96,7 +96,7 @@ pub struct Layers {
     /// The half minute that the times are told of, when the list last moved by itself, and when it wants to go on.
     half: u32,
     moved: Option<Instant>,
-    wakes: Option<Duration>,
+    wakes: Option<Instant>,
 }
 impl Default for Layers {
     fn default() -> Self {
@@ -130,7 +130,7 @@ impl Layers {
     }
     pub fn drop_pictures(&mut self) { self.pictures = Pictures::default(); }
     /// How long until the panel goes on by itself.
-    pub fn wake(&self) -> Option<Duration> { self.wakes }
+    pub fn wake(&self, now: Instant) -> Option<Duration> { self.wakes.map(|at| at.saturating_duration_since(now)) }
     fn at(&self, key: Key) -> Option<usize> { self.lines.iter().position(|line| line.key == key && !line.inner || line.key == key && !key.1) }
     fn line(&self, key: Key) -> Option<&Line> { self.at(key).map(|i| &self.lines[i]) }
     /// Take in a drawing, if it is another one than the list is of.
@@ -237,7 +237,8 @@ impl Layers {
         let part = y - at.y;
         let ids = line.ids(of);
         let (first, last) = (*ids.first()?, *ids.last()?);
-        let over = Drop { place: Place::Over(first), mark: Mark::Line { y: at.y, x: begin(line.level) } };
+        let inner = usize::from(line.inner);
+        let over = Drop { place: Place::Over(first), mark: Mark::Line { y: at.y, x: begin(line.level + inner) } };
         if line.kind == Kind::Group {
             if part < ROW / 4 { return self.lands(over, first, false, goes); }
             if line.open || part < ROW * 3 / 4 { return self.lands(Drop { place: Place::Into(first), mark: Mark::Group(i) }, first, true, goes); }
@@ -250,7 +251,7 @@ impl Layers {
             let Some(group) = of.thing(id).and_then(|thing| thing.note().group) else { break };
             (level, id) = (level - 1, group);
         }
-        self.lands(Drop { place: Place::Under(id), mark: Mark::Line { y: at.bottom(), x: begin(level) } }, id, false, goes)
+        self.lands(Drop { place: Place::Under(id), mark: Mark::Line { y: at.bottom(), x: begin(level + inner) } }, id, false, goes)
     }
     /// It, unless that is in what goes.
     fn lands(&self, drop: Drop, beside: Id, into: bool, goes: &[Id]) -> Option<Drop> {
@@ -322,7 +323,7 @@ impl Spots {
         let time = if line.last.is_some() { last.right() } else { made.right() } + 5;
         // The paper has nobody and no time.
         let name = if line.kind == Kind::Paper { Rect::new(left, at.y, wide(left), ROW) } else { Rect::new(left, at.y + 3, wide(left), 18) };
-        Self { arrow: Rect::new(x + 1, at.y + (ROW - 14) / 2, 14, 14), picture, name, made, last, time: Rect::new(time, made.y, wide(time), FACE), eye, lock }
+        Self { arrow: Rect::new(x - 2, at.y + (ROW - 20) / 2, 20, 20), picture, name, made, last, time: Rect::new(time, made.y, wide(time), FACE), eye, lock }
     }
 }
 
@@ -379,7 +380,8 @@ impl Pictures {
         let (Some(cell), Some(surface)) = (self.made.get(&key), &self.surface) else { return false };
         let (s, (w, h)) = (fb.ui_scale() as i32, (cell.size.0 as i32, cell.size.1 as i32));
         let at = Clip::new(r.x * s + (r.w * s - w) / 2, r.y * s + (r.h * s - h) / 2, w, h);
-        if w > 0 { libgfx::blit::blit_parts(fb, surface, &[(at, self.place(cell.at))], 1); }
+        // Not by `blit_parts`: with that, a picture that the upper edge of the list cuts came out black in a guest.
+        if w > 0 { let from = self.place(cell.at); libgfx::blit::blit_stretched(fb, surface, at, Clip::new(from.0, from.1, w, h)); }
         true
     }
 }
@@ -495,7 +497,7 @@ impl App {
             let (x, down) = layers.scroll.offset();
             if layers.scroll.set_offset(x, down + if by == 0 { past.signum() } else { by }) { layers.news = true; }
             layers.moved = Some(now);
-            layers.wakes = Some(Duration::from_millis(16));
+            layers.wakes = Some(now + Duration::from_millis(16));
         } else { layers.moved = None; }
         let into = layers.drags().and_then(|(_, drop)| drop).and_then(|drop| match drop.mark { Mark::Group(i) => Some(&layers.lines[i]), Mark::Line { .. } => None }).filter(|line| !line.open).map(|line| line.key);
         let Some(held) = &mut layers.held else { return };
@@ -503,10 +505,10 @@ impl App {
             (None, _) => held.over = None,
             (Some(key), Some((over, since))) if key == over => {
                 let left = OPENS.saturating_sub(now.duration_since(since));
-                if left.is_zero() { held.over = None; layers.open.insert(key); (layers.stale, layers.wakes) = (true, Some(Duration::ZERO)); }
-                else { layers.wakes = Some(layers.wakes.map_or(left, |wake| wake.min(left))); }
+                if left.is_zero() { held.over = None; layers.open.insert(key); (layers.stale, layers.wakes) = (true, Some(now)); }
+                else { layers.wakes = Some(layers.wakes.map_or(now + left, |wake| wake.min(now + left))); }
             }
-            (Some(key), _) => { held.over = Some((key, now)); layers.wakes = Some(layers.wakes.map_or(OPENS, |wake| wake.min(OPENS))); }
+            (Some(key), _) => { held.over = Some((key, now)); layers.wakes = Some(layers.wakes.map_or(now + OPENS, |wake| wake.min(now + OPENS))); }
         }
     }
     /// Make those of the pictures in view that are not of what is there now, for a moment in each frame. A hand that draws
@@ -521,7 +523,7 @@ impl App {
         for line in &layers.lines[seen] {
             let shows = (line.things(of, THINGS), of.base());
             if layers.pictures.side == side && layers.pictures.has(line.key, &shows) { continue; }
-            if began.elapsed() >= MAKING { layers.wakes = Some(Duration::ZERO); return; }
+            if began.elapsed() >= MAKING { layers.wakes = Some(began); return; }
             // One that the graphics card refuses is missing alone.
             if let Err(why) = layers.pictures.make(of, line.key, shows, side, |key| keys.contains(key)) { eprintln!("Gus Kit: {why}"); return; }
             layers.news = true;
@@ -788,7 +790,7 @@ impl App {
             if named.is_none() {
                 avatar(fb, spots.made, &layers.face(line.made.as_ref()), theme);
                 if let Some(who) = &line.last { avatar(fb, spots.last, &layers.face(Some(who)), theme); }
-                let told = if target == Some(line.key.0) && line.kind == Kind::Group { "New drawings go in here".into() } else { line.last.as_ref().or(line.made.as_ref()).map_or_else(|| "unknown".into(), |who| ago(now, who.time)) };
+                let told = if target == Some(line.key.0) && line.kind == Kind::Group { "Drawing in here".into() } else { line.last.as_ref().or(line.made.as_ref()).map_or_else(|| "unknown".into(), |who| ago(now, who.time)) };
                 text::draw_in(fb, &told, &spots.time, text::Align::Left, theme.text.small, faint(theme.text_secondary), theme);
             }
             let quiet = mix(ground, theme.text_secondary, 90);
