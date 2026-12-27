@@ -269,7 +269,7 @@ mod tests {
     use libcollab::wire::{Area, DrawOp};
 
     /// The sky is the drawing's paper: where the picture ends it has the paper's color and the paper's stars, what is erased on
-    /// it shows the paper again, and Fill beside it colors the paper and leaves the picture.
+    /// it shows the picture again, and Fill beside it colors the paper and leaves the picture.
     #[test]
     fn the_night_is_paper_and_the_picture_has_no_edge_on_it() {
         let faces = Faces::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../fonts"));
@@ -293,7 +293,7 @@ mod tests {
         } }
         assert!(stars > 500, "{stars}");
         for op in collab::stroke(6, 21, Style::Outline, night, &[(100, 60), (900, 200)]) { drawing.act_alone(&op); }
-        for i in 0..=100 { let at = (100 + i * 8, 60 + i * 14 / 10); assert_eq!(drawing.part(Area::new(at.0, at.1, 1, 1)).color(0, 0), night.fill(at.0, at.1), "{at:?}"); }
+        for i in 0..=100 { let at = (100 + i * 8, 60 + i * 14 / 10); assert_eq!(drawing.part(Area::new(at.0, at.1, 1, 1)).color(0, 0), seen.color((at.0 - all.x) as usize, (at.1 - all.y) as usize), "{at:?}"); }
         let saturn = Area::new(700, 200, 40, 40);
         let was = drawing.part(saturn);
         drawing.act_alone(&DrawOp::Fill { gesture: 0, at: (-90_000, 7), paint: Paint::plain([240, 190, 210]).into() });

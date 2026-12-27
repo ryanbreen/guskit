@@ -1,5 +1,5 @@
 //! Gus Kit's sequenced canvas and bounded session driver.
-use super::{canvas::{shape::{self, Style}, textures::{edge, Paint}, History, Point}, scene::{pack::LAYOUT, Drawing}};
+use super::{canvas::{shape::{self, Style}, textures::{edge, Paint}, History, Point}, scene::Drawing};
 use libcollab::{
     host::{Event, HostCore, Output, VERSION},
     peer::{PeerCore, Response},
@@ -158,7 +158,7 @@ impl Model {
     fn drawn(&self, log: &[Message], live: &Live, from: usize) -> Option<Drawing> {
         let (done, mut drawing) = match self.marks.iter().rev().find(|mark| mark.0 <= from) {
             Some((done, drawing)) => (*done, drawing.clone()),
-            None => (0, Drawing::from_bytes(LAYOUT, self.peer.base(), None)?.0),
+            None => (0, Drawing::from_bytes(self.peer.base())?),
         };
         let places = live.places();
         for &at in &places[places.partition_point(|&at| at < done)..] {
@@ -286,6 +286,8 @@ pub struct Core {
     /// How many bytes came, over all connections.
     pub arrived: usize,
     pub closing: BTreeSet<u32>,
+    /// What this user last showed the host.
+    shown: Presence,
 }
 impl Core {
     pub fn host(name: &str, mut canvas: Drawing) -> Self {
@@ -302,6 +304,7 @@ impl Core {
             input: Vec::new(),
             arrived: 0,
             closing: BTreeSet::new(),
+            shown: Presence::default(),
         };
         core.model
             .receive(Message::SyncChunk {
@@ -331,6 +334,7 @@ impl Core {
             input: Vec::new(),
             arrived: 0,
             closing: BTreeSet::new(),
+            shown: Presence::default(),
         }
     }
     pub fn connect(&mut self, conn: u32) {
@@ -408,6 +412,7 @@ impl Core {
             let out = host.presence(presence);
             self.outputs(out);
         } else if let (Some(peer), "connected") = (self.model.id, self.model.state) {
+            self.shown = presence.clone();
             let frame = wire::encode(&Message::Presence { peer, presence }).expect("bounded presence");
             self.queues.presence(1, peer, frame);
         }
@@ -585,12 +590,33 @@ impl Core {
     }
 }
 
+/// After how long without a word a guest asks its host for one, and how long that may take.
+const QUIET: Duration = Duration::from_secs(5);
+const ANSWER: Duration = Duration::from_secs(15);
+/// Whether the host of a session is still there. It answers each pointer that it is shown, so a guest who hears nothing shows
+/// the last one again. The kernel's own question (`net`) is not enough: between two virtual machines QEMU answers that.
+pub struct Pulse { arrived: usize, heard: Instant, asked: Option<Instant> }
+impl Pulse {
+    pub fn new(now: Instant) -> Self { Self { arrived: 0, heard: now, asked: None } }
+    pub fn beat(&mut self, core: &mut Core, now: Instant) {
+        if core.arrived != self.arrived { *self = Self { arrived: core.arrived, heard: now, asked: None }; }
+        if core.model.role == "host" || core.model.state != "connected" { return; }
+        match self.asked {
+            Some(at) if now.duration_since(at) >= ANSWER => core.closed(1, "receive"),
+            Some(_) => {}
+            None => if now.duration_since(self.heard) >= QUIET { self.asked = Some(now); core.show(core.shown.clone()); },
+        }
+    }
+}
+
 #[path = "net.rs"] pub mod net;
 pub struct Session {
     pub core: Core,
     transport: net::TcpTransport,
     /// How many of the model's changes the app has shown.
     shown: u64,
+    /// For one that has a connection of its own to the host.
+    pulse: Option<Pulse>,
 }
 impl Session {
     pub fn host(
@@ -603,6 +629,7 @@ impl Session {
             core: Core::host(name, canvas),
             transport: net::TcpTransport::bind(address, port)?,
             shown: 0,
+            pulse: None,
         })
     }
     pub fn join(address: [u8; 4], port: u16, name: &str) -> Result<Self, libbreenix::error::Error> {
@@ -612,10 +639,11 @@ impl Session {
             core: Core::join(name),
             transport,
             shown: 0,
+            pulse: Some(Pulse::new(Instant::now())),
         })
     }
     /// A session of a drawing whose connections somebody else accepts and gives to `adopt`, or that goes over a line.
-    pub fn among(core: Core) -> Self { Self { core, transport: net::TcpTransport::client(), shown: 0 } }
+    pub fn among(core: Core) -> Self { Self { core, transport: net::TcpTransport::client(), shown: 0, pulse: None } }
     /// Whether anything came since the app last asked.
     pub fn news(&mut self) -> bool { let now = self.core.model.changes; std::mem::replace(&mut self.shown, now) != now }
     /// Go on with somebody's connection, on which `bytes` came so far.
@@ -694,6 +722,7 @@ impl Session {
                 self.core.flush(id, &mut self.transport);
             }
         }
+        if let Some(pulse) = &mut self.pulse { pulse.beat(&mut self.core, Instant::now()); }
         // Drain refusal frames before a protocol-requested close; send errors and
         // queue overflow discard the affected queue and close immediately.
         let closed: Vec<_> = self

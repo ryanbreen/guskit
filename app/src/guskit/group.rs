@@ -145,6 +145,7 @@ impl App {
                 continue;
             }
             match said.get(i).unwrap_or(&Said::Away) {
+                Said::Nothing => rows.push(Row::new(Item::Away, format!("Looking for {name}"))),
                 Said::Away => rows.push(Row::new(Item::Away, format!("{name} is away"))),
                 Said::Other(version) => {
                     let what = if *version > VERSION { format!("{name} has a newer Gus Kit. Update this one to draw together.") } else { format!("{name} has an older Gus Kit, which needs an update to draw together.") };
@@ -182,8 +183,13 @@ impl App {
             if let Some(session) = self.session_of(to) { session.adopt(visitor.fd, &visitor.bytes); }
         }
     }
-    /// Bring the sidebar up to date; returns whether it changed.
+    /// Bring the sidebar up to date, and the names of the drawings that are visited: their owners can save them under other
+    /// ones. Returns whether the sidebar changed.
     pub fn follow_people(&mut self) -> bool {
+        if let Some(group) = &self.group {
+            let visits = self.tabs.pages.iter_mut().filter_map(|page| page.visit.as_mut()).chain(self.joining.iter_mut().filter_map(|joining| joining.visit.as_mut()));
+            for visit in visits { if let Some(name) = group.lines.name(visit.link, visit.place.1) { visit.drawing = text(name); } }
+        }
         let (rows, r) = (self.people(), self.sidebar());
         self.group.as_mut().is_some_and(|group| group.bar.show(rows, r, Theme::active()))
     }
@@ -473,6 +479,17 @@ pub(super) mod tests {
         turns(&mut [&mut alex, &mut sam]);
         assert_eq!(points(&sam), 0);
     }
+    /// Whoever saves a drawing gives it a name, and those who have it open see that one from then on.
+    #[test]
+    fn a_visitor_sees_the_name_that_a_drawing_gets_meanwhile() {
+        let (mut alex, mut sam) = two();
+        click(&mut alex, "fish");
+        turns(&mut [&mut alex, &mut sam]);
+        assert!(alex.title().contains("fish"), "{}", alex.title());
+        sam.tabs.pages[0].name = "shark".into();
+        turns(&mut [&mut alex, &mut sam]);
+        assert!(alex.title().contains("shark") && alex.drawing_name() == "shark", "{}", alex.title());
+    }
     /// What a closed or lost drawing leaves with the others is an unsaved drawing of theirs, which says so, and can be taken
     /// back step by step.
     #[test]
@@ -568,6 +585,35 @@ pub(super) mod tests {
         assert_eq!((alex.name_at(3), alex.unsaved_at(3), alex.whole_at(3).state()), ("fish (copy)".into(), true, fish));
         alex.keeper.finish().unwrap();
         assert!(alex.keeper.copy(alex.tabs.pages[3].id).is_some());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    /// That work is in no file while its copy cannot be written, so Gus Kit stays open and says so, whether the user quits or
+    /// closes the last tab. The session goes on meanwhile.
+    #[test]
+    fn work_that_the_owner_did_not_answer_holds_the_end_until_it_is_written() {
+        let dir = std::env::temp_dir().join(format!("guskit-unanswered-end-{}", std::process::id()));
+        for last_tab in [false, true] {
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let folder = dir.join(versions::FOLDER);
+            std::fs::write(&folder, "in its place").unwrap();
+            let (mut alex, mut sam) = two();
+            click(&mut alex, "fish");
+            turns(&mut [&mut alex, &mut sam]);
+            while last_tab && alex.tabs.pages.len() > 1 { alex.close_page(0); }
+            alex.keeper = Keeper::new(folder.clone());
+            // Sam's computer says nothing any more.
+            alex.put(line((10, 300), (200, 300)));
+            let drawn = alex.whole().state();
+            let end = |alex: &mut App| if last_tab { alex.request_close(0) } else { alex.perform(unsaved::Pending::Quit) };
+            end(&mut alex);
+            assert!(!alex.quit && alex.is_visit(alex.tabs.front) && alex.status().contains("Quit again"), "{}", alex.status());
+            std::fs::remove_file(&folder).unwrap();
+            end(&mut alex);
+            assert!(alex.quit, "{}", alex.status());
+            let kept: Vec<_> = std::fs::read_dir(&folder).unwrap().map(|e| super::super::file_io::open_copy(e.unwrap().path()).unwrap()).collect();
+            assert!(kept.iter().any(|copy| matches!(copy, (super::super::file_io::Completion::Opened { image, .. }, true) if image.state() == drawn)), "{} copies", kept.len());
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
     /// Whoever gives up on a drawing that its owner still reads from a file is no guest of it afterwards.

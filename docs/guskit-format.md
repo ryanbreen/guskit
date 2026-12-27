@@ -34,11 +34,13 @@ A part is packed when that makes it shorter. The parts are, in this order:
 | `VIEW` | no | 4, 4, and 4 bytes: the place in the middle of the view, across and down, each with a sign, and the zoom in 256ths of true size |
 | `TINY` | no | A PNG of the drawing, at most 480 pixels wide and high, for lists of files. It is not packed again |
 | `PAPR` | yes | The paper, below. There is exactly one |
+| `BACK` | no | The background as it was before somebody drew on it, below, for the eraser. Without it a drawing looks the same, and the eraser bares the paper there |
 | `THNG` | yes | Some of the things, below. A part ends with the thing that brings it to 1 MiB or more, so a large drawing has several, and damage in one leaves the others |
 | `ROOM` | no | Zeros, which only make the file longer ([Memory](#memory)) |
 | `DONE` | yes | 4 bytes: how many things the drawing has. It is the last part, and nothing follows it |
 
-`COPY`, `VIEW`, `TINY`, and `ROOM` can be missing, and a drawing without things has no `THNG`.
+`COPY`, `VIEW`, `TINY`, and `ROOM` can be missing, a drawing without a background has no `BACK`, and one without things has
+no `THNG`.
 
 ## What a reader does
 
@@ -57,7 +59,7 @@ parts themselves do.
 
 A small file can unpack to a very large one. So a file of *n* bytes may have at most 64 *n* + 16,777,216 bytes in its unpacked
 parts, and at most 64 *n* + 33,554,432 pixels that have a color for each: those of its pictures from elsewhere, and
-those of the pieces of paper on which something is. A reader stops at the first part that goes beyond that, before it
+those of the pieces of paper on which something is, and those of a background that differ from these. A reader stops at the first part that goes beyond that, before it
 unpacks the part. Few drawings need more, such as several large pictures of one color. For those the writer adds a `ROOM` as
 long as it takes, so whatever is saved opens again.
 
@@ -69,7 +71,7 @@ fewer things than the one who opened the file.
 
 ## The paper and the things
 
-What is packed into `PAPR` and `THNG` is written in the same way as in a message of a session (`libs/libcollab/src/wire.rs`):
+What is packed into `PAPR`, `BACK`, and `THNG` is written in the same way as in a message of a session (`libs/libcollab/src/wire.rs`):
 
 | Name here | Bytes |
 |---|---|
@@ -95,6 +97,9 @@ cover its 4,096 pixels exactly:
 | 3 | Something that moves | 1 byte for the material, 3 for the color, and a place where its pattern begins |
 | 4 | A color for each | 3 bytes for each pixel |
 | 5 | All of the piece in one paint, as its only run | A paint, and a place where its pattern begins |
+| 6 | Only in `BACK`, for all of the piece: the same as the paper's piece at that place | |
+
+**`BACK`** has the pieces of the background in the same way as `PAPR` has its own: a count, and for each its place and its runs.
 
 **`THNG`** has a count, and as many things, the lowest first. The things of the next `THNG` lie over those. A thing is:
 
@@ -121,5 +126,6 @@ Letters are pixels, and not a text with a font, so a drawing looks the same wher
 ## Pictures of before
 
 Before it had files of its own, Gus Kit saved PNGs, with the drawing beside the picture in a chunk `gkOB`. The oldest have only
-what moves, in one called `gkMT`. Every one of them still opens as the drawing that it is, and `guskit/files.rs` has their
-bytes. Gus Kit writes neither any more.
+what moves, in one called `gkMT`. Each still opens as the drawing that it is, and `guskit/files.rs` has their
+bytes. One of *n* bytes may have at most 64 *n* + 33,554,432 pixels with a color for each beside those of its picture, and one
+that has more is refused as too large. Gus Kit writes neither any more.

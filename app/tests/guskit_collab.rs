@@ -391,6 +391,20 @@ fn the_whole_drawing_has_what_is_on_its_way_until_the_log_has_it() {
     peer.closed(1, "disconnected");
     assert!(peer.model.canvas.seen(8, 8).same(&theirs) && peer.model.whole().seen(8, 8).same(&theirs));
 }
+/// A host whose computer went without a word is asked after a while, and the session ends when no answer comes. One that
+/// is there answers, though nobody draws.
+#[test]
+fn a_guest_ends_the_session_of_a_host_that_answers_no_more() {
+    let (mut host, mut guest, start) = (Core::host("Host", Drawing::default()), Core::join("Child"), std::time::Instant::now());
+    host.connect(1);
+    let mut pulse = collab::Pulse::new(start);
+    for second in 0..100 {
+        carry(&mut guest, 1, &mut host, 1);
+        if second < 60 { carry(&mut host, 1, &mut guest, 1); }
+        pulse.beat(&mut guest, start + std::time::Duration::from_secs(second));
+        if !(60..80).contains(&second) { assert_eq!(guest.model.state == "connected", second < 60, "after {second} s"); }
+    }
+}
 #[test]
 fn a_second_welcome_ends_the_session_and_leaves_the_drawing_as_it_was() {
     let canvas = old(8, 8, |c| c.shape(&Shape::new(3, Style::Filled, 1, &[(1, 1), (5, 5)]), Paint { texture: 9, color: [0; 3] }));

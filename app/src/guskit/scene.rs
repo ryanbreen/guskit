@@ -14,25 +14,31 @@
 //! The paper has one paint without an end (`Scene::base`), which a fill on open paper changes. What lies on it and is no
 //! thing is kept in pieces: what was poured between several things, a background (`Rest::Paper`), and the oldest things of
 //! a drawing that has more of them than `MOST` or takes more memory for them than `ROOM`. These look as before, and can no
-//! more be taken alone.
+//! more be taken alone. A background is kept as it came, too, for what is erased on it (`back`).
 use super::canvas::{BARE, shape::{self, along, Path, Row, Within}, textures::Paint, Canvas, Color, Kept};
 use libcollab::wire::{self, Area, Change, DrawOp, Id, Look, Point, Rest, BEFORE};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
 #[path = "pour.rs"] mod pour;
+#[path = "back.rs"] mod back;
 #[path = "pack.rs"] pub mod pack;
 #[path = "tiles.rs"] pub mod tiles;
 #[path = "written.rs"] pub mod written;
 #[path = "image.rs"] pub mod image;
 use image::Image;
-#[cfg(test)] #[allow(unused_imports)] pub use pour::LIMIT;
+#[cfg(test)] #[allow(unused_imports)] pub use {back::PIECES, pour::LIMIT};
 
 /// The most things of a drawing, and the most bytes that they take.
 const MOST: usize = 20_000;
 const ROOM: usize = 24 << 20;
 /// The side of a piece of the paper.
 const TILE: i32 = 64;
+/// As many pixels as a piece in one paint takes the memory of.
+const FLAT: i64 = 32;
+/// The most pixels that a background takes on the paper beside those for its bytes. That of a window of 4096 by 4096, the
+/// largest, takes 55 million.
+const LAID: i64 = 1 << 26;
 /// The things that share one box to find them by.
 const CHUNK: usize = 64;
 /// The most pixels of a thing with marks that is made whole, once, and of a region that is filled pixel by pixel. What is
@@ -637,6 +643,12 @@ impl Thing {
         }
         layers
     }
+    /// The rows in a window that an eraser took from it, which lay in the box `base` then.
+    fn cut_by(&self, base: Area, points: &[Point], width: u8, window: &Within) -> Vec<Row> {
+        if size(base) != size(self.to) { return shape::stretched(points, i32::from(width), pair(base), pair(self.to), window); }
+        let points: Vec<Point> = points.iter().map(|p| moved(*p, base, self.to)).collect();
+        shape::stroke(&points, i32::from(width), Paint::plain([0; 3]), window)
+    }
     /// Every pixel of it in an area, with its marks.
     fn cells(&self, area: Area) -> Cells {
         let whole = area == self.bounds() && pixels(area) <= WHOLE;
@@ -665,10 +677,7 @@ impl Thing {
             let same = size(mark.base) == size(self.to);
             match &mark.what {
                 What::Cut { points, width } => {
-                    let cut = if same {
-                        let points: Vec<Point> = points.iter().map(|p| moved(*p, mark.base, self.to)).collect();
-                        shape::stroke(&points, i32::from(*width), Paint::plain([0; 3]), &window)
-                    } else { shape::stretched(points, i32::from(*width), pair(mark.base), pair(self.to), &window) };
+                    let cut = self.cut_by(mark.base, points, *width, &window);
                     cells.top.set(&cut, 0);
                     under.set(&cut, 0);
                     solid.set(&cut, false);
@@ -892,6 +901,8 @@ impl Piece {
         }
         match self { Self::Each(canvas) => canvas, Self::One(..) => unreachable!("just made") }
     }
+    /// How many pixels it takes the memory of.
+    fn size(&self) -> i64 { match self { Self::One(..) => FLAT, Self::Each(_) => i64::from(TILE * TILE) } }
     fn is_bare(&self) -> bool { matches!(self, Self::Each(canvas) if canvas.is_bare()) }
     /// Whether the pixel with that number is bare.
     fn is_bare_at(&self, i: usize) -> bool { matches!(self, Self::Each(canvas) if canvas.cell(i).0 == BARE) }
@@ -944,6 +955,8 @@ pub struct Scene {
     base: Paint,
     /// What else was painted on the paper itself.
     paper: Arc<Paper>,
+    /// The background as it was laid on the paper, for the eraser to show it again (`back`).
+    back: Arc<Paper>,
     chunks: Vec<Arc<Chunk>>,
     count: usize,
     weight: usize,
@@ -957,7 +970,7 @@ pub struct Scene {
     coming: Option<(Id, Arc<Vec<Arc<[u8]>>>)>,
 }
 impl Default for Scene {
-    fn default() -> Self { Self { base: WHITE, paper: Arc::default(), chunks: Vec::new(), count: 0, weight: 0, last: 0, open: BTreeMap::new(), coming: None } }
+    fn default() -> Self { Self { base: WHITE, paper: Arc::default(), back: Arc::default(), chunks: Vec::new(), count: 0, weight: 0, last: 0, open: BTreeMap::new(), coming: None } }
 }
 const WHITE: Paint = Paint { texture: 0, color: [255; 3] };
 impl Scene {
@@ -1022,20 +1035,24 @@ impl Scene {
             }
         }
     }
-    /// Bare some rows of the paper.
+    /// Bare some rows of the paper, or show the background there.
     fn wipe(&mut self, rows: &[Row]) {
         let Some(area) = extent(rows) else { return };
         let met: Vec<Point> = self.pieces(area).map(|(at, _)| at).collect();
         if met.is_empty() { return; }
-        let paper = Paper::change(&mut self.paper);
+        let mut all = std::mem::take(&mut self.paper);
+        let paper = Paper::change(&mut all);
         for at in met {
             let Some(piece) = paper.get_mut(&at) else { continue };
             let area = Piece::area(at);
-            // The path went by it.
+            // The path went by it, or nobody drew there.
             if cut(rows, &within(area)).is_empty() { continue; }
+            if self.back.get(&at).is_some_and(|back| Arc::ptr_eq(back, piece)) { continue; }
             Arc::make_mut(piece).each(at).wipe((area.x, area.y), rows);
+            self.restore(piece, at, rows);
             if piece.is_bare() { paper.remove(&at); }
         }
+        self.paper = all;
     }
     /// The pieces of the paper that touch an area, without looking for each that could.
     fn pieces(&self, area: Area) -> impl Iterator<Item = (Point, &Arc<Piece>)> {
@@ -1047,25 +1064,29 @@ impl Scene {
         near.into_iter().flatten().chain(all.into_iter().flatten())
     }
     /// Paint the lowest things on the paper while there are more than `most`, or more than one that take more memory than
-    /// `room`. That changes no pixel.
-    fn press(&mut self, most: usize, room: usize) {
+    /// `room`. That changes no pixel. The pieces that the paper gets by that take their memory from `left`, in pixels: `None`
+    /// once that is not enough.
+    fn press(&mut self, most: usize, room: usize, left: &mut i64) -> Option<()> {
         while self.count > most || self.weight > room && self.count > 1 {
             let (_, thing) = self.remove((0, 0));
             let pieces = Paper::change(&mut self.paper);
-            // A row of pieces at a time.
+            // Some pieces of a row at a time.
             let bounds = thing.bounds();
-            for j in bounds.y.div_euclid(TILE)..=(bounds.y + bounds.h - 1).div_euclid(TILE) {
+            let columns = bounds.x.div_euclid(TILE)..=(bounds.x + bounds.w - 1).div_euclid(TILE);
+            for (j, i) in (bounds.y.div_euclid(TILE)..=(bounds.y + bounds.h - 1).div_euclid(TILE)).flat_map(|j| columns.clone().step_by(CHUNK).map(move |i| (j, i))) {
                 let mut rows: BTreeMap<i32, Vec<Row>> = BTreeMap::new();
-                for (y, x) in thing.painted(Area::new(bounds.x, j * TILE, bounds.w, TILE)) {
+                for (y, x) in thing.painted(Area::new(i * TILE, j * TILE, CHUNK as i32 * TILE, TILE)) {
                     for i in x.start.div_euclid(TILE)..=(x.end - 1).div_euclid(TILE) { rows.entry(i).or_default().push((y, x.start.max(i * TILE)..x.end.min((i + 1) * TILE))); }
                 }
                 for (i, rows) in rows {
                     let at = (i, j);
                     let area = Piece::area(at);
                     let layers = thing.layers(&within(area));
+                    let before = pieces.get(&at).map_or(0, |piece| piece.size());
                     if let Some(Layer::Rows { paint, anchor, rows }) = layers.last() {
-                        if many(rows) == pixels(area) { pieces.insert(at, Arc::new(Piece::One(*paint, if paint.is_plain() { (0, 0) } else { *anchor }))); continue; }
+                        if many(rows) == pixels(area) { pack::spend(left, FLAT - before)?; pieces.insert(at, Arc::new(Piece::One(*paint, if paint.is_plain() { (0, 0) } else { *anchor }))); continue; }
                     }
+                    pack::spend(left, pixels(area) - before)?;
                     let old = pieces.entry(at).or_insert_with(|| Arc::new(Piece::bare()));
                     // As it shows on the paper: the soft edge of a letter has some of that. Nothing else does, and a pattern takes long.
                     let mut shown = Canvas::new(TILE as usize, TILE as usize);
@@ -1077,6 +1098,7 @@ impl Scene {
                 }
             }
         }
+        Some(())
     }
     /// Paint all that lies in an area onto a canvas with its first pixel at `corner`. The places are those that `from` has.
     fn paint(&self, canvas: &mut Canvas, corner: Point, area: Area, from: Far) {
@@ -1102,10 +1124,12 @@ impl Scene {
     }
     /// The bytes that it takes beside another one, which shares most of it: its paper, its things, and their pictures.
     fn beside(&self, other: &Self) -> usize {
-        let paper = if Arc::ptr_eq(&other.paper, &self.paper) { 0 } else {
+        let paper = |own: &Arc<Paper>, other: &Arc<Paper>| -> usize {
+            if Arc::ptr_eq(other, own) { return 0; }
             // Its list of pieces is its own, too.
-            self.paper.iter().map(|(at, piece)| 32 + match &**piece { Piece::Each(canvas) if other.paper.get(at).is_none_or(|old| !Arc::ptr_eq(old, piece)) => canvas.bytes(), _ => 0 }).sum()
+            own.iter().map(|(at, piece)| 32 + match &**piece { Piece::Each(canvas) if other.get(at).is_none_or(|old| !Arc::ptr_eq(old, piece)) => canvas.bytes(), _ => 0 }).sum()
         };
+        let paper = paper(&self.paper, &other.paper) + paper(&self.back, &other.back);
         let first = self.chunks.iter().zip(&other.chunks).take_while(|(a, b)| Arc::ptr_eq(a, b)).count();
         let last = self.chunks[first..].iter().rev().zip(other.chunks[first..].iter().rev()).take_while(|(a, b)| Arc::ptr_eq(a, b)).count();
         let things = |scene: &Self| -> Vec<Arc<Thing>> { scene.chunks[first..scene.chunks.len() - last].iter().flat_map(|chunk| &chunk.things).map(|thing| thing.2.clone()).collect() };
@@ -1284,11 +1308,12 @@ impl Drawing {
             DrawOp::Put { part, rest, bytes, .. } => self.put(id, *part, *rest, bytes),
             DrawOp::Begin { .. } | DrawOp::Undo => {}
         }
-        self.scene.press(MOST, ROOM);
+        let _ = self.scene.press(MOST, ROOM, &mut { i64::MAX });
     }
     fn changes(&mut self) { (self.state, self.used) = Default::default(); }
     /// Take a part of the drawing `bytes` (`Self::to_bytes`), and with the last one put that under all that is here: the
-    /// things, and what was poured on the paper. One that is none, or that lacks a part, puts nothing there.
+    /// things, and what was poured on the paper. One that is none, that lacks a part, or that takes more memory on the paper
+    /// than so many bytes may (`LAID`), puts nothing there.
     fn put(&mut self, id: Id, part: u32, rest: Rest, bytes: &Arc<[u8]>) {
         let Some(local) = id.local.checked_sub(part) else { return };
         let first = Id { local, ..id };
@@ -1296,24 +1321,19 @@ impl Drawing {
         if parts.iter().map(|part| part.len()).sum::<usize>() + bytes.len() > wire::MAX_PUT { return; }
         Arc::make_mut(&mut parts).push(bytes.clone());
         if rest == Rest::More { self.scene.coming = Some((first, parts)); return; }
-        let Some((Self { scene: mut put, .. }, _)) = Self::from_bytes(pack::LAYOUT, &parts.concat(), None) else { return };
-        put.press(0, 0);
+        let bytes = parts.concat();
+        let Some(Self { scene: mut put, .. }) = Self::from_bytes(&bytes) else { return };
+        if put.press(0, 0, &mut (LAID + bytes.len() as i64 * 64)).is_none() { return; }
         // The numbers of its things are the same on every side, and far from those of what is drawn with a tool.
         let mut next = local.wrapping_mul(MOST as u32 + 1);
         for chunk in &mut put.chunks { for thing in &mut Arc::make_mut(chunk).things { next = next.wrapping_add(1); thing.0 = Id { peer: id.peer, local: next | 1 << 31 }; } }
         put.chunks.append(&mut self.scene.chunks);
         // Somebody has painted all of the paper meanwhile, or else some of it.
         if self.scene.base != WHITE { (put.base, put.paper) = (self.scene.base, Arc::default()); }
-        let paper = Paper::change(&mut put.paper);
-        for (at, piece) in self.scene.paper.iter() {
-            let (Some(tile), Piece::Each(over)) = (paper.get_mut(at), &**piece) else { paper.insert(*at, piece.clone()); continue };
-            let tile = Arc::make_mut(tile).each(*at);
-            over.each_run(None, |run| if run.material != BARE {
-                let (x, y) = (run.x as i32, run.y as i32);
-                tile.copy(over, (0, 0), &(x..x + run.width as i32, y..y + 1));
-            });
-        }
-        self.scene = Scene { chunks: put.chunks, base: put.base, paper: put.paper, count: self.scene.count + put.count, weight: self.scene.weight + put.weight, ..self.scene.clone() };
+        let mut back = put.paper.clone();
+        Scene::lay(&mut back, &self.scene.back);
+        Scene::lay(&mut put.paper, &self.scene.paper);
+        self.scene = Scene { chunks: put.chunks, base: put.base, paper: put.paper, back, count: self.scene.count + put.count, weight: self.scene.weight + put.weight, ..self.scene.clone() };
     }
     /// The thing that an operation begins or goes on with, and where that is: `None` once somebody has removed it. One
     /// that was erased meanwhile, or that has become paper, begins again under its number, for the rest to be one thing.
@@ -1349,7 +1369,7 @@ impl Drawing {
         new.keep_marks(old.to);
         if fits(new.to) { self.scene.set(spot, new); }
     }
-    /// Bare the paper along a path, and take that from every thing there.
+    /// Bare the paper along a path, or show its background, and take that from every thing there.
     fn erase(&mut self, points: &Arc<[Point]>, width: u8) {
         let Some(area) = Area::round(points.iter().copied()).map(|a| a.wider(i32::from(width) + 1)) else { return };
         let rows = shape::stroke(points, width.into(), WHITE, &within(area));

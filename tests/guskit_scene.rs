@@ -8,7 +8,7 @@ extern crate alloc;
 use canvas::{shape::{Shape, Style}, textures::Paint, Canvas};
 use libcollab::wire::{self, Area, Change, DrawOp, Point};
 use ops::{pick, some_op, stroke, Dice};
-use scene::{pack::LAYOUT, tiles::{self, Patch, Step, Tiles}, Drawing};
+use scene::{tiles::{self, Patch, Step, Tiles}, Drawing};
 use std::{collections::BTreeMap, time::{Duration, Instant}};
 
 /// A stroke as a hand draws one: up to 80 points, a few pixels apart, with a pen, a brush, or a texture.
@@ -78,7 +78,7 @@ fn a_drawing_of_5000_strokes_costs_what_an_empty_one_does() {
     println!("to find a thing: {look:?}; to take one in hand: up to {worst:?}; a step of a drag: {step:?}, at most {slowest:?}");
     assert!(look < Duration::from_millis(1) && worst < Duration::from_millis(60) && step < Duration::from_millis(8));
     let start = Instant::now();
-    let opened = Drawing::from_bytes(LAYOUT, &bytes, None).unwrap().0;
+    let opened = Drawing::from_bytes(&bytes).unwrap();
     println!("to open it: {:?}", start.elapsed());
     assert!(opened.state() == drawing.state());
 }
@@ -402,6 +402,36 @@ fn a_fill_inside_a_letter_shows_while_it_is_resized() {
         }
     }
 }
+/// The edge of a letter is soft: a pixel there has some of the letter's color and some of what lies beside it. So a fill in
+/// the opening of an "o" shows through its edge, and a fill of the letter takes the edge along. The letter beside it, and
+/// the outer edge, stay as they are.
+#[test]
+fn a_fill_in_a_letter_leaves_no_specks_at_its_soft_edge() {
+    let (area, middles) = (Area::new(0, 0, 200, 100), [(50.0, 50.0), (150.0, 50.0)]);
+    let away = |(x, y): Point, i: usize| (x as f32 - middles[i].0).hypot(y as f32 - middles[i].1);
+    let level = |at: Point| middles.iter().enumerate().map(|(i, _)| ((40.0 - away(at, i)).min(away(at, i) - 25.0) * 6.0 + 7.5).clamp(0.0, 15.0) as u8).max().unwrap();
+    let levels: Vec<u8> = (0..200 * 100).map(|i| level((i % 200, i / 200))).collect();
+    let (red, blue) = (Paint::plain([200, 0, 0]), Paint::plain([0, 0, 200]));
+    for exact in [scene::LIMIT.get(), 0] {
+        scene::LIMIT.set(exact);
+        let mut drawing = Drawing::default();
+        drawing.act_alone(&DrawOp::Letters { gesture: 1, part: 0, paint: Paint::plain([0; 3]).into(), area, coverage: libcollab::coverage::pack(&levels).into() });
+        let before = seen(&drawing, (200, 100));
+        let check = |drawing: &Drawing, ink: Paint, what: &str| {
+            let now = seen(drawing, (200, 100));
+            for (x, y) in (0..100).flat_map(|y| (0..200).map(move |x| (x, y))) {
+                let (part, color) = (u16::from(level((x, y))), now.color(x as usize, y as usize));
+                let under = if away((x, y), 0) < 32.0 { [200, 0, 0] } else { [255; 3] };
+                let mix: [u8; 3] = std::array::from_fn(|c| ((u16::from(ink.color[c]) * part + under[c] * (15 - part) + 7) / 15) as u8);
+                if x < 100 { assert_eq!(color, mix, "{what} at {x}, {y}, level {part}"); } else { assert_eq!(color, before.color(x as usize, y as usize), "{what} at {x}, {y}"); }
+            }
+        };
+        drawing.act_alone(&ops::fill((50, 50), red));
+        check(&drawing, Paint::plain([0; 3]), "the opening");
+        drawing.act_alone(&ops::fill((50, 17), blue));
+        check(&drawing, blue, "the letter");
+    }
+}
 /// From far off a line one pixel wide stays a line without a gap that shows clearly, wherever it runs, and a pattern is
 /// calm: its mean color.
 #[test]
@@ -534,7 +564,7 @@ fn looks_as_on_a_canvas() {
 /// The drawing that somebody gets who opens or joins: all of it, or the test stops.
 fn again(drawing: &Drawing) -> Drawing {
     let bytes = drawing.to_bytes();
-    let same = Drawing::from_bytes(LAYOUT, &bytes, None).expect("its own bytes").0;
+    let same = Drawing::from_bytes(&bytes).expect("its own bytes");
     let all = round(drawing);
     if i64::from(all.w) * i64::from(all.h) < 1 << 19 { assert_eq!(first_difference(&same.part(all), &drawing.part(all)), None); }
     assert_eq!(same.used(), drawing.used());
@@ -723,6 +753,118 @@ fn saved(drawing: &Drawing) -> Drawing {
     let opened = files::decode(&files::pack(drawing, look).unwrap()).unwrap_or_else(|why| panic!("{why}"));
     assert_eq!(opened.look, Some(look));
     opened.drawing
+}
+/// A background goes into a file with what was drawn over it, and the eraser finds it there. A piece that nobody drew on is
+/// written once.
+#[test]
+fn a_file_has_the_background_under_what_was_poured_on_it() {
+    let mut picture = Drawing::default();
+    for i in 0..200 { picture.act_alone(&stroke(3, Paint::plain([100 + i as u8 / 2, 90, 40]), &[(i, 0), (i, 299)])); }
+    let mut drawing = Drawing::default();
+    drawing.act_alone(&DrawOp::Put { gesture: 1, part: 0, rest: wire::Rest::Paper, bytes: picture.to_bytes().into() });
+    let (before, state, bytes) = (seen(&drawing, (200, 300)), drawing.state(), drawing.to_bytes().len());
+    assert!(bytes < drawing.paper_to_bytes().len() + 200);
+    for op in [stroke(9, Paint::plain([0; 3]), &[(-20, 70), (230, 70)]), ops::fill((50, 20), Paint::plain([0, 0, 200]))] { drawing.act_alone(&op); }
+    assert_eq!([color(&drawing, 150, 10), color(&drawing, 150, 200)], [[0, 0, 200], before.color(150, 200)]);
+    let mut same = saved(&again(&drawing));
+    assert!(same.state() == drawing.state());
+    same.act_alone(&ops::erase(200, &[(-20, 40), (230, 40)]));
+    assert!(same.state() == state && first_difference(&seen(&same, (200, 300)), &before).is_none());
+}
+/// A drawing on a background with those things on it.
+fn on_background(ops: impl IntoIterator<Item = DrawOp>) -> Drawing {
+    let (mut picture, mut drawing) = (Drawing::default(), Drawing::default());
+    for op in ops { picture.act_alone(&op); }
+    drawing.act_alone(&DrawOp::Put { gesture: 1, part: 0, rest: wire::Rest::Paper, bytes: picture.to_bytes().into() });
+    drawing
+}
+/// What is poured inside a loop of the pen on a background goes along with the loop, as on bare paper, and leaves the
+/// background behind.
+#[test]
+fn a_fill_in_a_loop_on_a_background_goes_along() {
+    let (black, blue) = (Paint::plain([0; 3]), Paint::plain([0, 0, 200]));
+    let ring = |at: i32, r: f32| -> Vec<Point> { (0..=36).map(|i| { let a = i as f32 * std::f32::consts::TAU / 36.0; (at + (r * a.cos()) as i32, at + (r * a.sin()) as i32) }).collect() };
+    let gradient = on_background((0..300).map(|i| stroke(3, Paint::plain([100 + i as u8 / 3, 90, 40]), &[(i, 0), (i, 399)])));
+    // Also by its rows, as one that is too large to go by its pixels.
+    for exact in [scene::LIMIT.get(), 0] {
+        scene::LIMIT.set(exact);
+        let mut drawing = gradient.clone();
+        let before = seen(&drawing, (300, 400));
+        drawing.act_alone(&stroke(3, black, &ring(100, 40.0)));
+        drawing.act_alone(&ops::fill((100, 100), blue));
+        assert_eq!([(100, 100), (100, 130), (72, 100), (160, 100)].map(|(x, y)| color(&drawing, x, y)), [blue.color, blue.color, blue.color, before.color(160, 100)]);
+        let id = pick(&drawing, (140, 100), 2).unwrap();
+        let (at, by) = (drawing.thing(id).unwrap().place(), (90, 200));
+        drawing.act_alone(&ops::place(id, at.moved(by), by));
+        assert_eq!([(190, 300), (190, 330), (162, 300)].map(|(x, y)| color(&drawing, x, y)), [blue.color; 3]);
+        assert!(first_difference(&drawing.part(Area::new(0, 0, 300, 200)), &{ let mut part = Canvas::new(300, 200); part.copy(&before, (0, 0), &(0..300, 0..200)); part }).is_none());
+    }
+    scene::LIMIT.set(1 << 23);
+    let (green, by) = (Paint::plain([20, 160, 60]), (3500, 3500));
+    let mut large = on_background([ops::shape(3, 1, None, Some(green), &[(0, 0), (8191, 8191)])]);
+    large.act_alone(&stroke(9, black, &ring(1600, 1500.0)));
+    let start = Instant::now();
+    large.act_alone(&ops::fill((1600, 1600), blue));
+    println!("a fill of a loop of 3,000 by 3,000 pixels: {:?}", start.elapsed());
+    let id = pick(&large, (3100, 1600), 2).unwrap();
+    let at = large.thing(id).unwrap().place();
+    large.act_alone(&ops::place(id, at.moved(by), by));
+    assert_eq!([(1600, 1600), (5100, 5100), (3700, 5100), (5100, 6500)].map(|(x, y)| color(&large, x, y)), [green.color, blue.color, blue.color, blue.color]);
+}
+/// Paper in a shade that a sky goes through is no edge in that sky, for a frame lies between the two. Another paper leaves the
+/// sky as it was.
+#[test]
+fn a_fill_goes_over_the_paper_s_color_inside_a_picture() {
+    let shade = |i: i32| Paint::plain([100 + (i / 3) as u8, 90, 40]);
+    let mut drawing = on_background((0..300).map(|i| stroke(3, shade(i), &[(i, 0), (i, 299)])).chain([ops::shape(3, 9, Some(Paint::plain([0; 3])), None, &[(0, 0), (299, 299)])]));
+    let before = seen(&drawing, (290, 290));
+    drawing.act_alone(&ops::fill((-500, 0), shade(150)));
+    assert!(drawing.base() == shade(150) && first_difference(&seen(&drawing, (290, 290)), &before).is_none());
+    let blue = Paint::plain([0, 0, 200]);
+    drawing.act_alone(&ops::fill((30, 100), blue));
+    assert_eq!([(30, 100), (150, 100), (280, 200), (-500, 0)].map(|(x, y)| drawing.part(Area::new(x, y, 1, 1)).color(0, 0)), [blue.color, blue.color, blue.color, shade(150).color]);
+}
+/// A fill of a background in one color takes nothing for its pixels, however large that is, and one with more pieces than a
+/// search remembers leaves the drawing as it is.
+#[test]
+fn a_fill_of_a_large_background_takes_little_memory() {
+    let (green, blue) = (Paint::plain([20, 160, 60]), Paint::plain([0, 0, 200]));
+    scene::PIECES.set(0);
+    let mut large = on_background([ops::shape(3, 1, None, Some(green), &[(0, 0), (8191, 8191)])]);
+    let start = Instant::now();
+    large.act_alone(&ops::fill((4000, 4000), blue));
+    println!("a fill of a background of 67 million pixels: {:?}", start.elapsed());
+    assert_eq!([(0, 0), (8191, 8191), (4000, 4000), (8192, 5)].map(|(x, y)| color(&large, x, y)), [blue.color, blue.color, blue.color, [255; 3]]);
+    assert!(large.to_bytes().len() < 1 << 20);
+    let mut many = on_background((0..300).map(|i| stroke(3, Paint::plain([100 + i as u8 / 3, 90, 40]), &[(i, 0), (i, 299)])));
+    let state = many.state();
+    many.act_alone(&ops::fill((100, 100), blue));
+    assert!(many.state() == state);
+    scene::PIECES.set(1 << 17);
+    many.act_alone(&ops::fill((100, 100), blue));
+    assert_eq!(color(&many, 200, 200), blue.color);
+}
+/// A few bytes from another computer that say many pieces with a color for each pixel are no drawing.
+#[test]
+fn a_small_message_takes_no_large_memory() {
+    let bytes = |pieces: u32| {
+        let mut b = vec![0, 0, 0, 255, 255, 255, 0, 0];
+        wire::put_count(pieces, &mut b);
+        for i in 0..pieces as i32 { wire::put_int(i % 200, &mut b); wire::put_int(i / 200, &mut b); wire::put_count(4096 << 3 | 2, &mut b); b.extend_from_slice(&[9, 9, 9]); }
+        b
+    };
+    assert!(Drawing::from_bytes(&bytes(100)).is_some_and(|drawing| drawing.pixels() == 100 * 4096));
+    assert!(Drawing::from_bytes(&bytes(12_000)).is_none());
+    // Neither are those that say a small picture in a box so large that it takes that on the paper.
+    let picture = Drawing::of_picture(Canvas::from_pixels(8, 8, &(0..8 * 8 * 3).map(|i| i as u8).collect::<Vec<_>>()).unwrap().into()).unwrap();
+    for (side, fits) in [(8_000, true), (8_500, false), (wire::FAR, false)] {
+        let mut large = picture.clone();
+        let id = large.shows((1, 1), 0).unwrap();
+        large.act_alone(&ops::place(id, Area::new(0, 0, side, side), (0, 0)));
+        let mut drawing = Drawing::default();
+        drawing.act_alone(&DrawOp::Put { gesture: 1, part: 0, rest: wire::Rest::Paper, bytes: large.to_bytes().into() });
+        assert_eq!(drawing.is_empty(), !fits, "{side}");
+    }
 }
 /// The used rectangle by looking at every pixel: what differs once the paper under all of it is another.
 fn used(drawing: &Drawing, area: Area) -> Option<Area> {

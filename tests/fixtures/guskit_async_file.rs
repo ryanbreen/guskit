@@ -48,6 +48,7 @@ impl App {
     fn show_file(&mut self,_:&Path)->bool {false}
     fn new_page(&mut self,_:bool)->bool {true}
     fn set_message(&mut self,_:usize,message:String) {self.message=message}
+    fn end_message(&mut self,text:&str) {if self.message==text {self.message.clear();}}
     fn has_saved(&mut self,_:usize,path:PathBuf,clean:[u8;32],known:file_io::Known) {(self.file,self.clean,self.known)=(Some(path),clean,Some(known))}
 }
 struct App {

@@ -32,7 +32,8 @@ window closes with the last tab.
 Quitting asks once, about everything unsaved, with the names. **Save All** saves one after another, and asks for a name
 where there is none, with the drawing in question in front and its name in the tab offered. Cancel there goes back to the
 question, about those that are left. When something changed while the others were saved, as when somebody else drew in it,
-Gus Kit asks once more before it quits. What was not saved is not lost: it is open again the next time.
+Gus Kit asks once more before it quits. What was not saved is not lost: it is open again the next time. If a copy for that cannot
+be written, Gus Kit stays open and says why, until you quit again after that with nothing drawn since.
 
 When you close another member's drawing, or quit with it open, Gus Kit waits up to 0.2 seconds for the owner's answer to
 what you drew last. Without that answer the work may not have arrived, so a copy of the drawing goes to "Gus Kit

@@ -20,6 +20,10 @@ const MOST: usize = 16;
 /// How often each is asked, how long an answer may take, and how long an address counts that nobody answers at.
 const EVERY: Duration = Duration::from_secs(2);
 const LIMIT: Duration = Duration::from_secs(1);
+/// How often each is asked at first, and for how long nobody is called away: a Gus Kit that began at the same moment lets
+/// nobody in before it has looked up the names itself, and many names at once take a while.
+const SOON: Duration = Duration::from_millis(500);
+const FIRST: Duration = Duration::from_secs(5);
 const STALE: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,8 +67,10 @@ pub fn read(home: &Path) -> Vec<Member> {
 /// What a member's computer said last, while there is no line to it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Said {
+    /// Nothing yet, for it was asked only just now.
+    #[default] Nothing,
     /// Nothing: the computer or its Gus Kit is off.
-    #[default] Away,
+    Away,
     /// It speaks another version of the protocol.
     Other(u16),
 }
@@ -128,7 +134,7 @@ impl Asker {
 }
 
 fn look_for(shared: &Shared, i: usize, member: &Member, question: &[u8]) {
-    let (mut looked, mut late) = (None::<Instant>, false);
+    let (mut looked, mut late, first) = (None::<Instant>, false, Instant::now());
     loop {
         // While there is a line, everything is said there.
         let mut heard = shared.heard();
@@ -151,10 +157,14 @@ fn look_for(shared: &Shared, i: usize, member: &Member, question: &[u8]) {
             // The next one is looked for once this one is lost.
             Ok(Answer::Same(found)) => { (heard[i].said, heard[i].found) = (Said::Away, Some(found)); continue; }
             Ok(Answer::Other(version)) => heard[i].said = Said::Other(version),
-            Err(why) => if why == Silence::Gone || was_late { heard[i].said = Said::Away; },
+            Err(why) => {
+                let asked_enough = heard[i].said != Said::Nothing || first.elapsed() >= FIRST;
+                if asked_enough && (why == Silence::Gone || was_late) { heard[i].said = Said::Away; }
+            }
         }
+        let every = if heard[i].said == Said::Nothing { SOON } else { EVERY };
         drop(heard);
-        std::thread::sleep(EVERY.saturating_sub(began.elapsed()).max(EVERY / 8));
+        std::thread::sleep(every.saturating_sub(began.elapsed()).max(EVERY / 8));
     }
 }
 fn look_up(member: &Member) -> Option<Vec<[u8; 4]>> {

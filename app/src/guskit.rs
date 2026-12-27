@@ -266,7 +266,8 @@ struct App {
     /// What `file` held when this window last opened or saved it: Save over that asks nothing. A
     /// session that ends leaves the drawing and its file as they are, so this stays too.
     known: Option<file_io::Known>,
-    message: String, picker: Option<FilePicker>, picking: Picking,
+    /// What the status line has to say, and what it said on the screen last.
+    message: String, said: String, picker: Option<FilePicker>, picking: Picking,
     file_io: file_io::State,
     /// The question that work with a file ended in.
     asking: Option<Asking>,
@@ -312,7 +313,7 @@ impl App {
             text: None, faces: Faces::default(), font: 0, letters: 3, stroke: None, aim: (0, 0), polygon: None,
             selected_color: None, recent: [[0, 0, 0], [255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0], [255, 0, 255], [0, 255, 255], [128, 128, 128]], quit: false,
             sheet: None, pictures: sheet::Pictures::default(), confirm: None, panel: Panel::new(&layout), file: None, known: None,
-            message: String::new(), picker: None, picking: Picking::default(), file_io: file_io::State::default(), asking: None, picked: false, seen: None, keeper: Keeper::default(), book: None, tabs: Tabs::default(), hidden: false, looked: None,
+            message: String::new(), said: String::new(), picker: None, picking: Picking::default(), file_io: file_io::State::default(), asking: None, picked: false, seen: None, keeper: Keeper::default(), book: None, tabs: Tabs::default(), hidden: false, looked: None,
             palette: None, controls: None, living: Living::default(), progress: Progress::default(), jiggle: Jiggle::default(), slosh: slosh::Slosh::default(), sounds: Sounds::default(),
             select: Select::default(), hands: Vec::new(), session: None, joining: None, cursors: Cursors::default(), tree_stale: true, session_dialog: None, group: None,
         }
@@ -559,8 +560,8 @@ impl App {
     fn covered(&self) -> bool { self.picker.is_some() || self.session_dialog.is_some() || self.sheet.is_some() || self.confirm.is_some() || self.asking.is_some() || self.pictures.own.asking.is_some() }
     /// Keep a drawing's unsaved state, if it has one: before another comes to the front, and while
     /// it is drawn on once a minute.
-    fn keep_at(&mut self, i: usize) {
-        if !self.unsaved_at(i) { return; }
+    fn keep_at(&mut self, i: usize) { if self.unsaved_at(i) { self.copy_at(i); } }
+    fn copy_at(&mut self, i: usize) {
         // Cloning a drawing shares all that is on it.
         let (id, image, look, file) = (self.tabs.pages[i].id, self.whole_at(i).clone(), self.look_kept_at(i), self.file_at(i).map(Path::to_path_buf));
         self.keeper.keep(id, &image, look, file.as_deref(), Instant::now());
@@ -575,9 +576,25 @@ impl App {
         let now = Instant::now();
         self.keeper.look(now);
         for i in 0..self.tabs.pages.len() { if self.keeper.due(self.tabs.pages[i].id, now) { self.keep_at(i); } }
-        let Some(why) = self.keeper.poll() else { return false };
-        self.message = why;
+        match self.keeper.poll(now) {
+            Some(keeper::News::Fails(why)) => self.message = why,
+            Some(keeper::News::Works(said)) => self.end_message(&said),
+            None => return false,
+        }
         true
+    }
+    /// Whether every drawing's last state is written, which the end of the program waits for: this user's own, and what the
+    /// owner of another's has not answered, all of which its page gets once it closes (`leave_page`). While one cannot be
+    /// written, the window stays and says so, for that state is nowhere else. It ends without it only if that was on the screen,
+    /// and nothing was drawn since.
+    pub(crate) fn all_kept(&mut self) -> bool {
+        for i in 0..self.tabs.pages.len() { if self.unanswered_at(i) { self.copy_at(i); } else { self.keep_at(i); } }
+        let Err(keeper::Lost { why, known }) = self.keeper.finish() else { return true };
+        let text = format!("Not everything here could be kept, so Gus Kit is still open. Quit again to lose it: {why}");
+        let told = known && self.message == text && self.said == text;
+        self.message = text;
+        if !told { self.said.clear(); }
+        told
     }
     fn request_quit(&mut self) {
         if self.place_all() { self.ask(unsaved::Pending::Quit); }
@@ -624,7 +641,11 @@ impl App {
     fn perform(&mut self, pending: unsaved::Pending) {
         self.keeper.check();
         match pending {
-            unsaved::Pending::Quit => { for i in 0..self.tabs.pages.len() { self.keep_at(i); } self.quit = true; }
+            unsaved::Pending::Quit => {
+                // The others hear of it first, for a copy can take a while.
+                self.hear_out(0..self.tabs.pages.len());
+                self.quit = self.all_kept();
+            }
             unsaved::Pending::Close => { self.keep(); self.close_page(self.tabs.front); }
         }
     }
@@ -1023,7 +1044,12 @@ impl App {
         }
     }
     fn poll_file_io(&mut self) -> bool {
-        if let Some(result) = self.file_io.poll() { self.apply_file_result(result); true } else { false }
+        let said = self.file_io.status();
+        let Some(result) = self.file_io.poll() else { return false };
+        // An opened drawing comes in another tab than the one that said "Loading".
+        if let Some(said) = said { for text in [said.to_owned(), under_way(said)] { self.end_message(&text); } }
+        self.apply_file_result(result);
+        true
     }
     /// An open drawing's own folder, else the home folder, which outlives a restart and an upgrade.
     /// A version's folder is for versions: the one it stands in is offered instead.
@@ -1494,7 +1520,7 @@ fn handle(app: &mut App, menu: &mut MenuBar, delivered: &breengel::Delivered) ->
         }
         return match delivered.event {
             Event::CloseRequested | Event::KeyPress { .. } | Event::MouseButton { pressed: true, .. } => {
-                app.message = format!("{}: file operation already in progress", app.file_io.status().unwrap_or("File operation")); Handled::Redraw
+                app.message = under_way(app.file_io.status().unwrap_or("File operation")); Handled::Redraw
             }
             Event::PointerCancel | Event::MouseButton { pressed: false, .. } => {
                 let (before, drawn) = (app.look(), app.stroke.is_some());
@@ -1508,7 +1534,7 @@ fn handle(app: &mut App, menu: &mut MenuBar, delivered: &breengel::Delivered) ->
     }
     match delivered.event {
         Event::CloseRequested => app.request_quit(),
-        Event::KeyPress { ascii, keycode, modifiers, .. } => {
+        Event::KeyPress { ascii, keycode, modifiers, repeat, .. } => {
             app.picking.chord = None;
             if is_modifier(keycode) { return if turned { Handled::Redraw } else { Handled::NoChange }; }
             if let Some(dialog) = app.dialog_mut() {
@@ -1553,6 +1579,8 @@ fn handle(app: &mut App, menu: &mut MenuBar, delivered: &breengel::Delivered) ->
             else if let Some(action) = delivered.event.key_input().and_then(|input| menu.match_key(&input)) {
                 // A zoom by a key goes toward the pointer.
                 if app.look_about(action, app.pointed) { return if turned { Handled::Redraw } else { Handled::NoChange }; }
+                // Keys that are held say nothing a second time.
+                if repeat && matches!(action, QUIT | CLOSE) { return Handled::NoChange; }
                 app.command(action);
             }
             else if app.text.is_some() { return Handled::NoChange; }
@@ -1780,6 +1808,8 @@ fn present_frame(win: &mut Window, app: &mut App, menu: &MenuBar,
 }
 #[path = "guskit/options.rs"] mod options;
 use options::Options;
+/// What a press says while a file is on its way.
+fn under_way(work: &str) -> String { format!("{work}: file operation already in progress") }
 fn main() {
     let options=Options::parse(std::env::args().skip(1)).unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(2) });
     let mode = libbreenix::gpu::current_mode().expect("Gus Kit display mode");
@@ -1838,6 +1868,8 @@ fn main() {
         // Its menus stay inside the client however the window is sized.
         menu.set_area(window);
         if app.settle() | app.fill_sheet() { app.tree_stale = true; invalidate(&mut app, &mut redraw, None); }
+        // Nothing is taken in any more after the last copies were written (`all_kept`).
+        if app.quit { break; }
         // The drawing in front can be another one now, and so can what the tabs say.
         if let Some(part) = app.follow_tabs() { invalidate(&mut app, &mut redraw, Some(part)); }
         retitle(&mut title, app.title(), win.id(), libbreenix::window::set_title)
@@ -1866,7 +1898,7 @@ fn main() {
         } else { false };
         // After the frame, which so waits for no sound.
         app.hear();
-        if app.quit { break; }
+        if redraw && !presentation_failed { app.said.clone_from(&app.message); }
         redraw = presentation_failed;
         app.damage = None;
         let mut pointer_motion = false;
@@ -1890,6 +1922,8 @@ fn main() {
             app.waits(events)
         });
         let mut dispatch = |delivered: &breengel::Delivered| {
+            // What comes after the last copies were written is on none of them.
+            if app.quit { return Handled::NoChange; }
             pointer_motion |= matches!(delivered.event, Event::MouseMove { .. });
             match delivered.event {
                 Event::ResizeRequested { width, height } => { resize = Some((width, height)); app.damage = None; redraw = true; return Handled::Redraw; }
@@ -1911,6 +1945,7 @@ fn main() {
         };
         let result = match &mut waits { Some(waits) => win.wait_dispatch_or(wait_ns, waits, &mut dispatch), None => win.wait_dispatch(wait_ns, &mut dispatch) };
         let count=result.unwrap_or_else(|e| { if matches!(e, libbreenix::error::Error::Os(libbreenix::errno::Errno::ETIMEDOUT)) { 0 } else { eprintln!("Gus Kit dispatch: {e}"); std::process::exit(1) } });
+        if app.quit { break; }
         if let Some(shape) = shape.news() { let _ = breengel::drag::pointer(win.id(), shape); }
         if let Some(delay_ms) = app.panel.tooltip.wake() { win.timer(TIP, delay_ms, 0); }
         if let Some(delay_ms) = app.sheet.as_mut().and_then(Sheet::wake) { win.timer(CARDS, delay_ms, 0); }
@@ -1971,12 +2006,12 @@ fn main() {
         }
         if count != 0 && !redraw { let _ = win.commit_no_change(); }
     }
-    // The others hear of it first, for a copy can take a while.
-    app.hear_out(0..app.tabs.pages.len());
-    // What came until now is on a drawing that others had open, too.
+    // What came until now is on a drawing that others had open, too, and in its copy. What this user did on another's that its
+    // owner did not answer becomes a drawing of this user's.
     for i in 0..app.tabs.pages.len() { app.leave_page(i); app.keep_at(i); }
     if let Some(group) = &mut app.group { group.lines.finish(); }
-    if let Err(why) = app.keeper.finish() { eprintln!("Gus Kit: {why}"); }
+    // The user knows of what is lost here.
+    if let Err(lost) = app.keeper.finish() { eprintln!("Gus Kit: {}", lost.why); }
     app.close_book();
 }
 
@@ -2567,7 +2602,7 @@ mod tests {
         let faces = Faces::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../fonts"));
         for size in [(300, 200), (1000, 600), (1148, 654), (2400, 1600)] { for template in &templates::TEMPLATES {
             let drawing = sheet::picture(template, size, &faces);
-            let (same, _) = Drawing::from_bytes(scene::pack::LAYOUT, &drawing.to_bytes(), None).unwrap_or_else(|| panic!("{} at {size:?}", template.name));
+            let same = Drawing::from_bytes(&drawing.to_bytes()).unwrap_or_else(|| panic!("{} at {size:?}", template.name));
             assert!(same.state() == drawing.state() && same.same(&drawing), "{} at {size:?}", template.name);
             let mut host = collab::Core::host("Father", drawing.clone());
             host.submit_stroke(pen(&[(5, 5), (9, 9)], [1, 2, 3]));
@@ -4356,6 +4391,11 @@ mod tests {
         app.start_file_io();
         assert!(escape(&mut app) == Handled::Redraw && !app.file_busy());
         assert!(!app.settle() && app.canvas().digest() == digest && app.status().is_empty());
+        // The file comes in a tab of its own, and the one that said so is done with it.
+        app.open_file(dir.join("other.gus"));
+        app.start_file_io();
+        while app.file_busy() { app.settle(); std::thread::yield_now(); }
+        assert!(app.tabs.front == 1 && app.turn_to(0) && app.canvas().digest() == digest && app.status().is_empty(), "{}", app.status());
         app.open_file(dir.join("missing.gus"));
         app.start_file_io();
         while app.file_busy() { app.settle(); std::thread::yield_now(); }
@@ -4620,6 +4660,84 @@ mod tests {
             let Ok(file_io::Completion::Opened { image, .. }) = file_io::Request::Open(kept[0].clone()).run() else { panic!("{kept:?}") };
             assert!(image.same(app.canvas()), "{name}");
         }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The last state of a drawing that closed is nowhere but in its copy. While that cannot be written, as on a full disk, it
+    /// waits in memory, and Quit does not take it along unasked.
+    #[test]
+    fn a_closed_drawing_whose_copy_cannot_be_written_is_written_later() {
+        let dir = std::env::temp_dir().join(format!("guskit-no-room-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let folder = dir.join(versions::FOLDER);
+        std::fs::write(&folder, "in its place").unwrap();
+        let (mut app, _) = unsaved_app(PathBuf::from("/nowhere/cat.gus"));
+        app.keeper = Keeper::new(folder.clone());
+        let drawn = app.canvas().state();
+        let settled = |app: &mut App, said: &str| while !app.status().contains(said) { app.settle(); std::thread::yield_now(); };
+        app.action(NEW);
+        app.request_close(0);
+        app.answer(DialogEvent::Chose(libbui::widget::dialog::unsaved::DONT_SAVE));
+        assert_eq!(app.tabs.pages.len(), 1);
+        settled(&mut app, "waits here");
+        app.request_quit();
+        assert!(!app.quit && app.status().contains("Quit again") && app.status_kind() == StatusKind::Error, "{}", app.status());
+        // Another one that came before that was on the screen is no answer to it.
+        app.request_quit();
+        assert!(!app.quit);
+        // What is drawn after that is nowhere either, and Gus Kit has not said so yet.
+        app.said.clone_from(&app.message);
+        app.put(pen(&[(2, 5)], [0; 3]));
+        for _ in 0..2 {
+            app.request_quit();
+            app.answer(DialogEvent::Chose(libbui::widget::dialog::unsaved::DONT_SAVE));
+            assert!(!app.quit);
+        }
+        for way in [NEW, CLOSE] {
+            if way == NEW { app.request_quit(); } else { app.put(pen(&[(5, 2)], [0; 3])); app.action(CLOSE); }
+            app.answer(DialogEvent::Chose(libbui::widget::dialog::unsaved::DONT_SAVE));
+            assert!(!app.quit && app.tabs.pages.len() == 1 && app.status().contains("Quit again"), "{}", app.status());
+        }
+        let more = app.canvas().state();
+        // It can be written now.
+        std::fs::remove_file(&folder).unwrap();
+        app.request_quit();
+        app.answer(DialogEvent::Chose(libbui::widget::dialog::unsaved::DONT_SAVE));
+        assert!(app.quit);
+        assert_eq!(copies(&folder), [("Unsaved drawing".into(), more), ("cat".into(), drawn)]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    /// The names and the states of the drawings in a folder of versions.
+    fn copies(folder: &Path) -> Vec<(String, [u8; 32])> {
+        let mut found: Vec<_> = std::fs::read_dir(folder).unwrap().map(|e| {
+            let path = e.unwrap().path();
+            let Ok(file_io::Completion::Opened { image, .. }) = file_io::Request::Open(path.clone()).run() else { panic!("{path:?}") };
+            (path.file_name().unwrap().to_string_lossy().split(" (").next().unwrap().to_owned(), image.state())
+        }).collect();
+        found.sort();
+        found
+    }
+    /// The user hears of a copy for which there is no thread, and the end of the program writes it all the same: that of a
+    /// closed drawing, and that of an open one.
+    #[test]
+    fn a_copy_without_a_thread_is_written_before_the_end() {
+        let dir = std::env::temp_dir().join(format!("guskit-no-thread-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (mut app, _) = unsaved_app(PathBuf::from("/nowhere/cat.gus"));
+        app.keeper = Keeper::new(dir.clone());
+        let drawn = app.canvas().state();
+        keeper::NO_THREAD.set(true);
+        app.action(NEW);
+        app.request_close(0);
+        app.answer(DialogEvent::Chose(libbui::widget::dialog::unsaved::DONT_SAVE));
+        while !app.status().contains("waits here") { app.settle(); }
+        app.put(pen(&[(2, 5)], [0; 3]));
+        let more = app.canvas().state();
+        app.request_quit();
+        app.answer(DialogEvent::Chose(libbui::widget::dialog::unsaved::DONT_SAVE));
+        assert!(app.quit, "{}", app.status());
+        assert_eq!(copies(&dir), [("Unsaved drawing".into(), more), ("cat".into(), drawn)]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
