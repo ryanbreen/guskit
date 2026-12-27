@@ -140,9 +140,15 @@ impl Layers {
         self.stale = false;
         let drawing = drawing.veiled(self.veil.clone());
         self.lines = lines(&drawing, &self.open);
-        // What is not there any more is not chosen.
+        // What is not there any more, or what the filter hides, is not chosen.
         if !self.chosen.is_empty() {
-            let there: BTreeSet<Id> = drawing.rows().map(|(id, _)| id).collect();
+            let mut there: BTreeSet<Id> = self.lines.iter().map(|line| line.key.0).collect();
+            for (id, thing) in drawing.rows() {
+                if self.veil.is_some() && (thing.is_group() || !drawing.lists(thing)) { continue; }
+                there.insert(id);
+                let mut round = thing.note().group;
+                while let Some(group) = round.filter(|group| there.insert(*group)) { round = drawing.thing(group).and_then(|thing| thing.note().group); }
+            }
             self.chosen.retain(|key| there.contains(&key.0));
             if self.naming.as_ref().is_some_and(|(key, _)| !there.contains(&key.0)) { self.naming = None; }
         }
@@ -1135,8 +1141,14 @@ mod tests {
         desk.follow();
         let state = desk.app.whole().state();
         assert_eq!(desk.app.layers.people.iter().map(|face| face.name.as_str()).collect::<Vec<_>>(), ["Kim", "Sam"]);
+        // What was chosen and does not show any more is not chosen: Delete would take it away unseen.
+        desk.click("layer-0");
         desk.click("layers-person-1");
         desk.click("layers-by-0");
+        desk.follow();
+        assert!(desk.app.layers.chosen.is_empty());
+        desk.click("layers-delete");
+        assert_eq!(desk.app.whole().state(), state);
         assert_eq!((desk.told().len(), desk.app.filter_sign().unwrap().1.as_str()), (4, "Only what Sam made"));
         // Kim's oval lies over the rectangle: neither the arrow, nor a fill, nor the eraser finds it.
         let drawing = desk.app.whole().clone();

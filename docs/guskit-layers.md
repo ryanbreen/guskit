@@ -8,7 +8,7 @@ drawing beside it keeps it closed, and the status line says so.
 
 ## A row
 
-A row has a small picture of the layer, its name, an eye, and a lock. The name says what the layer is, such as "Slime oval", until you
+A row has a small picture of the layer, its name, an eye, and a lock. The name says what the layer is, such as "Slime circle", until you
 give it another one. Below it is the avatar of whoever made the layer and, when somebody has changed it since, of whoever did last,
 with the time of that. The pointer over an avatar shows who it is.
 
@@ -49,7 +49,8 @@ alone, in the list and on the drawing, and a click on more of them shows the wor
 | **Not touched** | What none of them made or changed |
 
 A sign on the drawing says so for as long as this lasts, such as "Only what Sam touched", and its button **Show All** ends it. This is your own view. It changes neither the
-drawing, a file, nor an exported picture, and nobody else sees it. What it hides is safe from Fill, the eraser, and Select. When you begin
+drawing, a file, nor an exported picture, and nobody else sees it. What it hides is safe from Fill, the eraser, Select, and Delete, and a
+row that was chosen is not chosen any more once the filter hides it. When you begin
 to draw something that it would hide, it ends by itself.
 
 A change is anything that is done to a layer: another place, size, or color, a fill, something erased, a name, the eye, the lock, or another place in the
