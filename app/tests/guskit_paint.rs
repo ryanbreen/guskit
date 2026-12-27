@@ -677,23 +677,6 @@ fn picker_pixels_and_reuse_cover_every_bar_and_square_pixel() {
     let mut surface = window();
     assert!(app.palette.is_none());
 
-    // Independent integer HSV formula for pixel-by-pixel verification.
-    let rgb = |h: u16, s: u32, v: u32| {
-        let h = u32::from(h % 360);
-        let f = (h % 60) * 6;
-        let p = v * (255 - s) / 255;
-        let q = v * (255 - s * f / 360) / 255;
-        let t = v * (255 - s * (360 - f) / 360) / 255;
-        let [r, g, b] = match h / 60 {
-            0 => [v, t, p],
-            1 => [q, v, p],
-            2 => [p, v, t],
-            3 => [p, q, v],
-            4 => [t, p, v],
-            _ => [v, p, q],
-        };
-        Color::rgb(r as u8, g as u8, b as u8)
-    };
     for hue in [0, 120, 241] {
         app.hue = hue;
         render(&mut surface, &mut app);
