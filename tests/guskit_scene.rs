@@ -783,17 +783,46 @@ fn on_background(ops: impl IntoIterator<Item = DrawOp>) -> Drawing {
 #[test]
 fn a_fill_in_a_loop_on_a_background_goes_along() {
     let (black, blue) = (Paint::plain([0; 3]), Paint::plain([0, 0, 200]));
-    let mut drawing = on_background((0..300).map(|i| stroke(3, Paint::plain([100 + i as u8 / 3, 90, 40]), &[(i, 0), (i, 399)])));
-    let before = seen(&drawing, (300, 400));
-    let ring: Vec<Point> = (0..=36).map(|i| { let a = i as f32 * std::f32::consts::TAU / 36.0; (100 + (40.0 * a.cos()) as i32, 100 + (40.0 * a.sin()) as i32) }).collect();
-    drawing.act_alone(&stroke(3, black, &ring));
-    drawing.act_alone(&ops::fill((100, 100), blue));
-    assert_eq!([(100, 100), (100, 130), (72, 100), (160, 100)].map(|(x, y)| color(&drawing, x, y)), [blue.color, blue.color, blue.color, before.color(160, 100)]);
-    let id = pick(&drawing, (140, 100), 2).unwrap();
-    let (at, by) = (drawing.thing(id).unwrap().place(), (90, 200));
-    drawing.act_alone(&ops::place(id, at.moved(by), by));
-    assert_eq!([(190, 300), (190, 330), (162, 300)].map(|(x, y)| color(&drawing, x, y)), [blue.color; 3]);
-    assert!(first_difference(&drawing.part(Area::new(0, 0, 300, 200)), &{ let mut part = Canvas::new(300, 200); part.copy(&before, (0, 0), &(0..300, 0..200)); part }).is_none());
+    let ring = |at: i32, r: f32| -> Vec<Point> { (0..=36).map(|i| { let a = i as f32 * std::f32::consts::TAU / 36.0; (at + (r * a.cos()) as i32, at + (r * a.sin()) as i32) }).collect() };
+    let gradient = on_background((0..300).map(|i| stroke(3, Paint::plain([100 + i as u8 / 3, 90, 40]), &[(i, 0), (i, 399)])));
+    // Also by its rows, as one that is too large to go by its pixels.
+    for exact in [scene::LIMIT.get(), 0] {
+        scene::LIMIT.set(exact);
+        let mut drawing = gradient.clone();
+        let before = seen(&drawing, (300, 400));
+        drawing.act_alone(&stroke(3, black, &ring(100, 40.0)));
+        drawing.act_alone(&ops::fill((100, 100), blue));
+        assert_eq!([(100, 100), (100, 130), (72, 100), (160, 100)].map(|(x, y)| color(&drawing, x, y)), [blue.color, blue.color, blue.color, before.color(160, 100)]);
+        let id = pick(&drawing, (140, 100), 2).unwrap();
+        let (at, by) = (drawing.thing(id).unwrap().place(), (90, 200));
+        drawing.act_alone(&ops::place(id, at.moved(by), by));
+        assert_eq!([(190, 300), (190, 330), (162, 300)].map(|(x, y)| color(&drawing, x, y)), [blue.color; 3]);
+        assert!(first_difference(&drawing.part(Area::new(0, 0, 300, 200)), &{ let mut part = Canvas::new(300, 200); part.copy(&before, (0, 0), &(0..300, 0..200)); part }).is_none());
+    }
+    scene::LIMIT.set(1 << 23);
+    let (green, by) = (Paint::plain([20, 160, 60]), (3500, 3500));
+    let mut large = on_background([ops::shape(3, 1, None, Some(green), &[(0, 0), (8191, 8191)])]);
+    large.act_alone(&stroke(9, black, &ring(1600, 1500.0)));
+    let start = Instant::now();
+    large.act_alone(&ops::fill((1600, 1600), blue));
+    println!("a fill of a loop of 3,000 by 3,000 pixels: {:?}", start.elapsed());
+    let id = pick(&large, (3100, 1600), 2).unwrap();
+    let at = large.thing(id).unwrap().place();
+    large.act_alone(&ops::place(id, at.moved(by), by));
+    assert_eq!([(1600, 1600), (5100, 5100), (3700, 5100), (5100, 6500)].map(|(x, y)| color(&large, x, y)), [green.color, blue.color, blue.color, blue.color]);
+}
+/// Paper in a shade that a sky goes through is no edge in that sky, for a frame lies between the two. Another paper leaves the
+/// sky as it was.
+#[test]
+fn a_fill_goes_over_the_paper_s_color_inside_a_picture() {
+    let shade = |i: i32| Paint::plain([100 + (i / 3) as u8, 90, 40]);
+    let mut drawing = on_background((0..300).map(|i| stroke(3, shade(i), &[(i, 0), (i, 299)])).chain([ops::shape(3, 9, Some(Paint::plain([0; 3])), None, &[(0, 0), (299, 299)])]));
+    let before = seen(&drawing, (290, 290));
+    drawing.act_alone(&ops::fill((-500, 0), shade(150)));
+    assert!(drawing.base() == shade(150) && first_difference(&seen(&drawing, (290, 290)), &before).is_none());
+    let blue = Paint::plain([0, 0, 200]);
+    drawing.act_alone(&ops::fill((30, 100), blue));
+    assert_eq!([(30, 100), (150, 100), (280, 200), (-500, 0)].map(|(x, y)| drawing.part(Area::new(x, y, 1, 1)).color(0, 0)), [blue.color, blue.color, blue.color, shade(150).color]);
 }
 /// A fill of a background in one color takes nothing for its pixels, however large that is, and one with more pieces than a
 /// search remembers leaves the drawing as it is.
@@ -826,6 +855,16 @@ fn a_small_message_takes_no_large_memory() {
     };
     assert!(Drawing::from_bytes(&bytes(100)).is_some_and(|drawing| drawing.pixels() == 100 * 4096));
     assert!(Drawing::from_bytes(&bytes(12_000)).is_none());
+    // Neither are those that say a small picture in a box so large that it takes that on the paper.
+    let picture = Drawing::of_picture(Canvas::from_pixels(8, 8, &(0..8 * 8 * 3).map(|i| i as u8).collect::<Vec<_>>()).unwrap().into()).unwrap();
+    for (side, fits) in [(8_000, true), (8_500, false), (wire::FAR, false)] {
+        let mut large = picture.clone();
+        let id = large.shows((1, 1), 0).unwrap();
+        large.act_alone(&ops::place(id, Area::new(0, 0, side, side), (0, 0)));
+        let mut drawing = Drawing::default();
+        drawing.act_alone(&DrawOp::Put { gesture: 1, part: 0, rest: wire::Rest::Paper, bytes: large.to_bytes().into() });
+        assert_eq!(drawing.is_empty(), !fits, "{side}");
+    }
 }
 /// The used rectangle by looking at every pixel: what differs once the paper under all of it is another.
 fn used(drawing: &Drawing, area: Area) -> Option<Area> {

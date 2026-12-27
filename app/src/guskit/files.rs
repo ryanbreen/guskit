@@ -31,7 +31,7 @@
 //!
 //! Integers are big-endian, as elsewhere in a PNG. A chunk that says anything else, or belongs to another picture, is left
 //! out, and the still picture opens.
-use super::{scene::{pack::{FIRST, LAYOUT}, Drawing}, Canvas};
+use super::{scene::{pack::{self, FIRST, LAYOUT}, Drawing}, Canvas};
 use gus_image::crc::{crc32, crc32_parts};
 use libcollab::wire::Area;
 use std::{io::Read, path::Path};
@@ -239,20 +239,21 @@ fn moves(body: &[u8], width: u32, height: u32, still: &[u8]) -> Option<(Vec<u8>,
     (cells.len() * 3 == rgb.len()).then_some((cells, rgb))
 }
 
-/// The drawing in a `THINGS` chunk, and where its maker looked, if it was made for that picture.
-fn things(body: &[u8], width: u32, height: u32, still: &[u8]) -> Option<Opened> {
+/// The drawing in a `THINGS` chunk, and where its maker looked, if it was made for that picture. `room` is as for
+/// `Drawing::of_before`.
+fn things(body: &[u8], width: u32, height: u32, still: &[u8], room: &mut i64) -> Option<Opened> {
     let shown = ((width as i32, height as i32), still);
     match *body.first()? {
         FIRST => {
             let (head, bytes) = body.split_at_checked(5)?;
             if head[1..] != crc32(still).to_be_bytes() { return None; }
-            let (drawing, corner) = Drawing::of_before(FIRST, bytes, Some(shown))?;
+            let (drawing, corner) = Drawing::of_before(FIRST, bytes, Some(shown), room)?;
             Some(Opened { drawing, look: Some(middle(corner, width, height)) })
         }
         LAYOUT => {
             let (head, bytes) = body.split_at_checked(18)?;
             if word(&head[2..6])? != sum(still, width) { return None; }
-            let (drawing, _) = Drawing::of_before(LAYOUT, bytes, (head[1] == 0).then_some(shown))?;
+            let (drawing, _) = Drawing::of_before(LAYOUT, bytes, (head[1] == 0).then_some(shown), room)?;
             Some(Opened { drawing, look: Some(Look { at: (word(&head[6..10])? as i32, word(&head[10..14])? as i32), zoom: word(&head[14..18])? }) })
         }
         _ => None,
@@ -303,7 +304,10 @@ fn picture(bytes: &[u8]) -> Result<Opened, String> {
     let (rest, drawn) = take(THINGS, bytes);
     let (plain, chunk) = take(MOVES, &rest);
     let (w, h, rgb) = pixels(&plain)?;
-    if let Some(opened) = drawn.and_then(|body| things(body, w, h, &rgb)) { return Ok(opened); }
+    // What of the drawing the picture shows takes no bytes beside it.
+    let mut room = pack::room(bytes.len()) + i64::from(w) * i64::from(h);
+    if let Some(opened) = drawn.and_then(|body| things(body, w, h, &rgb, &mut room)) { return Ok(opened); }
+    if room < 0 { return Err(Trouble::TooLarge.to_string()); }
     if let Some((cells, rgb)) = chunk.and_then(|body| moves(body, w, h, &rgb)) {
         let mut canvas = Canvas::from_pixels(w as usize, h as usize, &rgb).ok_or("PNG decode: size")?;
         canvas.set_materials(cells);

@@ -278,14 +278,19 @@ mod tests {
         let (area, pink) = (Area::new(-40, 15, 1020, 548), Paint::plain([240, 60, 160]));
         let spot = |(x, y): Spot| (area.x + x * area.w / 1000, area.y + y * area.h / 600);
         // Where to press, what gets the paint, and what does not.
-        let all: [(&str, Spot, &[Spot], &[Spot]); 3] = [
+        // The last one is on paper in a shade of that sky.
+        let all: [(&str, Spot, &[Spot], &[Spot]); 4] = [
             ("Saturn Night", (560, 480), &[(300, 500), (700, 520), (500, 300), (900, 480)], &[(500, 590), (790, 180)]),
             ("Mars", (480, 60), &[(330, 200), (600, 90), (900, 40), (60, 60), (440, 230)], &[(196, 118), (768, 92), (600, 330), (500, 560), (100, 500)]),
             ("Mars", (500, 520), &[(420, 560), (380, 470)], &[(480, 60), (600, 330)]),
+            ("Mars", (480, 60), &[(330, 200), (600, 90), (900, 40), (60, 60), (440, 230)], &[(196, 118), (768, 92), (600, 330), (500, 560), (100, 500)]),
         ];
-        for (name, press, with, without) in all {
+        for (n, (name, press, with, without)) in all.into_iter().enumerate() {
             let mut drawing = Drawing::default();
             for op in TEMPLATES.iter().find(|t| t.name == name).unwrap().ops(area, &faces) { drawing.act_alone(&op); }
+            let (x, y) = spot((440, 230));
+            let shade = drawing.part(Area::new(x, y, 1, 1)).color(0, 0);
+            if n == 3 { drawing.act_alone(&DrawOp::Fill { gesture: 0, at: (-90_000, 7), paint: Paint::plain(shade).into() }); }
             let before = drawing.part(area);
             let color = |canvas: &Canvas, at: Spot| { let (x, y) = spot(at); canvas.color((x - area.x) as usize, (y - area.y) as usize) };
             drawing.act_alone(&DrawOp::Fill { gesture: 0, at: spot(press), paint: pink.into() });
@@ -300,6 +305,15 @@ mod tests {
             }
             assert!(drawing.part(area).same(&before) && opened.state() == drawing.state());
         }
+    }
+    /// Also the largest window gets a background, though that takes much memory for its few bytes.
+    #[test]
+    fn a_background_is_laid_down_in_the_largest_window() {
+        let faces = Faces::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../fonts"));
+        let mars = TEMPLATES.iter().find(|t| t.name == "Mars").unwrap();
+        let mut drawing = Drawing::default();
+        for op in mars.ops(Area::new(0, 0, 4096, 4096), &faces) { drawing.act_alone(&op); }
+        assert!(drawing.pixels() > 50_000_000, "{}", drawing.pixels());
     }
     /// Another paper takes along what goes over into the old one, and nothing farther in that only has its color: the middle of
     /// the sun on Mars is as white as white paper.
