@@ -344,6 +344,37 @@ pub fn stretched(points: &[Point], width: i32, (from, size): Box2, (to, new): Bo
     }
     joined(rows)
 }
+/// The pixels of a line one pixel wide: at each step along its longer direction, the one nearest to it. Of two that are
+/// equally near, it is the one farther from `a`.
+fn trace(a: Point, b: Point, mut put: impl FnMut(i64, i64)) {
+    let (ax, ay) = (i64::from(a.0), i64::from(a.1));
+    let (dx, dy) = (i64::from(b.0) - ax, i64::from(b.1) - ay);
+    let steps = dx.unsigned_abs().max(dy.unsigned_abs());
+    // How far along a side of that length a step is, rounded. Both are below 2^32, so the product fits.
+    let part = |side: i64, step: u64| {
+        let (far, of) = (side.unsigned_abs() * step, steps.max(1));
+        side.signum() * (far / of + u64::from(far % of * 2 >= of)) as i64
+    };
+    for step in 0..=steps { put(ax + part(dx, step), ay + part(dy, step)); }
+}
+/// The outline of the disc that `Path::area` fills: of each of its rows, the pixels that the next row outward does not
+/// have, and the last one in any case.
+fn round(middle: Point, r: i64, mut put: impl FnMut(i64, i64)) {
+    let (x, y) = (i64::from(middle.0), i64::from(middle.1));
+    // The last column of a row of the disc. The squares of the longest radius need more than 64 bits.
+    let last = |down: i64| {
+        let left = i128::from(r) * i128::from(r + 1) - i128::from(down).pow(2);
+        i64::try_from(left).map_or_else(|_| left.isqrt() as i64, floor_sqrt)
+    };
+    let mut outward = -1;
+    for down in (0..=r).rev() {
+        let end = last(down);
+        for across in end.min(outward + 1)..=end {
+            for (px, py) in [(x - across, y - down), (x + across, y - down), (x - across, y + down), (x + across, y + down)] { put(px, py); }
+        }
+        outward = end;
+    }
+}
 /// The whole part of the distance between two points.
 pub fn distance(a: Point, b: Point) -> i64 {
     floor_sqrt((i64::from(b.0) - i64::from(a.0)).pow(2) + (i64::from(b.1) - i64::from(a.1)).pow(2))

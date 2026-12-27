@@ -1,4 +1,4 @@
-//! Pure semantic nodes and the restored integer HSV picker mapping.
+//! Pure semantic nodes and the color picker's mapping, in whole numbers.
 use libbui::tree::{Flag, Node, Role};
 use libjson::{json, Value};
 
@@ -76,6 +76,25 @@ pub fn preset(index: usize) -> [u8; 3] {
 }
 pub fn hue(bounds: [i64; 4]) -> Node { node("hue", Role::Canvas, bounds, Value::Null) }
 pub fn sv(bounds: [i64; 4]) -> Node { node("sv", Role::Canvas, bounds, Value::Null) }
+/// The hue, in degrees, at a column of the hue bar, which goes once round the circle.
+pub fn hue_at(x: usize, width: usize) -> u16 { (x * 360 / width) as u16 }
+/// The saturation and the value at a pixel of the square: one grows to the right, the other upward.
+pub fn sv_at(x: usize, y: usize, size: usize) -> (u8, u8) {
+    let part = |pixels: usize| (pixels * 255 / size) as u8;
+    (part(x), part(size - 1 - y))
+}
+/// The color of a hue, a saturation, and a value. A channel is as bright as the value while the hue is within 60 degrees
+/// of its own. In the next 60 it falls, evenly, to what the saturation leaves of it, and there it stays. What is lost and
+/// what is left are each rounded down.
+pub fn hsv_to_rgb(hue: u16, sat: u8, val: u8) -> [u8; 3] {
+    let hue = i32::from(hue % 360);
+    [0, 120, 240].map(|own| {
+        let straight = (hue - own).abs();
+        let away = straight.min(360 - straight);
+        let lost = (away - 60).clamp(0, 60) as u32 * u32::from(sat) / 60;
+        (u32::from(val) * (255 - lost) / 255) as u8
+    })
+}
 
 /// The nearest hue, saturation, and value to a colour; a grey has no hue.
 pub fn rgb_to_hsv(color: [u8; 3]) -> (Option<u16>, u8, u8) {
