@@ -686,6 +686,8 @@ impl App {
         let wide = (text::text_width_at(words.as_bytes(), theme.text.body, theme) + 28 + button).min(view.w - 24).max(0);
         Some((Rect::new(view.x + (view.w - wide) / 2, view.y + 10, wide, 34), words))
     }
+    /// Whether a place of the window is on the sign that says that some people's work alone shows.
+    pub fn is_on_sign(&self, (x, y): (i32, i32)) -> bool { let s = self.layout.scale; self.filter_sign().is_some_and(|(r, _)| r.contains(x / s, y / s)) }
     pub fn draw_filter_sign(&self, fb: &mut Surface, theme: &Theme) {
         let Some((r, words)) = self.filter_sign() else { return };
         let round = r.h / 2;

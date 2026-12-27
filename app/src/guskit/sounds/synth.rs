@@ -88,25 +88,33 @@ const GRAIN: Grain = Grain { every: 20.0, even: 0.0, level: 1.0, apart: 0.0, cli
 fn stuff(sound: Sound) -> &'static Stuff {
     match sound.made_of().0 {
         Sound::Own(..) => stuff(Sound::Slime),
-        // Graphite over the tooth of the paper: thin, high, and dry.
+        // Graphite over the tooth of the paper: thin, high, and dry, with the wood of the pencil under it. Now and then it
+        // catches at a fiber.
         Sound::Pencil => &Stuff {
-            loud: 1.05,
-            bands: &[Band { hz: 1900.0, climb: 0.35, q: 2.4, level: 0.65 }, Band { hz: 3700.0, climb: 0.2, q: 2.0, level: 0.25 }],
-            teeth: (6.0, 0.97), lands: &[Puff(2400.0, 1.0, 0.006, 1.5)], ..NOTHING
+            loud: 0.95,
+            bands: &[Band { hz: 2000.0, climb: 0.4, q: 1.6, level: 0.65 }, Band { hz: 4500.0, climb: 0.25, q: 1.3, level: 0.2 }],
+            teeth: (5.0, 0.97),
+            grains: &[Grain { every: 24.0, level: 0.9, apart: 0.5, parts: &[Puff(2600.0, 1.0, 0.0025, 1.4), Ring(1240.0, 0.35, 0.003, 0.0)], ..GRAIN }],
+            lands: &[Puff(2400.0, 1.0, 0.006, 1.5)], ..NOTHING
         },
-        // Wet hair: soft swells, and now and then a drop.
+        // Wet hair: soft swells, a lick of the hairs, and now and then a drop.
         Sound::Brush => &Stuff {
-            loud: 0.75,
+            loud: 0.65,
             bands: &[Band { hz: 740.0, climb: 0.7, q: 1.0, level: 0.7 }, Band { hz: 2100.0, climb: 0.3, q: 1.0, level: 0.25 }],
             teeth: (48.0, 0.55),
-            grains: &[Grain { every: 44.0, level: 1.5, apart: 0.8, parts: &[Ring(1100.0, 1.0, 0.016, 16.0)], ..GRAIN }],
+            grains: &[
+                Grain { every: 44.0, level: 1.3, apart: 0.8, parts: &[Ring(1100.0, 1.0, 0.016, 16.0)], ..GRAIN },
+                Grain { every: 62.0, even: 0.3, level: 1.0, apart: 0.5, parts: &[Puff(1500.0, 1.0, 0.045, 1.2)], ..GRAIN },
+            ],
             lands: &[Puff(1100.0, 1.0, 0.025, 1.0)], ..NOTHING
         },
-        // Rubber: low and round, and it judders.
+        // Rubber: dull and round, one rub for every way of the hand, and it judders where it grips.
         Sound::Eraser => &Stuff {
-            loud: 1.0,
-            bands: &[Band { hz: 270.0, climb: 0.25, q: 1.2, level: 1.0 }, Band { hz: 560.0, climb: 0.2, q: 1.2, level: 0.35 }],
-            teeth: (21.0, 0.95), lands: &[Ring(190.0, 1.0, 0.025, -3.0)], ..NOTHING
+            loud: 0.62,
+            bands: &[Band { hz: 250.0, climb: 0.3, q: 0.9, level: 1.0 }, Band { hz: 620.0, climb: 0.3, q: 0.9, level: 0.38 }],
+            teeth: (21.0, 0.8),
+            creak: Some(Creak { hz: 34.0, level: 0.7, every: 130.0, parts: &[Ring(172.0, 1.0, 0.011, -3.0), Puff(480.0, 0.6, 0.009, 1.0)] }),
+            lands: &[Ring(190.0, 1.0, 0.025, -3.0)], ..NOTHING
         },
         Sound::Paper => &Stuff {
             loud: 0.55,
@@ -198,14 +206,44 @@ fn stuff(sound: Sound) -> &'static Stuff {
             slosh: Some(Slosh { swing: 13.0, loss: 0.3, bend: 0.9, level: 1.1 }),
             lands: &[Blub(170.0, 4.6, 0.1, 1.5), Puff(420.0, 2.0, 0.03, 3.0), Blub(430.0, 2.5, 0.14, 1.2)], ..NOTHING
         },
-        // Paint that is poured out for a fill.
+        // Paint that is poured out of its bucket for a fill: it runs, and air goes in with a glug.
         Sound::Paint => &Stuff {
-            loud: 0.9,
+            loud: 0.85,
             bands: &[Band { hz: 760.0, climb: 0.2, q: 2.2, level: 0.45 }, Band { hz: 1700.0, climb: 0.2, q: 1.5, level: 0.2 }],
             teeth: (16.0, 0.8),
-            grains: &[Grain { every: 13.0, level: 1.4, apart: 0.9, parts: &[Ring(640.0, 1.0, 0.022, 10.0)], ..GRAIN }],
+            grains: &[
+                Grain { every: 13.0, level: 1.2, apart: 0.9, parts: &[Ring(640.0, 1.0, 0.022, 10.0)], ..GRAIN },
+                Grain { every: 58.0, even: 0.6, level: 1.9, apart: 0.3, parts: &[Blub(215.0, 1.0, 0.075, 1.2)], ..GRAIN },
+            ],
             ..NOTHING
         },
+    }
+}
+
+/// A key of a typewriter, by what it does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key { Letter, Space, Back, Return, Bell }
+/// What a key sets off, and after how many seconds. A letter is the bar that hits the paper on its roller, the frame of the
+/// machine under that, and the bar that falls back. No two strikes are the same (`Synth::play`).
+fn strikes(key: Key) -> &'static [(f32, Part)] {
+    const TOOTH: Part = Ring(2150.0, 0.16, 0.0025, 0.0);
+    match key {
+        Key::Letter => &[(0.0, Puff(2900.0, 1.0, 0.0035, 0.9)), (0.0, Ring(1720.0, 0.34, 0.005, 0.0)), (0.0, Ring(385.0, 0.62, 0.013, -2.0)), (0.0, Ring(158.0, 0.45, 0.02, -2.0)), (0.052, Puff(1500.0, 0.26, 0.005, 1.2)), (0.052, Ring(930.0, 0.12, 0.007, 0.0))],
+        // No bar: the wide key goes down on its felt, and the carriage takes one step.
+        Key::Space => &[(0.0, Puff(520.0, 0.75, 0.011, 0.8)), (0.0, Ring(205.0, 0.7, 0.019, -2.0)), (0.034, TOOTH), (0.034, Puff(1900.0, 0.3, 0.003, 1.2))],
+        // The carriage goes a tooth back, against its spring.
+        Key::Back => &[(0.0, Puff(1150.0, 0.55, 0.006, 1.0)), (0.0, Ring(640.0, 0.32, 0.009, 0.0)), (0.041, Puff(2300.0, 0.45, 0.004, 1.2)), (0.041, Ring(1180.0, 0.28, 0.006, 0.0)), (0.041, Ring(250.0, 0.4, 0.014, 0.0))],
+        // The lever turns the roller, the carriage runs back over its teeth, and comes to its stop.
+        Key::Return => &[
+            (0.0, Puff(1700.0, 0.45, 0.005, 1.0)), (0.0, Ring(830.0, 0.2, 0.008, 0.0)), (0.04, Puff(820.0, 0.42, 0.1, 0.9)),
+            (0.050, TOOTH), (0.077, TOOTH), (0.101, TOOTH), (0.123, TOOTH), (0.144, TOOTH), (0.164, TOOTH), (0.183, TOOTH), (0.202, TOOTH), (0.221, TOOTH), (0.240, TOOTH), (0.259, TOOTH), (0.278, TOOTH),
+            (0.3, Puff(950.0, 0.7, 0.01, 0.8)), (0.3, Ring(178.0, 0.8, 0.028, -1.0)), (0.3, Ring(470.0, 0.35, 0.015, 0.0)),
+        ],
+        // The letter that comes near the end of the line, and the little bell behind it, of two tones that beat.
+        Key::Bell => &[
+            (0.0, Puff(2900.0, 1.0, 0.0035, 0.9)), (0.0, Ring(1720.0, 0.34, 0.005, 0.0)), (0.0, Ring(385.0, 0.62, 0.013, -2.0)), (0.0, Ring(158.0, 0.45, 0.02, -2.0)),
+            (0.045, Ring(2510.0, 0.34, 0.21, 0.0)), (0.045, Ring(2517.0, 0.2, 0.19, 0.0)), (0.045, Ring(6320.0, 0.1, 0.06, 0.0)), (0.045, Puff(5200.0, 0.12, 0.003, 1.0)),
+        ],
     }
 }
 
@@ -235,6 +273,8 @@ pub enum Cue {
     Splash { gain: f32, pan: f32 },
     Undo { gain: f32 },
     Redo { gain: f32 },
+    /// A key of a typewriter.
+    Strikes { key: Key, gain: f32, pan: f32 },
 }
 
 struct Random(u32);
@@ -278,6 +318,7 @@ struct Mote {
     level: f32,
     /// Its strength at the end of the last tick, which the next one goes on from, so nothing jumps.
     now: f32,
+    /// The seconds since it began, or less than none until it does.
     age: f32,
     /// It grows for so long and then ends, in place of dying away: a sound played backward.
     grows: Option<f32>,
@@ -318,6 +359,7 @@ impl Mote {
     }
     fn add(&mut self, out: &mut [[f32; 2]], random: &mut Random) {
         self.age += TICK;
+        if self.age <= 0.0 { return; }
         let to = self.level * self.strength(self.age);
         let by = (to - self.now) / STEP as f32;
         let sides = [1.0 - self.pan, 1.0 + self.pan];
@@ -516,6 +558,16 @@ impl Synth {
         }
     }
     pub fn play(&mut self, cue: Cue) {
+        if let Cue::Strikes { key, gain, pan } = cue {
+            // Every type has its own weight, and every finger its own strength. A bell is always the same one.
+            let (by, strong) = ((0.13 * self.random.noise()).exp2(), 0.72 + 0.28 * self.random.part());
+            for (after, part) in strikes(key) {
+                let rings = key == Key::Bell && *after > 0.0;
+                let (by, strong) = if rings { (1.0, 0.9) } else { (by * (0.05 * self.random.noise()).exp2(), strong * (0.85 + 0.15 * self.random.part())) };
+                if self.motes.len() < MOTES { self.motes.push(Mote { age: -after * if rings { 1.0 } else { 1.0 + 0.08 * self.random.noise() }, ..Mote::new(*part, by, gain * strong, pan) }); }
+            }
+            return;
+        }
         let mut set_off = |part: Part, by: f32, level: f32, pan: f32, grows: Option<f32>| {
             if self.motes.len() < MOTES { self.motes.push(Mote { grows, ..Mote::new(part, by, level, pan) }); }
         };
@@ -541,6 +593,7 @@ impl Synth {
                 set_off(Ring(560.0, 0.8, 0.045, -4.5), 1.0, gain, 0.0, None);
                 set_off(Puff(1500.0, 0.45, 0.04, 1.5), 1.0, gain, 0.0, None);
             }
+            Cue::Strikes { .. } => {}
         }
     }
     /// Whether there is anything to hear.

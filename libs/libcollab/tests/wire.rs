@@ -28,7 +28,7 @@ fn ops() -> Vec<DrawOp> {
     ]
 }
 fn messages() -> Vec<Message> {
-    let presence = Presence { at: Some((-7, 8)), tool: 10, width: 2, style: 1, paint: SLIME, points: vec![(4, 5), (7, 8)], held: Some((Id { peer: 1, local: 4 }, Change::Place { to: Area::new(1, 2, 3, 4), shift: (5, 6) })) };
+    let presence = Presence { at: Some((-7, 8)), tool: 10, width: 2, style: 1, paint: SLIME, points: vec![(4, 5), (7, 8)], held: Some((Id { peer: 1, local: 4 }, Change::Place { to: Area::new(1, 2, 3, 4), shift: (5, 6) })), hold: 200, beat: 0x3F };
     let mut messages = vec![
         Message::Hello { version: 1, name: b"Alice".to_vec() },
         Message::Welcome { peer: 2, sight: Sight { at: (-64, 1 << 23), zoom: 4096 }, bytes: 1 << 24 },
@@ -89,12 +89,12 @@ fn malformed_frames_return_typed_errors() {
     presence[4 + 1] = 4; // Neither on the image, nor with a thing in hand.
     assert_eq!(decode(&presence), Err(DecodeError::BadValue));
     presence[4 + 1] = 0;
-    presence[4 + 5] = TEXTURES;
+    presence[4 + 7] = TEXTURES;
     assert_eq!(decode(&presence), Err(DecodeError::BadValue));
-    presence[4 + 5] = 0;
-    presence[4 + 9] = 99; // One point less than there are, and then one more.
+    presence[4 + 7] = 0;
+    presence[4 + 11] = 99; // One point less than there are, and then one more.
     assert_eq!(decode(&presence), Err(DecodeError::BadLength));
-    presence[4 + 9] = 101;
+    presence[4 + 11] = 101;
     assert_eq!(decode(&presence), Err(DecodeError::BadLength));
 
     let look = |look| after_the_wire(DrawOp::Stroke { gesture: 1, part: 0, tool: 1, look, points: [(0, 0)].into() });

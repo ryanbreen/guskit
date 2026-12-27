@@ -42,6 +42,9 @@ mod collab;
 #[allow(dead_code)] // The app sends its own presence and measures again in a new font.
 #[path = "../src/guskit/cursors.rs"]
 mod cursors;
+#[allow(dead_code)] // The app's own hand holds things too.
+#[path = "../src/guskit/hold.rs"]
+mod hold;
 #[allow(dead_code)] // The app's loop asks for the time of the next moment.
 #[path = "../src/guskit/living.rs"]
 mod living;
@@ -158,6 +161,17 @@ mod libgfx {
     pub mod blit {
         use crate::{Surface, BLITS, PRIMITIVES};
 
+        /// A picture as it is on the graphics card, with what covers half of a pixel or more.
+        pub struct Texture(usize, Vec<Option<crate::Color>>);
+        impl Texture {
+            pub fn from_decoded(image: libimg::Decoded) -> Result<Self, String> {
+                let gus = image;
+                Ok(Self(gus.width() as usize, gus.pixels().chunks_exact(4).map(|p| (p[3] > 127).then(|| crate::Color::rgb(p[2], p[1], p[0]))).collect()))
+            }
+        }
+        pub fn blit_over(dst: &mut Surface, src: &Texture, x: i32, y: i32) {
+            for (i, color) in src.1.iter().enumerate() { if let Some(color) = color { dst.store(x + (i % src.0) as i32, y + (i / src.0) as i32, *color); } }
+        }
         pub fn blit(dst: &mut Surface, src: &Surface, x: i32, y: i32) {
             PRIMITIVES.with(|n| n.set(n.get() + 1));
             BLITS.with(|n| n.set(n.get() + 1));
@@ -384,6 +398,7 @@ struct App {
     picker: Option<Picker>,
     panel: Panel,
     cursors: cursors::Cursors,
+    hold: hold::Hold,
 }
 
 impl App {
@@ -429,6 +444,7 @@ impl App {
             picker: None,
             panel: Panel::new(&layout),
             cursors: cursors::Cursors::default(),
+            hold: hold::Hold::new(1),
         }
     }
 
@@ -861,7 +877,7 @@ fn another_s_pointer_and_stroke_redraw_what_they_cover_and_rest_when_still() {
     let start = Instant::now();
     let mut kept = window();
     render(&mut kept, &mut app);
-    let blue = |at, points: &[Point], tool| Presence { at, tool, width: 21, style: 0, paint: Paint::plain([0, 0, 255]).into(), points: points.to_vec(), held: None };
+    let blue = |at, points: &[Point], tool| Presence { at, tool, width: 21, style: 0, paint: Paint::plain([0, 0, 255]).into(), points: points.to_vec(), ..Presence::default() };
     let corner = Some((799, 423));
     // When it comes, what it says, and whether a frame then changes something.
     let news = [
@@ -885,7 +901,7 @@ fn another_s_pointer_and_stroke_redraw_what_they_cover_and_rest_when_still() {
     ];
     for (ms, presence, changes) in news {
         if let Some(presence) = presence { guest.show(presence); carry(&mut guest, 1, &mut host, 7); carry(&mut host, 7, &mut guest, 1); }
-        let damage = app.cursors.step(start + Duration::from_millis(ms), &mut host.model, &app.view, |name| 7 * name.len() as i32);
+        let damage = app.cursors.step(start + Duration::from_millis(ms), &mut host.model, &app.view, &mut app.hold.rack, |name| 7 * name.len() as i32);
         assert_eq!(damage.is_some(), changes, "{ms} ms: {damage:?}");
         // The window wakes for the next frame of a glide or a fade, once for the start of the fade,
         // and for nothing when nothing moves.
@@ -903,7 +919,7 @@ fn another_s_pointer_and_stroke_redraw_what_they_cover_and_rest_when_still() {
     carry(&mut guest, 1, &mut host, 7); carry(&mut host, 7, &mut guest, 1);
     for (ms, by) in [(4700, 0), (4900, 0), (9000, 0), (9100, 30)] {
         app.view.slide(by, 0);
-        let damage = app.cursors.step(start + Duration::from_millis(ms), &mut host.model, &app.view, |name| 7 * name.len() as i32);
+        let damage = app.cursors.step(start + Duration::from_millis(ms), &mut host.model, &app.view, &mut app.hold.rack, |name| 7 * name.len() as i32);
         let (_, arrow) = app.cursors.arrows().next().expect("an arrow");
         assert!(arrow.x <= app.view.window.x + 4 && app.cursors.pointed((arrow.x + arrow.w / 2, arrow.y + arrow.h / 2)) == Some((-4000, 200)));
         app.damage = Some(damage.unwrap_or(Clip::new(0, 0, 1, 1)));
@@ -915,13 +931,147 @@ fn another_s_pointer_and_stroke_redraw_what_they_cover_and_rest_when_still() {
     // A pointer goes with its person, and none of this is in the drawing or in its log.
     guest.show(blue(Some((9, 9)), &[], 0));
     carry(&mut guest, 1, &mut host, 7);
-    assert!(app.cursors.step(start + Duration::from_secs(9), &mut host.model, &app.view, |_| 0).is_some());
+    assert!(app.cursors.step(start + Duration::from_secs(9), &mut host.model, &app.view, &mut app.hold.rack, |_| 0).is_some());
     host.closed(7, "disconnected");
-    assert!(app.cursors.step(start + Duration::from_secs(9), &mut host.model, &app.view, |_| 0).is_some());
+    assert!(app.cursors.step(start + Duration::from_secs(9), &mut host.model, &app.view, &mut app.hold.rack, |_| 0).is_some());
     app.damage = None;
     render(&mut kept, &mut app);
     assert_canvas(&kept, &app, &part(&app.image));
     assert!(host.model.peer.log().is_empty() && host.model.canvas.state() == app.image.state());
+}
+
+/// The tools in the hands of both sides, as they move, work, and rest: a frame redraws all that they covered, nothing of them
+/// gets into the drawing or its picture, and a number that names no tool is the plain pointer.
+#[test]
+fn a_tool_redraws_what_it_covers_and_leaves_nothing_behind() {
+    use hold::{Doing, Struck, Tool};
+    use libcollab::wire::Presence;
+    use std::time::{Duration, Instant};
+    let mut app = App::new(Drawing::default());
+    let mut host = collab::Core::host("Father", Drawing::default());
+    let mut guest = collab::Core::join("Child");
+    host.connect(7);
+    for _ in 0..4 { carry(&mut guest, 1, &mut host, 7); carry(&mut host, 7, &mut guest, 1); }
+    let mut kept = window();
+    render(&mut kept, &mut app);
+    let view = app.view.window;
+    let lava = Paint { texture: 4, color: [220, 60, 20] };
+    let shown = |at: Point, hold: u8, beat: u8, points: &[Point]| Presence { at: Some(at), hold, beat, paint: lava.into(), points: points.to_vec(), ..Presence::default() };
+    let (mut now, mut plain) = (Instant::now(), None);
+    let (mut tools, mut tipped) = (0, [false; 2]);
+    for hold in (0..=9).chain([200, 255, 0]) {
+        for i in 0..6 {
+            let at = (300 + 23 * i, 150 + 9 * i);
+            // It works in the middle of its way, strikes a letter at each step, and the bucket pours there once.
+            let points: &[Point] = if (2..4).contains(&i) { &[(300, 150), (420, 200)] } else { &[] };
+            guest.show(shown(at, hold, match (hold, i) { (9, _) => (Struck::Letter as u8) << 5 | i as u8, (4, 2..) => (Struck::Pour as u8) << 5 | 1, _ => 0 }, points));
+            if i == 2 { app.hold.own.pour(now); }
+            carry(&mut guest, 1, &mut host, 7); carry(&mut host, 7, &mut guest, 1);
+            for ms in [40, 200] {
+                now += Duration::from_millis(ms);
+                let doing = Tool::of(hold).map(|tool| Doing { tool, at: (view.x + 90 - 20 * i, view.y + 40 + 60 * i), down: i == 3, far: 50.0 * i as f32, paint: lava, color: [40, 90, 200], other: false });
+                loop {
+                    let mut damage = app.cursors.step(now, &mut host.model, &app.view, &mut app.hold.rack, |name| 7 * name.len() as i32);
+                    damage = damage.into_iter().chain(app.hold.own.step(now, doing, &mut app.hold.rack, view)).reduce(union);
+                    if damage.is_some() { app.damage = damage; render(&mut kept, &mut app); }
+                    assert!(kept.pixels == from_scratch(&mut app).pixels, "tool {hold}, step {i}, {ms} ms: a frame that redraws {damage:?} misses a change");
+                    app.hold.order(now, app.cursors.things(), false, Vec::new());
+                    if !app.hold.rack.working() && damage.is_none() { break; }
+                    while app.hold.rack.working() { app.hold.rack.take(&[]); std::thread::sleep(Duration::from_millis(1)); }
+                    now += Duration::from_millis(17);
+                }
+                let there = [app.hold.own.shows(), app.cursors.carried().any(hold::Carried::shows)];
+                assert_eq!(there, [Tool::of(hold).is_some(); 2], "tool {hold}, step {i}, {ms} ms");
+                tools += usize::from(there[0]);
+                let tips = |mut keys: Box<dyn Iterator<Item = hold::Key> + '_>| keys.any(|key| matches!(key, hold::Key::Bucket(tip, _) if tip > 0));
+                let now_tips = [tips(Box::new(app.hold.own.keys())), tips(Box::new(app.cursors.carried().flat_map(hold::Carried::keys)))];
+                assert!((2..5).contains(&i) || now_tips == [false; 2], "the bucket tips at step {i}");
+                for (all, now) in tipped.iter_mut().zip(now_tips) { *all |= now; }
+            }
+        }
+        // At its last place, long after: only the plain pointer is there.
+        if Tool::of(hold).is_none() { assert!(plain.get_or_insert_with(|| kept.pixels.clone()) == &kept.pixels, "tool {hold} is no plain pointer"); }
+    }
+    assert_eq!((tools, tipped), (8 * 12, [true; 2]));
+    host.closed(7, "disconnected");
+    app.cursors.step(now, &mut host.model, &app.view, &mut app.hold.rack, |_| 0);
+    app.damage = None;
+    render(&mut kept, &mut app);
+    assert_canvas(&kept, &app, &part(&Drawing::default()));
+    assert!(host.model.peer.log().is_empty() && app.image.state() == Drawing::default().state());
+}
+
+/// Wherever a tool shows, there is something of it to see, also at the edges of the view and in its corners, and it is missing
+/// nowhere but close to the lower and the right one. The plain pointer shows then.
+#[test]
+fn no_tool_hides_the_pointer_where_nothing_of_it_is_seen() {
+    use hold::{Doing, Hold, Tool};
+    use std::time::{Duration, Instant};
+    const S: i32 = 2;
+    let view = Clip::new(0, 0, 700, 500);
+    let mut now = Instant::now();
+    let paint = Paint { texture: 0, color: [40, 110, 220] };
+    for tool in (1..=8).filter_map(Tool::of) {
+        let mut hold = Hold::new(S);
+        let mut hidden = 0;
+        for at in [(300, 200), (300, 499), (300, 490), (300, 470), (699, 200), (690, 200), (699, 499), (690, 490), (0, 499), (0, 0), (699, 0), (20, 440), (640, 200)] {
+            let doing = Doing { tool, at, down: false, far: 0.0, paint, color: [208, 48, 48], other: false };
+            loop {
+                now += Duration::from_millis(17);
+                hold.own.step(now, Some(doing), &mut hold.rack, view);
+                hold.order(now, std::iter::empty(), false, Vec::new());
+                if !hold.rack.working() { break; }
+                while hold.rack.working() && !hold.rack.take(&[]) { std::thread::sleep(Duration::from_millis(1)); }
+            }
+            let mut fb = Surface::new(view.w as usize, view.h as usize, libgfx::surface::Format::BGRX).unwrap();
+            fb.pixels.fill(CLEAR);
+            hold.own.draw(&mut fb, &hold.rack);
+            let seen = fb.pixels.iter().filter(|c| **c != CLEAR).count();
+            assert!(if hold.own.shows() { seen >= 40 * (S * S) as usize } else { seen == 0 }, "{tool:?} at {at:?}: {seen} pixels");
+            let near = view.w - at.0 <= 25 * S || view.h - at.1 <= 25 * S;
+            assert!(hold.own.shows() || near, "{tool:?} does not show at {at:?}");
+            hidden += usize::from(!hold.own.shows());
+        }
+        assert!(hidden > 0, "{tool:?} shows in the lowest row");
+    }
+}
+
+/// Somebody who goes from color to color faster than a picture is made has no more of them made than the last one needs, and
+/// none once gone. What this user holds comes first.
+#[test]
+fn colors_that_nobody_holds_any_more_are_not_made() {
+    use hold::{Carried, Doing, Hold, Tool, Typing};
+    use std::time::{Duration, Instant};
+    let (view, mut now) = (Clip::new(0, 0, 700, 500), Instant::now());
+    let doing = |tool, color, other| Some(Doing { tool, at: (300, 200), down: false, far: 0.0, paint: Paint { texture: 0, color }, color: [208, 48, 48], other });
+    let (mut hold, mut theirs, typing) = (Hold::new(1), Carried::default(), Typing::default());
+    let mut most = 0;
+    for i in 0..2000u32 {
+        now += Duration::from_millis(17);
+        theirs.step(now, doing(if i % 2 == 0 { Tool::Brush } else { Tool::Bucket }, [i as u8, (i >> 8) as u8, 9], true), &mut hold.rack, view);
+        hold.order(now, [(&theirs, &typing)].into_iter(), false, Vec::new());
+        most = most.max(hold.rack.waiting());
+    }
+    // One picture and the eight that may follow it, and those that were made or begun meanwhile.
+    assert!(most < 9 + 60, "{most} pictures wait");
+    while hold.rack.take(&[]) {}
+    // The user's own tool does not wait for any of that.
+    for i in 0..400u32 {
+        now += Duration::from_millis(17);
+        hold.own.step(now, doing(Tool::Pencil, [1, 2, 3], false), &mut hold.rack, view);
+        if hold.own.shows() { break; }
+        theirs.step(now, doing(Tool::Brush, [i as u8, (i >> 8) as u8, 200], true), &mut hold.rack, view);
+        hold.order(now, [(&theirs, &typing)].into_iter(), false, Vec::new());
+        std::thread::sleep(Duration::from_millis(5));
+        hold.rack.take(&[]);
+    }
+    assert!(hold.own.shows());
+    // Both are gone, and so is what they wanted, but for the picture that was begun.
+    theirs.step(now, None, &mut hold.rack, view);
+    hold.own.step(now, None, &mut hold.rack, view);
+    hold.rack.take(&[]);
+    hold.order(now, [(&theirs, &typing)].into_iter(), false, Vec::new());
+    assert!(hold.rack.waiting() <= 1);
 }
 
 /// A polygon that somebody leaves open hides no pen and no eraser, whoever holds it.
@@ -931,7 +1081,7 @@ fn an_unfinished_shape_hides_nobody_s_pen() {
     let corners = [(100, 40), (600, 60), (560, 380), (80, 300)];
     let path = [(200, 100), (420, 180), (300, 260)];
     let sent = |tool: usize, width: i32, texture, color, points: &[Point]| Presence {
-        at: None, tool: tool as u8, width: width as u8, style: 1, paint: Paint { texture, color }.into(), points: points.to_vec(), held: None,
+        at: None, tool: tool as u8, width: width as u8, style: 1, paint: Paint { texture, color }.into(), points: points.to_vec(), ..Presence::default()
     };
     let blue = [20, 60, 230];
     for (mine, (tool, texture)) in [true, false].into_iter().flat_map(|mine| [(0, 0), (1, 1), (1, 3), (1, 4), (1, 10), (6, 0)].map(|pen| (mine, pen))) {
@@ -956,7 +1106,7 @@ fn an_unfinished_shape_hides_nobody_s_pen() {
             guest.show(sent(tool, 21, texture, paint.color, &path));
         }
         carry(&mut guest, 1, &mut host, 7);
-        app.cursors.step(std::time::Instant::now(), &mut host.model, &app.view, |_| 0);
+        app.cursors.step(std::time::Instant::now(), &mut host.model, &app.view, &mut app.hold.rack, |_| 0);
         let mut shown = window();
         render(&mut shown, &mut app);
         let pixel = |x: i32, y: i32| shown.pixels[(r.y + y) as usize * shown.width + (r.x + x) as usize];

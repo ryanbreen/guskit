@@ -154,6 +154,10 @@ impl Text {
         let (x, row) = self.setting.carets[self.cursor];
         Clip::new(self.at.0 + x, self.at.1 + row * self.setting.line, 1, self.setting.line)
     }
+    /// Whether the caret has come so near to where the line ends that a typewriter would ring: some six letters before that.
+    pub fn nears_end(&self) -> bool { self.setting.carets[self.cursor].0 > self.room - 3 * SIZES[self.size] }
+    /// How many letters it has.
+    pub fn count(&self) -> usize { self.chars.len() }
     /// The caret, while nothing is selected.
     pub fn caret(&self) -> Option<Clip> {
         if self.selection().is_some() { return None; }

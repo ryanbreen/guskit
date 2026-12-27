@@ -31,11 +31,11 @@ type Arrow = ((i32, i32), (f32, f32));
 #[derive(Default)]
 pub struct Travel {
     /// Whether the space bar is down, with which a drag moves the view.
-    space: bool,
+    pub space: bool,
     /// Where the pointer was last in such a drag.
-    pan: Option<(i32, i32)>,
+    pub pan: Option<(i32, i32)>,
     /// The part of the zoom's control under the pointer, and the one that a press holds.
-    over: Option<usize>,
+    pub over: Option<usize>,
     held: Option<usize>,
     /// Whether the hand that draws may move the view: it was off the edge once, or went out past it. Since when it has
     /// been at the edge, and when that moved the view last.
@@ -254,7 +254,7 @@ impl App {
     fn is_on_back(&self, (x, y): (i32, i32)) -> bool {
         self.travel.back.is_some_and(|(at, _)| { let r = around(at, self.view.scale); Rect::new(r.x, r.y, r.w, r.h).contains(x, y) })
     }
-    fn is_on_arrow(&self, at: (i32, i32)) -> bool { self.view.has(at.0, at.1) && (self.is_on_back(at) || self.cursors.pointed(at).is_some()) }
+    pub fn is_on_arrow(&self, at: (i32, i32)) -> bool { self.view.has(at.0, at.1) && (self.is_on_back(at) || self.cursors.pointed(at).is_some()) }
     /// A press on an arrow goes where it points. Returns whether there is one.
     fn follow_arrow(&mut self, at: (i32, i32)) -> bool {
         if !self.view.has(at.0, at.1) { return false; }

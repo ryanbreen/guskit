@@ -16,6 +16,9 @@ use libcollab::wire::{Area, Change, DrawOp, Id, Presence, Sight, BEFORE};
 #[path = "guskit/stroke.rs"] mod stroke;
 #[path = "guskit/cursors.rs"] mod cursors;
 use cursors::Cursors;
+#[path = "guskit/hold.rs"] mod hold;
+use hold::{Hold, Struck};
+#[path = "guskit/in_hand.rs"] mod in_hand;
 #[path = "guskit/node.rs"] mod node;
 #[path = "guskit/session_dialog.rs"] mod session_dialog;
 #[path = "guskit/members.rs"] mod members;
@@ -313,6 +316,8 @@ struct App {
     joining: Option<Joining>,
     /// Where the others in the session point.
     cursors: Cursors,
+    /// The tool in this user's hand, as it shows over the drawing.
+    hold: Hold,
     /// Whether anything but `cursors` changed since the window's tree was last published.
     tree_stale: bool,
     session_dialog: Option<SessionDialog>,
@@ -333,7 +338,7 @@ impl App {
             sheet: None, pictures: sheet::Pictures::default(), maker: None, tub: Tub::default(), grains: None, behind: false, confirm: None, panel: Panel::new(&layout), file: None, known: None,
             message: String::new(), said: String::new(), picker: None, picking: Picking::default(), file_io: file_io::State::default(), asking: None, picked: false, seen: None, keeper: Keeper::default(), book: None, tabs: Tabs::default(), hidden: false, looked: None,
             palette: None, controls: None, living: Living::default(), progress: Progress::default(), jiggle: Jiggle::default(), slosh: slosh::Slosh::default(), sounds: Sounds::default(),
-            select: Select::default(), hands: Vec::new(), session: None, joining: None, cursors: Cursors::default(), tree_stale: true, session_dialog: None, group: None, layers: Layers::default(),
+            select: Select::default(), hands: Vec::new(), session: None, joining: None, cursors: Cursors::default(), hold: Hold::new(layout.scale), tree_stale: true, session_dialog: None, group: None, layers: Layers::default(),
         }
     }
     fn resize_view(&mut self, width: u32, height: u32) {
@@ -402,6 +407,7 @@ impl App {
         self.layers.drop_pictures();
         self.living.yield_room();
         self.slosh.drop_pictures();
+        self.hold.rack.drop_pictures();
         if let Some(maker) = &mut self.maker { maker.start_over(); }
         // Their memory is free when the work that is under way is done, and what comes after that waits for all of it.
         if let Ok(mut last) = Surface::new(1, 1, libgfx::surface::Format::BGRX) { last.clear(Color::rgb(0, 0, 0)); let _ = last.wait(); }
@@ -533,7 +539,10 @@ impl App {
             }
         }
         let over = || self.select.take(&self.seen(self.canvas()), self.select.id.and_then(|id| self.shown(id)), &self.view, there).map(|(_, grip)| grip);
-        if let Some(grip) = self.select.grip().or_else(|| if ready && on { over() } else { None }) { libbui::pointer::want(grip.pointer()); }
+        let grip = self.select.grip().or_else(|| if ready && on { over() } else { None });
+        // A corner or a point takes a fine pointer.
+        self.hold.fine = grip.is_some_and(|grip| grip != select::Grip::Move);
+        if let Some(grip) = grip { libbui::pointer::want(grip.pointer()); }
     }
     /// A key for the selected thing; returns whether it took it.
     fn select_key(&mut self, input: &libbui::KeyInput<'_>) -> bool {
@@ -1194,14 +1203,17 @@ impl App {
             self.cursors.news(now, Presence::default(), false);
             return;
         }
-        let at = if over || self.covered() || self.panel.is_open() { None } else { self.point(x, y) };
+        let mut at = if over || self.covered() || self.panel.is_open() { None } else { self.point(x, y) };
+        // Whoever writes is where the letters land.
+        let lands = self.lands().filter(|_| self.hold.writes);
+        let hold = if lands.is_some() { at = lands; hold::TYPES } else { self.hold.own.tool().map_or(0, |tool| tool as u8) };
         let hand = self.jiggle.held.map(|(press, at)| [press, at]);
         let points = collab::in_progress(self.tool, hand.as_ref().map_or_else(|| self.drawing().unwrap_or_default(), |hand| &hand[..]));
         let Chosen { width, style, .. } = self.chosen();
         // What this user has in hand, until the host answers that the drawing has it.
         let held = self.select.hold.as_ref().map(|hold| (hold.id, hold.change.clone()));
-        let mine = if at.is_none() && points.is_empty() && held.is_none() { Presence::default() } else {
-            Presence { at, tool: self.tool as u8, width: if self.tool == SELECT { 1 } else { width as u8 }, style: style as u8, paint: self.paint().into(), points, held }
+        let mine = if at.is_none() && points.is_empty() && held.is_none() { Presence { beat: self.hold.beat, ..Presence::default() } } else {
+            Presence { at, hold, beat: self.hold.beat, tool: self.tool as u8, width: if self.tool == SELECT { 1 } else { width as u8 }, style: style as u8, paint: self.paint().into(), points, held }
         };
         let Some(session) = &mut self.session else { return };
         if let Some(news) = self.cursors.news(now, mine, !session.core.model.peers.is_empty()) { session.core.show(news); }
@@ -1217,7 +1229,7 @@ impl App {
     fn follow_pointers(&mut self, now: Instant, font: &mut Option<CachedFont>) -> Option<Clip> {
         let session = self.session.as_mut()?;
         let scale = self.layout.scale;
-        self.cursors.step(now, &mut session.core.model, &self.view, |name| label_width(font.as_mut(), cursors::LABEL_SIZE, scale, name))
+        self.cursors.step(now, &mut session.core.model, &self.view, &mut self.hold.rack, |name| label_width(font.as_mut(), cursors::LABEL_SIZE, scale, name))
     }
     /// The left button and the pointer over the drawing while the Pull tool is chosen.
     fn pull_at(&mut self, input: &InputState, x: i32, y: i32) {
@@ -1430,7 +1442,13 @@ impl App {
     fn write(&mut self, input: &libbui::KeyInput<'_>) -> bool {
         let Some(text) = &mut self.text else { return false };
         let clipboard = libbui::clipboard::connected();
+        let count = text.count();
         let wrote = text.key(input, &self.faces, || clipboard?.get(), |text| clipboard.is_some_and(|c| c.set(text)));
+        // A key that wrote or took away something strikes, also one that pastes much at once.
+        let now = text.count();
+        if wrote == Wrote::Changed && now != count {
+            self.strike(match input.key { libbui::Key::Enter => Struck::Return, libbui::Key::Backspace | libbui::Key::Delete => Struck::Back, _ if now > count => Struck::Letter, _ => Struck::Back });
+        }
         if wrote == Wrote::GaveUp { self.text = None; }
         if wrote == Wrote::Changed { self.see_caret(); }
         wrote != Wrote::NotMine
@@ -1495,7 +1513,7 @@ impl App {
         if !input.mouse_pressed || !self.takes_strokes() { return; }
         let Some(point) = self.point(x, y) else { return };
         // A fill is at its press alone, and done then.
-        if self.tool == FILL { let ops = self.ops(&[point]); self.put(ops); return; }
+        if self.tool == FILL { let ops = self.ops(&[point]); if !ops.is_empty() { self.pour(); } self.put(ops); return; }
         if self.tool != ERASER { self.see_own(); }
         (self.stroke, self.aim) = (Some(vec![point]), point);
     }
@@ -1746,7 +1764,10 @@ fn handle(app: &mut App, menu: &mut MenuBar, delivered: &breengel::Delivered) ->
         },
         Event::Text { ref text } if app.text.is_some() && !menu.is_open() => {
             if app.picking.chord.take().is_some_and(|c| c == *text) || text.chars().all(char::is_control) { return Handled::NoChange; }
+            let near = app.text.as_ref().is_some_and(Text::nears_end);
             if !app.text.as_mut().is_some_and(|t| t.type_in(text, &app.faces)) { return Handled::NoChange; }
+            let rings = !near && app.text.as_ref().is_some_and(Text::nears_end);
+            app.strike(if rings { Struck::Bell } else if text == " " { Struck::Space } else { Struck::Letter });
             app.see_caret();
         },
         // An arrow key that is held moves the selected thing on in one step of undo, whatever Shift does meanwhile.
@@ -1871,7 +1892,11 @@ fn change_panel(app: &mut App, redraw: &mut bool, change: impl FnOnce(&mut Panel
 /// Act on one of the window's events.
 fn deliver(app: &mut App, menu: &mut MenuBar, delivered: &breengel::Delivered, redraw: &mut bool) -> Handled {
     match delivered.event {
-        Event::MouseMove { x, y } | Event::MouseButton { x, y, .. } => app.pointed = (x, y),
+        Event::MouseMove { x, y } | Event::MouseButton { x, y, .. } => {
+            (app.pointed, app.hold.writes) = ((x, y), false);
+            if let Event::MouseButton { button: breengel::buttons::LEFT, pressed: true, .. } = delivered.event { app.hold.inside = app.view.has(x, y); }
+        }
+        Event::KeyPress { repeat, .. } => app.hold.repeats = repeat,
         // A drag goes on outside the window.
         Event::PointerLeave { .. } if !app.panel.down => app.pointed = app.outside(),
         _ => {}
@@ -2011,6 +2036,9 @@ fn main() {
     let mut checked = false;
     let (mut sidebar, mut layers) = (false, false);
     let mut shape = Followed::default();
+    let mut told = in_hand::Told::default();
+    let window = win.id();
+    let point = |shape| breengel::drag::pointer(window, shape).is_ok();
     // Readable while the window has an event, from the first session on.
     let mut events = None;
     loop {
@@ -2046,8 +2074,12 @@ fn main() {
         if app.follow_layers(now) { let part = app.layers_damage(); if part.is_some() { invalidate(&mut app, &mut redraw, part); } }
         // What moves goes on to its next moment, unless nobody can see it.
         app.feel(now);
-        let (shown, trouble) = match app.show() { Ok(parts) => (parts, None), Err(e) => (Vec::new(), Some(e)) };
+        let (mut shown, trouble) = match app.show() { Ok(parts) => (parts, None), Err(e) => (Vec::new(), Some(e)) };
         app.tree_stale |= !shown.is_empty();
+        // The tool in the hand is where the pointer was last, and nothing in the window's tree. The desktop's own pointer comes
+        // back before the frame without the tool, and goes after the first one with it.
+        shown.extend(app.carry(now, menu.is_open(), told.wanted));
+        if app.pointer_shows() { told.tell(false, point); }
         let (living, wobbles) = (!app.moving().is_empty(), app.wobbles(now).is_some());
         let behind = app.behind;
         let moves = (living || wobbles) && !app.living.away(now, || behind || win.hidden());
@@ -2058,6 +2090,7 @@ fn main() {
                 Err(e) => { eprintln!("Gus Kit presentation refused: {e}"); app.start_over(); true }
             }
         } else { false };
+        if !app.pointer_shows() && !presentation_failed { told.tell(true, point); }
         // After the frame, which so waits for no sound.
         app.hear();
         if redraw && !presentation_failed { app.said.clone_from(&app.message); }
@@ -2069,14 +2102,14 @@ fn main() {
         let connected = app.has_sockets();
         // A folder being read or made, a file being read or saved, or a sheet with pictures to draw wakes
         // the loop soon to show it.
-        let working = app.file_busy() || app.reads_again() || app.pictures.own.working() || app.tub.working() || app.sheet.as_ref().is_some_and(|sheet| !app.pictures.ready(sheet.picture_size(app.layout.scale))) || app.picker.as_ref().is_some_and(|picker| picker.loading() || app.picking.glimpses.working());
+        let working = app.file_busy() || app.reads_again() || app.pictures.own.working() || app.tub.working() || app.hold.rack.working() || app.sheet.as_ref().is_some_and(|sheet| !app.pictures.ready(sheet.picture_size(app.layout.scale))) || app.picker.as_ref().is_some_and(|picker| picker.loading() || app.picking.glimpses.working());
         let wait = Duration::from_millis(if working { 16 } else { 100 });
         let now = Instant::now();
         // The first frame with something that moves has drawn it by now.
         let next = (living && moves || !app.moving().is_empty() && !app.living.is_away()).then(|| app.beating().wake(now));
         let wobble = app.wobbles(now).into_iter().chain(app.slosh.wake(now)).min().filter(|_| !app.living.is_away());
         let behind = app.screen.is_behind().then_some(Duration::ZERO);
-        let wait = app.cursors.wake(now).into_iter().chain(next).chain(wobble).chain(behind).chain(app.layers.wake(now)).chain(app.go_wake(now)).fold(wait, Duration::min);
+        let wait = app.cursors.wake(now).into_iter().chain(next).chain(wobble).chain(behind).chain(app.layers.wake(now)).chain(app.go_wake(now)).chain(app.hold.wake(now)).fold(wait, Duration::min);
         let wait_ns = wait.as_nanos() as u64;
         // One wait for this window's events, the session's sockets, and the next thing due.
         let mut waits = connected.then(|| {
@@ -2110,7 +2143,7 @@ fn main() {
         let result = match &mut waits { Some(waits) => win.wait_dispatch_or(wait_ns, waits, &mut dispatch), None => win.wait_dispatch(wait_ns, &mut dispatch) };
         let count=result.unwrap_or_else(|e| { if matches!(e, libbreenix::error::Error::Os(libbreenix::errno::Errno::ETIMEDOUT)) { 0 } else { eprintln!("Gus Kit dispatch: {e}"); std::process::exit(1) } });
         if app.quit { break; }
-        if let Some(shape) = shape.news() { let _ = breengel::drag::pointer(win.id(), shape); }
+        if let Some(shape) = shape.news() { told.wanted = shape; if app.pointer_shows() { told.tell(false, point); } }
         if let Some(delay_ms) = app.panel.tooltip.wake() { win.timer(TIP, delay_ms, 0); }
         if let Some(delay_ms) = app.sheet.as_mut().and_then(Sheet::wake) { win.timer(CARDS, delay_ms, 0); }
         if let Some(delay_ms) = app.layers.tooltip.wake() { win.timer(layers::TIP, delay_ms, 0); }
@@ -2355,9 +2388,9 @@ mod tests {
     }
 
     /// The window's pointer events, as main's loop delivers them.
-    struct Pointer { menu: MenuBar, redraw: bool, now_ms: u64 }
+    pub struct Pointer { menu: MenuBar, redraw: bool, now_ms: u64 }
     impl Pointer {
-        fn new() -> Self { Self { menu: menu(), redraw: false, now_ms: 1000 } }
+        pub fn new() -> Self { Self { menu: menu(), redraw: false, now_ms: 1000 } }
         fn send(&mut self, app: &mut App, event: Event) -> Handled {
             app.damage = None;
             self.redraw = false;
@@ -2365,13 +2398,13 @@ mod tests {
             deliver(app, &mut self.menu, &Delivered { serial: 1, time_ns: self.now_ms * 1_000_000, clicks: 1, event }, &mut self.redraw)
         }
         fn button(&mut self, app: &mut App, pressed: bool, (x, y): (i32, i32)) { self.send(app, Event::MouseButton { button: breengel::buttons::LEFT, pressed, x, y }); }
-        fn click(&mut self, app: &mut App, at: (i32, i32)) { for pressed in [true, false] { self.button(app, pressed, at); } }
+        pub fn click(&mut self, app: &mut App, at: (i32, i32)) { for pressed in [true, false] { self.button(app, pressed, at); } }
         /// A key as bwm sends it: its press, and the text it types.
-        fn key(&mut self, app: &mut App, keycode: u32, text: &str, modifiers: Modifiers) {
+        pub fn key(&mut self, app: &mut App, keycode: u32, text: &str, modifiers: Modifiers) {
             self.send(app, Event::KeyPress { ascii: text.bytes().next().unwrap_or(0), keycode, modifiers, text: text.into(), repeat: false });
             if !text.is_empty() { self.send(app, Event::Text { text: text.into() }); }
         }
-        fn move_to(&mut self, app: &mut App, (x, y): (i32, i32)) -> Handled { self.send(app, Event::MouseMove { x, y }) }
+        pub fn move_to(&mut self, app: &mut App, (x, y): (i32, i32)) -> Handled { self.send(app, Event::MouseMove { x, y }) }
     }
     fn centre(r: Rect) -> (i32, i32) { (r.x + r.w / 2, r.y + r.h / 2) }
 
@@ -2426,7 +2459,7 @@ mod tests {
     }
 
     /// An app with the fonts of the Breenix that this is checked out in and the Text tool chosen.
-    fn writing_app() -> (App, Pointer) {
+    pub fn writing_app() -> (App, Pointer) {
         let mut app = canvas_area_app(1);
         app.faces = Faces::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../fonts"));
         let mut pointer = Pointer::new();

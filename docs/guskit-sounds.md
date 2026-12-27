@@ -6,9 +6,9 @@ Gus Kit remembers it in the line `sounds=off` or `sounds=on` of `~/.config/breen
 
 | What | Sounds like |
 | --- | --- |
-| Pencil | Graphite on paper: thin, high, and dry |
-| Brush | Soft and wet |
-| Eraser | A rubber: low, round, and juddering |
+| Pencil | Graphite on paper: thin, high, and dry, and it catches at a fiber now and then |
+| Brush | Wet hairs: soft, with a lick and a drop |
+| Eraser | A rubber that rubs back and forth: low and dull, and it judders where it grips |
 | Plain color | A light rustle of paper |
 | Crayon | Waxy and gripping |
 | Chalk | Dry, with small clicks |
@@ -31,9 +31,12 @@ Gus Kit remembers it in the line `sounds=off` or `sounds=on` of `~/.config/breen
 - What is heard of slime and lava goes by what moves in them and not by the hand: it is wet where they are squashed, and
   each time all of it runs up against a side there is a slap. So a shape whose slime still sloshes is heard after the hand has stopped.
 - Slime and lava sound for as long as they move. Everything else is silent as soon as the hand is still.
-- A fill pours. Undo and Redo each have a small sound, and so has a press of Pull beside every piece.
+- A fill pours out of its bucket, with some glugs, and so does somebody else's. Undo and Redo each have a small sound, and so has a press of Pull beside every piece.
 - A quick hand sounds louder and brighter than a slow one, a wide brush lower than a narrow one, and the left side of
   the drawing a little more to the left.
+- [Text](guskit-text.md) sounds like a typewriter: the strike of a letter, a duller one for Space, the ratchet for Backspace, the
+  carriage for Return, and a little bell when a line nears its end. No two strikes are quite the same. A key that is held
+  strikes softly, eight times a second at most, and a paste strikes once.
 
 In a session the others are heard too, at about a third of the strength. That comes from
 [what they send of their pointers](guskit-sharing.md#where-the-others-point), so nothing more goes over the network.
@@ -47,7 +50,7 @@ while there is nothing to hear. The drawing never waits for it.
 
 No sound is a recording or a loop. Noise through a few resonances gets its strength and its brightness from the
 speed of the hand. Ticks, knocks, and bubbles lie along the hand's way, a few pixels or a few dozen apart, so a wait
-holds them up, and no two strokes sound the same. A bubble of slime swells while its pitch climbs, slowly at first and then
+holds them up, and no two strokes sound the same. A key of the typewriter is some ticks, thuds, and rings, one after the other (`strikes`). A bubble of slime swells while its pitch climbs, slowly at first and then
 faster, and pops at the end. All of it goes through one soft limit, and more hands are not
 louder than one.
 

@@ -1,7 +1,7 @@
 # The parts of Gus Kit that need no Breenix: `cargo test --workspace --release` builds and tests them
 # on any system with Rust. The program itself is in app/, and builds in a Breenix checkout.
 [workspace]
-members = [".", "libs/gus-image", "libs/libcollab"]
+members = [".", "libs/gus-image", "libs/gus-tools", "libs/libcollab"]
 exclude = ["app"]
 resolver = "2"
 

@@ -1,6 +1,6 @@
 # Selecting, moving, and resizing in Gus Kit
 
-**Select** is the arrow, the first of the tools (V). It takes hold of what is already on the drawing: lines, rectangles,
+**Select** is the arrow, the first of the tools (V). Over the drawing it is [a hand](guskit-tools.md) that points, and that takes hold of what you drag. It can take hold of all that is already on the drawing: lines, rectangles,
 circles, polygons, texts, and the strokes of the pen and the brush.
 
 | To | Do |

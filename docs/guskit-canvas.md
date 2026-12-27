@@ -21,7 +21,7 @@ When nothing of the drawing is in the view, a small arrow at the edge points to 
 
 The zoom goes from 5% to 1600%. Show Whole Drawing never enlarges, and shows the drawing at 5% at least: one that is wider
 than about twenty windows does not fit, and shows a part. Sizes in the side panel are pixels of the drawing at every zoom,
-and the pointer's circle is as large as what the tool paints there. The handles of Select, the marks, the pointers, the names, and
+and so is the circle at the others' pointers. [The tool in your hand](guskit-tools.md), the handles of Select, the marks, the pointers, the names, and
 the arrows keep their size on the screen.
 
 The view is one's own. It is no part of the drawing, of Undo, of whether there is something to save, or of an exported
