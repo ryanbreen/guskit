@@ -685,7 +685,7 @@ impl App {
     }
     /// The same, and draw the next picture for the sheet, while it is open and has not all of them.
     fn fill_sheet(&mut self) -> bool {
-        let changed = self.take_templates() | self.pictures.own.upload();
+        let changed = self.take_templates() | self.pictures.own.take_made();
         let Some(size) = self.sheet.as_ref().map(|sheet| sheet.picture_size(self.layout.scale)).filter(|size| !self.pictures.ready(*size)) else { return changed };
         if let Err(why) = self.pictures.draw_one(size, &self.faces) { (self.sheet, self.message) = (None, why); }
         true

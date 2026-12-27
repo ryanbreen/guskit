@@ -9,7 +9,7 @@
 //! and words can be taken with Select. A session sends these as it does any others, and one Undo takes all of them back.
 //! The ground alone is the paper's own color, everywhere, for it lies under every place where somebody means the paper, and
 //! all of a background is pressed onto the paper, and goes as one picture (`press`).
-use super::{canvas::{shape::{self, CIRCLE, POLYGON}, textures::Paint, Point}, collab, letters::{self, Glyphs, Setting}, scene::Drawing, text::Faces};
+use super::{canvas::{shape::{self, CIRCLE, POLYGON}, textures::{self, Paint}, Color, Point}, collab, letters::{self, Glyphs, Setting}, scene::Drawing, text::Faces};
 use libcollab::wire::{self, Area, DrawOp, Look};
 
 /// The stage's width and height.
@@ -30,14 +30,19 @@ pub struct Easel<'a> {
     /// The line round every area, while there is one: how wide it is, and its color.
     pen: Option<(i32, Paint)>,
     faces: &'a Faces,
+    /// What of a background is on the drawing already (`stars`). `ops` come on it.
+    under: Option<Drawing>,
     ops: Vec<DrawOp>,
 }
 impl<'a> Easel<'a> {
     pub fn new(area: Area, faces: &'a Faces) -> Self {
         let by = (area.w as f32 / STAGE.0, area.h as f32 / STAGE.1);
-        Self { area, even: by.0.min(by.1), place: Place { at: (area.x as f32, area.y as f32), by, turn: 0 }, pen: None, faces, ops: Vec::new() }
+        Self { area, even: by.0.min(by.1), place: Place { at: (area.x as f32, area.y as f32), by, turn: 0 }, pen: None, faces, under: None, ops: Vec::new() }
     }
-    pub fn into_ops(self) -> Vec<DrawOp> { self.ops }
+    pub fn into_ops(mut self) -> Vec<DrawOp> {
+        if self.under.is_some() { self.press(); }
+        self.ops
+    }
 
     // ---- Where ----
 
@@ -108,13 +113,37 @@ impl<'a> Easel<'a> {
         self.ops.push(DrawOp::Fill { gesture: 0, at: (self.area.x, self.area.y), paint: paint.into() });
         self
     }
+    /// The stars that the paper's night has in a part of the stage, as they show on what is drawn there so far, which becomes a
+    /// background. `light` says how much of theirs, of 256, they have at a place. Where nothing is drawn the paper shows them by
+    /// itself: painted there, they would stay when somebody gives the paper another color.
+    pub fn stars(&mut self, (from, to): (Spot, Spot), light: impl Fn(Spot) -> i32) -> &mut Self {
+        let area = self.stage().area;
+        let (from, to) = (self.spot((from.0 as f32, from.1 as f32)), self.spot((to.0 as f32, to.1 as f32)));
+        let by = self.place.by;
+        let on = |at: i32, from: i32, by: f32| ((at - from) as f32 / by) as i32;
+        let so_far = self.so_far();
+        let paper = so_far.base();
+        let dots: Vec<DrawOp> = textures::starlit(from, to).into_iter().filter_map(|(x, y)| {
+            let back = so_far.part(Area::new(x, y, 1, 1)).color(0, 0);
+            if back == paper.fill(x, y) { return None; }
+            let lit = textures::night((x, y), 0, back, light((on(x, area.x, by.0), on(y, area.y, by.1))));
+            (lit != back).then(|| dot((x, y), lit))
+        }).collect();
+        self.ops.extend(dots);
+        self
+    }
     /// All that is drawn so far becomes a part of the paper, as a background that Select does not take. In a session it is
     /// there all at once: nobody can take a piece of it while the rest comes, and what others draw meanwhile lies on it.
     pub fn press(&mut self) -> &mut Self {
-        let mut drawing = Drawing::default();
-        for op in self.ops.drain(..) { drawing.act_alone(&op); }
-        self.ops = collab::whole(&drawing);
+        self.ops = collab::whole(self.so_far());
+        self.under = None;
         self
+    }
+    /// All that is drawn so far.
+    fn so_far(&mut self) -> &mut Drawing {
+        let drawing = self.under.get_or_insert_default();
+        for op in self.ops.drain(..) { drawing.act_alone(&op); }
+        drawing
     }
     /// A line from corner to corner.
     pub fn line(&mut self, points: &[Spot], width: i32, paint: Paint) -> &mut Self { let points = self.spots(points); self.drawn(&points, width, paint) }
@@ -223,6 +252,10 @@ impl<'a> Easel<'a> {
     }
     fn shape(&mut self, tool: usize, points: &[Point], look: Look) { self.ops.push(DrawOp::Shape { gesture: 0, tool: tool as u8, look, points: points.into() }); }
 }
+/// One pixel of the drawing, on a stage of any size.
+fn dot(at: Point, color: Color) -> DrawOp {
+    DrawOp::Stroke { gesture: 0, part: 0, tool: BRUSH, look: Look { width: 1, line: Some(Paint::plain(color).into()), inside: None, edge: None }, points: [at, at].into() }
+}
 const BRUSH: u8 = 1;
 /// A width as an operation has it.
 fn wide(width: i32) -> u8 { width.clamp(1, 255) as u8 }
@@ -232,3 +265,36 @@ pub const PIXEL: usize = 11;
 pub fn plain(color: u32) -> Paint { of(0, color) }
 /// A texture by its number, in a color.
 pub fn of(texture: u8, color: u32) -> Paint { let [_, r, g, b] = color.to_be_bytes(); Paint { texture, color: [r, g, b] } }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// On a stage of any size a star has the pixels that it has on the paper, and none is painted beside what is drawn.
+    #[test]
+    fn stars_show_pixel_by_pixel_on_what_is_drawn_and_nowhere_else() {
+        let faces = Faces::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../fonts"));
+        let (night, back, plain_paper) = (of(textures::NIGHT, 0x05060E), [40, 20, 60], [240, 190, 210]);
+        for (w, h) in [(700, 420), (2000, 1200)] {
+            let mut e = Easel::new(Area::new(-90, 33, w, h), &faces);
+            e.ground(night).rect((300, 100), (700, 500), Paint::plain(back)).stars(((0, 0), (1000, 600)), |_| textures::FULL).press();
+            let mut drawing = Drawing::default();
+            for op in e.into_ops() { drawing.act_alone(&op); }
+            let all = Area::new(-90, 33, w, h);
+            let on_night = drawing.part(all);
+            drawing.act_alone(&DrawOp::Fill { gesture: 0, at: (-90_000, 7), paint: Paint::plain(plain_paper).into() });
+            let on_plain = drawing.part(all);
+            for y in 0..h { for x in 0..w {
+                let (at, i) = ((x - 90, y + 33), (x as usize, y as usize));
+                let picture = (w * 3 / 10 + 2..w * 7 / 10 - 2).contains(&x) && (h / 6 + 2..h * 5 / 6 - 2).contains(&y);
+                let beside = !(w * 3 / 10 - 2..w * 7 / 10 + 3).contains(&x) || !(h / 6 - 2..h * 5 / 6 + 3).contains(&y);
+                if picture {
+                    let star = textures::night(at, 0, back, textures::FULL);
+                    assert_eq!([on_night.color(i.0, i.1), on_plain.color(i.0, i.1)], [star; 2], "{at:?} of {w} by {h}");
+                } else if beside {
+                    assert_eq!([on_night.color(i.0, i.1), on_plain.color(i.0, i.1)], [night.fill(at.0, at.1), plain_paper], "{at:?} of {w} by {h}");
+                }
+            } }
+        }
+    }
+}

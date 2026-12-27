@@ -234,6 +234,37 @@ fn what_moves_goes_with_the_canvas_and_leaves_with_what_covers_it() {
     assert!(image.materials().is_none() && image.digest() == white);
 }
 
+/// From far off a night shows what its pixels come to together, so its stars go on at every zoom, and a picture of the same
+/// sky, which is made smaller pixel by pixel, meets it without an edge.
+#[test]
+fn a_night_from_far_off_is_the_mean_of_its_pixels() {
+    let night = Paint { texture: canvas::textures::NIGHT, color: [5, 6, 14] };
+    for far in 1..4u8 {
+        let (side, mut bright) = (1 << far, 0);
+        for y in -120..120 { for x in -120..120 {
+            let (x, y) = (x * side, y * side);
+            let mut sum = [0i32; 3];
+            for j in 0..side { for i in 0..side { for (all, one) in sum.iter_mut().zip(night.fill(x + i, y + j)) { *all += i32::from(one); } } }
+            let seen = night.from_afar(x, y, far);
+            // Where two stars meet, their light together can be more than a pixel shows.
+            for (all, one) in sum.into_iter().zip(seen) { assert!((all / (side * side) - i32::from(one)).abs() <= 4, "{seen:?} at {x}, {y} from {far}"); }
+            bright += i32::from(seen[1] > 40);
+        } }
+        assert!((10..6_000).contains(&bright), "{bright} from {far}");
+    }
+    // So do a few from farther off, and from anywhere it takes no longer.
+    for far in 4..31u8 {
+        for (x, y) in [(0, 0), (-1, 2), (3, -2), (-4, -1)].map(|(x, y): (i32, i32)| (x.wrapping_shl(far.into()), y.wrapping_shl(far.into()))) {
+            let seen = night.from_afar(x, y, far);
+            if far > 9 { assert_eq!(seen, night.color); continue; }
+            let side = 1i64 << far;
+            let mut sum = [0i64; 3];
+            for j in 0..side as i32 { for i in 0..side as i32 { for (all, one) in sum.iter_mut().zip(night.fill(x + i, y + j)) { *all += i64::from(one); } } }
+            for (all, one) in sum.into_iter().zip(seen) { assert!((all / (side * side) - i64::from(one)).abs() <= 1, "{seen:?} at {x}, {y} from {far}"); }
+        }
+    }
+}
+
 /// Without a hue slime is green, and a green one is greener than it was painted. Any other color stays that color, and the
 /// canvas and what is saved keep the color chosen.
 #[test]

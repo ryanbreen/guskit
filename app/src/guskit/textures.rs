@@ -9,7 +9,7 @@ use std::sync::Mutex;
 
 /// The textures in the order the panel shows them. A texture's number, which a session and a saved
 /// drawing carry, is its place here: a new one goes at the end.
-pub const TEXTURES: [Texture; 11] = [
+pub const TEXTURES: [Texture; 12] = [
     Texture { name: "Plain", look: Look::Still(|_, _, c| c) },
     Texture { name: "Crayon", look: Look::Grain(crayon) },
     Texture { name: "Chalk", look: Look::Grain(chalk) },
@@ -21,7 +21,10 @@ pub const TEXTURES: [Texture; 11] = [
     Texture { name: "Wood", look: Look::Still(wood) },
     Texture { name: "Lava", look: Look::Moves(materials::LAVA) },
     Texture { name: "Slime", look: Look::Moves(materials::SLIME) },
+    Texture { name: "Night sky", look: Look::Night },
 ];
+/// The number of the night sky.
+pub const NIGHT: u8 = 11;
 const PLAIN: u8 = 0;
 
 pub struct Texture { pub name: &'static str, look: Look }
@@ -35,6 +38,8 @@ enum Look {
     Spray(Shade),
     /// A number in `materials::MATERIALS`.
     Moves(u8),
+    /// Stars, which show from far off, too (`night`).
+    Night,
 }
 
 /// What a tool paints with.
@@ -68,8 +73,14 @@ impl Paint {
             Look::Still(shade) => shade(x, y, self.color),
             Look::Grain(shade) | Look::Spray(shade) => if bare(x, y) { tint(self.color, 150) } else { shade(x, y, self.color) },
             Look::Moves(material) => materials::held(*material, self.color),
+            Look::Night => night((x, y), 0, self.color, FULL),
         }
     }
+    /// The pixel for the square of 2 to the power of `far` pixels a side whose first one is at `(x, y)`. All but the stars are
+    /// looked at there alone.
+    pub fn from_afar(&self, x: i32, y: i32, far: u8) -> Color { if self.goes_far() { night((x, y), far, self.color, FULL) } else { self.fill(x, y) } }
+    /// Whether it is more than one color from however far off.
+    pub fn goes_far(&self) -> bool { matches!(self.look(), Look::Night) }
     /// The color of an area filled with it that is seen from so far off that no pattern shows: the mean of it all.
     pub fn mean(&self) -> Color {
         /// Of the paints that were asked for, which are a few.
@@ -235,6 +246,85 @@ fn wood(x: i32, y: i32, c: Color) -> Color {
     // One board in two is a little darker.
     match ring { 0..=7 => deep(c, 74), 8..=15 => deep(c, 34), 26..=32 => pale(c, 26), 33.. if plank >> 9 & 1 == 1 => deep(c, 16), _ => c }
 }
+
+/// All of a star's light, and all of the stars'.
+pub const FULL: i32 = 256;
+/// The stars by their kinds, from the small ones to those that shine. In each square of so many pixels a side there is one,
+/// or in some of them, of 256, none. The sides are multiples of the largest square that a pixel ever stands for.
+const STARS: [(i32, u32); 4] = [(24, 128), (72, 190), (136, 205), (456, 180)];
+const TINTS: [Color; 7] = [[200, 216, 255], [220, 230, 255], [255; 3], [255, 246, 232], [255, 230, 200], [255, 208, 176], [228, 220, 255]];
+struct Star { at: (i32, i32), kind: usize, tint: Color, light: i32, long: i32 }
+impl Star {
+    /// The one in a square of its kind.
+    fn new(kind: usize, i: i32, j: i32) -> Option<Self> {
+        let (side, some) = STARS[kind];
+        let (h, more) = (hash(i, j, 71 + kind as u32), hash(i, j, 83 + kind as u32));
+        if h & 255 >= some { return None; }
+        let long = if kind == 3 { 11 + (more >> 24 & 7) as i32 } else { 2 };
+        // All of it is in its square.
+        let place = |h: u32| long + (h % (side - 2 * long) as u32) as i32;
+        let (one, other) = ((more & 255) as i32, (more >> 8 & 255) as i32);
+        // Of the small ones few are bright.
+        let light = match kind { 0 => 56 + one * other * 180 / 65_025, 1 => 128 + one * 115 / 255, _ => FULL };
+        Some(Self { at: (i * side + place(h >> 8), j * side + place(more >> 12)), kind, tint: TINTS[(h >> 5 & 7) as usize % TINTS.len()], light, long })
+    }
+    /// How far it reaches to the left and up, and to the right and down.
+    fn reach(&self) -> (i32, i32) { match self.kind { 0 => (0, 0), 1 => (0, 1), 2 => (1, 2), _ => (self.long, self.long) } }
+    /// How much of its light is that far from its place.
+    fn at(&self, dx: i32, dy: i32) -> i32 {
+        match self.kind {
+            0 | 1 => self.light,
+            2 => if (0..2).contains(&dx) && (0..2).contains(&dy) { FULL } else { 66 },
+            _ => {
+                let (far, along) = (dx * dx + dy * dy, dx.abs() + dy.abs());
+                let within = |tenths: i32| far * 100 <= (self.long * tenths).pow(2);
+                let arm = if dx != 0 && dy != 0 { 0 } else if along * 10 <= self.long * 4 { 230 } else if along * 10 <= self.long * 7 { 159 } else { 84 };
+                let glow = if far <= 5 { FULL } else if within(3) { 49 } else if within(4) { 25 } else if within(6) { 12 } else { 0 };
+                arm.max(glow)
+            }
+        }
+    }
+}
+/// The stars of some kinds that touch an area, which is from the first of two places to before the other.
+fn stars(kinds: Range<usize>, (x0, y0): (i32, i32), (x1, y1): (i32, i32)) -> impl Iterator<Item = Star> {
+    kinds.flat_map(move |kind| {
+        let side = STARS[kind].0;
+        (y0.div_euclid(side)..=(y1 - 1).div_euclid(side)).flat_map(move |j| (x0.div_euclid(side)..=(x1 - 1).div_euclid(side)).filter_map(move |i| Star::new(kind, i, j)))
+    })
+}
+/// The pixels of an area on which there is a star.
+pub fn starlit(from: (i32, i32), to: (i32, i32)) -> Vec<(i32, i32)> {
+    let mut all: Vec<(i32, i32)> = stars(0..STARS.len(), from, to).flat_map(|star| {
+        let (less, more) = star.reach();
+        (-less..=more).flat_map(move |dy| (-less..=more).map(move |dx| (dx, dy))).filter(|(dx, dy)| star.at(*dx, *dy) > 0).map(|(dx, dy)| (star.at.0 + dx, star.at.1 + dy)).collect::<Vec<_>>()
+    }).filter(|(x, y)| (from.0..to.0).contains(x) && (from.1..to.1).contains(y)).collect();
+    all.sort_unstable();
+    all.dedup();
+    all
+}
+/// The mean color of a square of the night, 2 to the power of `far` pixels a side with the first one at `(x, y)`: a color
+/// with stars on it, which have so much of their light, of `FULL`.
+///
+/// A kind whose own squares are smaller than this one is left out: one of its stars is less than half a step of a color here,
+/// and so are all of them together. So at most four stars of a kind are looked for, however far off that is.
+pub fn night((x, y): (i32, i32), far: u8, c: Color, light: i32) -> Color {
+    let side = 1 << far;
+    let large = STARS.iter().position(|(apart, _)| *apart >= side).unwrap_or(STARS.len());
+    if large == STARS.len() { return c; }
+    // On a light color white stars would not show.
+    let dark = (luma(c) > 176).then(|| shadow(c, 200));
+    let mut more = [0i32; 3];
+    for star in stars(large..STARS.len(), (x, y), (x.saturating_add(side), y.saturating_add(side))) {
+        let ((less, reach), (sx, sy)) = (star.reach(), star.at);
+        let along = |from: i32, at: i32| from.max(at - less)..(from + side).min(at + reach + 1);
+        let lit: i32 = along(y, sy).map(|j| along(x, sx).map(|i| star.at(i - sx, j - sy)).sum::<i32>()).sum::<i32>() * light / FULL;
+        if lit == 0 { continue; }
+        for (k, to) in dark.unwrap_or(star.tint).into_iter().enumerate() { more[k] += (i32::from(to) - i32::from(c[k])) * lit; }
+    }
+    let all = FULL * side * side;
+    core::array::from_fn(|k| (i32::from(c[k]) + (more[k] + all / 2).div_euclid(all)).clamp(0, 255) as u8)
+}
+
 pub fn isqrt(n: i32) -> i32 {
     let (mut root, mut bit, mut rest) = (0, 1 << 14, n.max(0));
     while bit > 0 {

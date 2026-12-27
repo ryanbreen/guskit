@@ -305,7 +305,7 @@ fn the_largest_picture_opens_again_and_a_smaller_one_has_both_ends() {
 /// Paper in a color of its own fills what lies between, also with nothing on it, and comes back without an end.
 #[test]
 fn the_paper_fills_what_lies_between_and_comes_back() {
-    for paper in [Paint::plain([120, 170, 250]), LAVA] {
+    for paper in [Paint::plain([120, 170, 250]), LAVA, Paint { texture: canvas::textures::NIGHT, color: [5, 6, 14] }] {
         let bare = drawing([ops::fill((0, 0), paper)]);
         let dots = drawing([ops::stroke(1, RED, &[(-50, 0)]), ops::stroke(1, RED, &[(49, 9)]), ops::fill((0, 0), paper)]);
         for (d, size) in [(bare, (640, 400)), (dots, (100, 10))] {
@@ -315,6 +315,18 @@ fn the_paper_fills_what_lies_between_and_comes_back() {
             let far = Area::new(5_000_000, -3_000_000, 40, 40);
             assert!(opened.part(far).same(&d.part(far)) && opened.part(far).still() != vec![255; 4800]);
         }
+    }
+}
+/// The small picture of a night with marks very far apart is made as fast as any other: unsaved work waits for it, too.
+#[test]
+fn a_night_with_marks_far_apart_has_a_small_picture_soon() {
+    let night = Paint { texture: canvas::textures::NIGHT, color: [5, 6, 14] };
+    for far in [(1_000_000, 1_000_000), (2_000_000, 0), (16_000_000, 16_000_000)] {
+        let d = drawing([ops::fill((0, 0), night), ops::stroke(9, RED, &[(0, 0)]), ops::stroke(9, RED, &[far])]);
+        let begun = Instant::now();
+        let (pixels, _) = files::glimpse(&encode(&d)[..]).unwrap();
+        assert!(begun.elapsed() < Duration::from_secs(2), "{:?} for {far:?}", begun.elapsed());
+        assert!(pixels.chunks_exact(3).filter(|p| **p == night.color).count() * 4 > pixels.len(), "{far:?}");
     }
 }
 

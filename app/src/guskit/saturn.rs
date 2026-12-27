@@ -1,14 +1,19 @@
 //! The template Saturn Night: a night sky to draw on. It is a background, and so all of it is pressed into the paper
 //! (`Easel::press`): Select takes what is drawn on it, and never the sky.
 //!
-//! The sky is one color that goes on without an end, and all else fades into that toward the edges of the stage, so
-//! that the picture has no edge of its own on paper that goes on.
-use super::super::easel::{plain, Easel, Spot};
+//! The sky is the drawing's paper: one color with stars, which are a function of their place (`textures::night`) and go on
+//! without an end. The light over the horizon and the land go over into that color, and the paper's own stars show on both of
+//! them, less and less toward the middle, so that the picture has no edge on paper that goes on.
+use super::super::{canvas::textures::NIGHT, easel::{of, plain, Easel, Spot}};
 
 /// The sky far from the horizon, and what it goes through down to there, each with how far down that is, of 1000.
 const SKY: [(i32, u32); 5] = [(0, 0x05060E), (350, 0x080D26), (650, 0x131E54), (850, 0x2C2C72), (1000, 0x553C80)];
 /// The light over the horizon: its middle, and how far it reaches across and up.
 const GLOW: (Spot, Spot) = ((500, 640), (1150, 640));
+/// The dark land below it, which reaches as far to the sides.
+const LAND: (Spot, Spot) = (GLOW.0, (GLOW.1.0, 300));
+/// The lines of hills on it, from the far one on: how far down each is, how high its hills are, and its color.
+const HILLS: [(i32, i32, u32); 2] = [(556, 9, 0x0D1030), (577, 6, 0x070818)];
 
 /// Numbers that look like chance and are the same every time.
 pub struct Dice(pub u32);
@@ -50,28 +55,42 @@ pub fn half(e: &mut Easel, (middle, (across, up)): (Spot, Spot), from: f32, colo
 fn sky(at: Spot) -> u32 { between(&SKY, 1000 - away(at, GLOW)) }
 
 pub fn night(e: &mut Easel) {
-    e.stage().ground(plain(SKY[0].1));
+    e.stage().ground(of(NIGHT, SKY[0].1));
     half(e, GLOW, 180.0, |away| between(&SKY, 1000 - away));
     let mut dice = Dice(7);
     milky_way(e, &mut dice);
-    stars(e, &mut dice);
+    // The nearer to the horizon, the less of their light comes through.
+    let ((middle, foot), (across, up)) = GLOW;
+    let above = |at: Spot| at.1 < ridge(HILLS[0], at.0).min(ridge(HILLS[1], at.0));
+    // The faint band goes on a little above the light.
+    e.stars(((middle - across, foot - up - 65), (middle + across, foot)), |at| if above(at) { (90 + 166 * away(at, GLOW) / 1000).min(256) } else { 0 });
     for (at, size, tint) in [((84, 84), 20, 0xDCE6FF), ((610, 42), 14, 0xFFF3DC), ((934, 400), 17, 0xD2E0FF), ((56, 330), 12, 0xFFE2C4), ((476, 452), 11, 0xE6ECFF), ((884, 48), 12, 0xFFF0E0)] { shining(e, at, size, tint); }
     shooting_star(e);
     saturn(e);
-    hills(e, 556, 9, 0x0D1030);
-    hills(e, 577, 6, 0x070818);
+    half(e, LAND, 0.0, |away| faded(HILLS[1].2, away));
+    for line in HILLS { hills(e, line); }
+    e.stars(((middle - across, HILLS[0].0 - 20), (middle + across, LAND.0.1 + LAND.1.1)), |at| {
+        if above(at) { return 0; }
+        ((away((at.0, at.1.max(foot)), LAND) - 400) * 256 / 600).clamp(0, 256)
+    });
     e.press();
 }
-/// A dark line of hills far away, as wide as the light behind it.
-fn hills(e: &mut Easel, y: i32, high: i32, color: u32) {
+/// What the land's color is so far from its middle, of 1000: at its end it is the sky's.
+fn faded(color: u32, away: i32) -> u32 { mix(color, SKY[0].1, (away - 400) * 1000 / 560) }
+/// How far down a line of hills is at a place across.
+fn ridge((y, high, _): (i32, i32, u32), x: i32) -> i32 {
+    let on = (x + y * 7) as f32;
+    y - (((on / 61.0).sin() * 0.55 + (on / 27.0).sin() * 0.25 + (on / 139.0).sin() * 0.6 + (on / 11.0).sin() * 0.07) * high as f32).round() as i32
+}
+/// A dark line of hills far away, as wide as the light behind it, in upright parts that fade toward its ends.
+fn hills(e: &mut Easel, line: (i32, i32, u32)) {
     let ((middle, foot), (across, _)) = GLOW;
-    let mut points: Vec<Spot> = (0..=230).map(|i| {
-        let x = middle - across + i * 2 * across / 230;
-        let on = (x + y * 7) as f32;
-        (x, y - (((on / 61.0).sin() * 0.55 + (on / 27.0).sin() * 0.25 + (on / 139.0).sin() * 0.6 + (on / 11.0).sin() * 0.07) * high as f32).round() as i32)
-    }).collect();
-    points.extend([(middle + across, foot + 4), (middle - across, foot + 4)]);
-    e.stage().area(&points, plain(color));
+    const WIDE: i32 = 50;
+    for x in (middle - across..middle + across).step_by(WIDE as usize) {
+        let mut points: Vec<Spot> = (0..=10).map(|i| (x + i * WIDE / 10, ridge(line, x + i * WIDE / 10))).collect();
+        points.extend([(x + WIDE, foot), (x, foot)]);
+        e.stage().area(&points, plain(faded(line.2, away((x + WIDE / 2, foot), LAND))));
+    }
 }
 
 /// A band of faint light and many small stars from the lower left to the top, with dark clouds along its middle.
@@ -101,8 +120,8 @@ fn milky_way(e: &mut Easel, dice: &mut Dice) {
     const HIGH: i32 = 5;
     let step = |x: i32, y: i32| (light(x as f32 + 2.0, y as f32 + 2.5) * 27.0) as i32;
     e.stage();
-    for y in (0..600).step_by(HIGH as usize) {
-        let mut x = 0;
+    for y in (-60..600).step_by(HIGH as usize) {
+        let mut x = -200;
         while x < 1000 {
             let (part, from) = (step(x, y), x);
             while x < 1000 && x < from + 60 && step(x, y) == part { x += 4; }
@@ -117,25 +136,6 @@ fn milky_way(e: &mut Easel, dice: &mut Dice) {
 }
 fn tint(dice: &mut Dice) -> u32 { [0xC8D8FF, 0xDCE6FF, 0xFFFFFF, 0xFFF6E8, 0xFFE6C8, 0xFFD0B0, 0xE4DCFF][dice.next(7) as usize] }
 fn star(e: &mut Easel, at: Spot, width: i32, color: u32) { e.stage().line(&[at, at], width, plain(color)); }
-
-fn stars(e: &mut Easel, dice: &mut Dice) {
-    for _ in 0..560 {
-        // Fewer toward the horizon.
-        let place = (dice.next(1000), dice.next(560).min(dice.next(900)));
-        // Few are bright.
-        let light = dice.next(1000) * dice.next(1000) / 1000;
-        star(e, place, 1, mix(sky(place), tint(dice), 220 + light * 7 / 10));
-    }
-    for _ in 0..90 {
-        let (place, color) = ((dice.next(1000), dice.next(530)), tint(dice));
-        star(e, place, 2, mix(sky(place), color, 500 + dice.next(450)));
-    }
-    for _ in 0..26 {
-        let (place, color) = ((dice.next(1000), dice.next(500)), tint(dice));
-        star(e, place, 4, mix(sky(place), color, 260));
-        star(e, place, 2, mix(sky(place), color, 1000));
-    }
-}
 /// A bright star with four points that fade.
 fn shining(e: &mut Easel, at: Spot, size: i32, tint: u32) {
     let back = sky(at);
@@ -261,4 +261,53 @@ fn belt(e: &mut Easel, latitude: i32, middle: (f32, f32), radii: (f32, f32), col
     let part = &all[first.saturating_sub(1)..=(last + 1).min(all.len() - 1)];
     let points: Vec<Spot> = part.iter().map(|p| p.0).chain(part.iter().rev().map(|p| p.1)).map(|(x, y)| (x.round() as i32, y.round() as i32)).collect();
     e.area(&points, plain(color));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{*, super::{super::{canvas::textures::Paint, collab, canvas::shape::Style, scene::Drawing, text::Faces}, TEMPLATES}};
+    use libcollab::wire::{Area, DrawOp};
+
+    /// The sky is the drawing's paper: where the picture ends it has the paper's color and the paper's stars, what is erased on
+    /// it shows the paper again, and Fill beside it colors the paper and leaves the picture.
+    #[test]
+    fn the_night_is_paper_and_the_picture_has_no_edge_on_it() {
+        let faces = Faces::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../fonts"));
+        let night = Paint { texture: NIGHT, color: [5, 6, 14] };
+        let (w, h) = (1020, 548);
+        let mut drawing = Drawing::default();
+        for op in TEMPLATES.iter().find(|t| t.name == "Saturn Night").unwrap().ops(Area::new(37, -21, w, h), &faces) { drawing.act_alone(&op); }
+        assert!(drawing.base() == night);
+        let all = drawing.used().unwrap().wider(9);
+        let seen = drawing.part(all);
+        let mut stars = 0;
+        for y in 0..all.h { for x in 0..all.w {
+            let at = (all.x + x, all.y + y);
+            let spot = ((at.0 - 37) * 1000 / w, (at.1 + 21) * 600 / h);
+            // On the stage there is more, and the faint band fades by itself.
+            let stage = (0..1000).contains(&spot.0) && (0..600).contains(&spot.1) || (-200..600).contains(&spot.0) && spot.1 < 0;
+            if stage || away(spot, if spot.1 < GLOW.0.1 { GLOW } else { LAND }) < 985 { continue; }
+            let (color, paper) = (seen.color(x as usize, y as usize), night.fill(at.0, at.1));
+            assert!(color.iter().zip(paper).all(|(a, b)| a.abs_diff(b) <= 9), "{color:?} on {paper:?} at {at:?}");
+            stars += i32::from(paper[1] > 60);
+        } }
+        assert!(stars > 500, "{stars}");
+        for op in collab::stroke(6, 21, Style::Outline, night, &[(100, 60), (900, 200)]) { drawing.act_alone(&op); }
+        for i in 0..=100 { let at = (100 + i * 8, 60 + i * 14 / 10); assert_eq!(drawing.part(Area::new(at.0, at.1, 1, 1)).color(0, 0), night.fill(at.0, at.1), "{at:?}"); }
+        let saturn = Area::new(700, 200, 40, 40);
+        let was = drawing.part(saturn);
+        drawing.act_alone(&DrawOp::Fill { gesture: 0, at: (-90_000, 7), paint: Paint::plain([240, 190, 210]).into() });
+        assert!(drawing.base() == Paint::plain([240, 190, 210]) && drawing.part(saturn).same(&was));
+        assert_eq!(drawing.part(Area::new(100, 60, 1, 1)).color(0, 0), [240, 190, 210]);
+        // No star of the night stays in the sky beside it.
+        let seen = drawing.part(all);
+        let mut beside = 0;
+        for y in 0..all.h { for x in 0..all.w {
+            let spot = ((all.x + x - 37) * 1000 / w, (all.y + y + 21) * 600 / h);
+            if (-230..1010).contains(&spot.0) || spot.1 > HILLS[0].0 - 2 * HILLS[0].1 || away(spot, GLOW) < 1005 { continue; }
+            assert_eq!(seen.color(x as usize, y as usize), [240, 190, 210], "{spot:?}");
+            beside += 1;
+        } }
+        assert!(beside > 100_000, "{beside}");
+    }
 }

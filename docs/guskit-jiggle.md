@@ -13,7 +13,10 @@ It is play. The drawing, its Undo, and what is saved stay as they are, and Pull 
 
 - A piece is all the pixels of one material that touch, and what lies enclosed in it, such as a slime monster's
   eyes, comes along. A press up to 6 pixels beside a piece takes hold of it too.
-- What shows in the place that a piece leaves is the nearest of the colors common round it, taken from beyond an outline.
+- What shows in the place that a piece leaves is the paper under it, with a background's sky or ground, where the paper is
+  most of what lies round the piece. Round a piece that lies on other things, or that was poured on the paper itself, it is
+  the nearest of the colors common there, taken from beyond an outline. Where all colors are rare, as in a sky, the
+  quarter that differs the most from the rest does not count, so the sun beside a piece does not spread into its place.
 - When the drawing changes under a piece that still wobbles, the piece goes on as it is there now, or stops when
   it is gone. What somebody draws away from the piece costs it nothing.
 - Up to eight pieces wobble at once.
@@ -53,11 +56,26 @@ frame makes up for at most 50 ms. A piece can't fly apart or stay folded:
 `SLIME` and `LAVA` in `lattice.rs` hold how fast each swings, how quickly it slows down, how soon it gives, and
 how closely it follows the hand.
 
-The GPU draws a bent piece as copies of blocks of its pixels, which still move by themselves. Where it is hardly bent
-a block is 64 pixels wide, and along its edge a copy is as small as a pixel. A frame aims at no more than 3,500 of those blocks,
-and joins the ones beside each other that came equally far.
-A large piece that is pulled about wildly needs more, so its inside is then drawn a little more roughly, up to 4 pixels
-from where it belongs. A piece that is most of a window of 1020 by 548 pixels takes about 20 ms a frame while it is pulled, and
-one of lava 25 ms.
+The GPU draws a bent piece as copies of rectangles of its pixels, which still move by themselves (`bend.rs`). A rectangle grows
+from a block of 4 by 4 pixels as far as all of it came nearly equally far, so it is large where the piece is hardly bent. A
+block that is bent too much for that is strips along the way in which it is bent the least, and they go on through the
+blocks beside it. Only at a fold and past the edge of the lattice is each pixel looked up by itself.
+A frame aims at no more than 3,500 copies. A large piece that is pulled about wildly needs more, so its inside is then drawn a
+little more roughly, up to 4 pixels from where it belongs.
+
+A copy costs the program and the graphics card between one and two microseconds together, and that was most of a frame. These
+are the medians for a piece that is most of a window of 1020 by 548 pixels and is held and pulled about, in three
+alternating runs on ARM64 in QEMU:
+
+| | With blocks halved down to 2 pixels | With rectangles that grow, and strips |
+|---|---|---|
+| Copies in a frame of slime, about | 7,000 to 10,000 | 4,400 to 5,800 |
+| Work in a frame of slime | 21.7, 21.6, and 21.6 ms | 11.8, 12.0, and 11.7 ms |
+| Work in a frame of lava | 28.6, 28.3, and 27.8 ms | 17.3, 17.2, and 17.1 ms |
+| The frame of the press, slime | 48, 47, and 45 ms | 18, 16, and 16 ms |
+| The frame of the press, lava | 51, 50, and 51 ms | 20, 20, and 20 ms |
+
+At the press the program finds the piece and its place, which the compiler now makes fast instead of small (`Cargo.toml`). In
+the first seconds of lava each frame also draws a few blocks of its pattern ahead ([Textures](guskit-textures.md)).
 
 The flow, the patterns, and the window have one clock, so one frame shows all three.

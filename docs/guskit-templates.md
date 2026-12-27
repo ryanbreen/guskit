@@ -62,13 +62,18 @@ far becomes a part of the paper, with the same pixels. In a file and in a sessio
 drawing on it costs what drawing on bare paper does, however many shapes it was drawn with. One operation makes it
 (`DrawOp::Put`), so one Undo takes it off.
 
-Beyond Saturn Night the paper is plain, in the color that the sky has at its edges, and has no stars. On Mars the sky and the
-ground differ, so the paper has the color of the dust in the air, which lies between the two. Both go on beyond the
-stage, about as far again as it is wide and high, and go over into the dust on their way. So neither has an edge, however
-far out one zooms.
+The sky of Saturn Night is the drawing's paper, with the texture Night sky ([The paper](guskit-canvas.md#the-paper)), so it goes
+on in every direction. The picture has what is only there: the light over the horizon, the hills, the faint band, Saturn, and
+the brightest stars. The light and the land go over into the paper's color, and the paper's own stars show on them, dimmer
+toward the middle, so where the picture ends nothing changes. Far below the hills there is sky again.
 
-What is erased on a background becomes the paper's color. Fill pours into one color only, and a sky has many that differ a
-little, so a fill on it covers one band of the sky, or one star.
+On Mars the sky and the ground differ, so the paper has the color of the dust in the air, which lies between the two. Both go on
+beyond the stage, about as far again as it is wide and high, and go over into the dust on their way. So Mars has no edge
+either, however far out one zooms, and needs no pattern.
+
+What is erased on a background becomes the paper: the night with its stars, or the dust. Fill beside the picture colors all of the
+paper and leaves the picture. On the picture Fill pours into one color only, and the light over the horizon has many that differ a
+little, so there it covers one band.
 
 ## In a session
 

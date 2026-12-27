@@ -175,7 +175,7 @@ first and then the strokes, and lacks the rest of them if the connection stops i
 Who joins begins where the host looks at that moment, at the host's zoom. From then on each person looks where they like
 ([The endless canvas](guskit-canvas.md)), and the size of one window means nothing to another.
 
-Both sides need the same version of the session protocol, which is 8
+Both sides need the same version of the session protocol, which is 9
 (`libs/libcollab/src/host.rs`). When one of them is older, the join is refused
 and the joining Gus Kit says which side needs the newer one.
 

@@ -29,8 +29,9 @@ const WRITE: usize = 4;
 const LINE: usize = 2;
 
 /// What each texture is of, by its place in `TEXTURES`. One that has no entry yet sounds like paper.
-const OF: [Sound; 11] = [
+const OF: [Sound; 12] = [
     Sound::Paper, Sound::Crayon, Sound::Chalk, Sound::Spray, Sound::Brick, Sound::Stripes, Sound::Dots, Sound::Grass, Sound::Wood, Sound::Lava, Sound::Slime,
+    Sound::Paper,
 ];
 fn of(texture: u8) -> Sound { OF.get(usize::from(texture)).copied().unwrap_or(Sound::Paper) }
 /// What a tool sounds like while it draws with a texture, and how strongly.
