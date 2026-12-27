@@ -37,18 +37,16 @@ fn put_place((x, y): Point, b: &mut Vec<u8>) { put_int(x, b); put_int(y, b); }
 fn put_ink(ink: &Ink, b: &mut Vec<u8>) { put_paint(ink.paint.into(), b); put_place(ink.since, b); }
 
 fn put_textures(paints: &BTreeSet<Made>, b: &mut Vec<u8>) {
-    let known: Vec<_> = paints.iter().filter_map(|&(texture, color)| { let paint = Paint { texture, color }; Some((paint, brew::recipe(paint)?.to_bytes())) }).take(brew::MOST).collect();
+    let known: Vec<_> = paints.iter().filter_map(|&(texture, color)| { let paint = Paint { texture, color }; Some((paint, brew::recipe(paint)?.to_bytes())) }).collect();
     put_count(known.len() as u32, b);
     for (paint, bytes) in known { put_paint(paint.into(), b); put_count(bytes.len() as u32, b); b.extend_from_slice(&bytes); }
 }
-/// Learn the textures that some bytes have. One that this Gus Kit cannot read is a newer one's.
+/// Learn the textures that some bytes have. One that this Gus Kit cannot read is a newer one's, and so is one under a paint that is not its own.
 fn take_textures(r: &mut Reader<'_>) -> Option<()> {
-    let many = r.count().ok()? as usize;
-    if many > brew::MOST { return None; }
-    for _ in 0..many {
+    for _ in 0..r.count().ok()? {
         let paint: Paint = r.paint().ok()?.into();
         let long = r.count().ok()? as usize;
-        brew::learn(paint, Recipe::from_bytes(r.take(long).ok()?)?);
+        if !brew::learn(paint, Recipe::from_bytes(r.take(long).ok()?)?) { return None; }
     }
     Some(())
 }

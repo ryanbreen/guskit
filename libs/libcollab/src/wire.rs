@@ -131,9 +131,8 @@ pub enum DrawOp {
     /// What the paint of a texture that somebody made stands for, in the bytes of that (`docs/guskit-format.md`), which comes
     /// before anything that is drawn with it. It draws nothing, and no Undo takes it back.
     Texture { paint: Paint, bytes: Arc<[u8]> },
-    /// Everything painted with a texture of the same family as this one, a change of which it is, is painted with it now. `edge` has the color of
-    /// the outlines that went with the texture as it was, and of those that go with it now.
-    Swap { gesture: u32, to: Paint, edge: [[u8; 3]; 2] },
+    /// Everything painted with a texture of the same family as this one, a change of which it is, is painted with it now.
+    Swap { gesture: u32, to: Paint },
     Undo,
     /// More rows than an operation carries go in several of one gesture.
     Rows { gesture: u32, rows: Arc<[Id]>, row: Row },
@@ -441,7 +440,7 @@ fn put_drawop(v: &DrawOp, b: &mut Vec<u8>) {
         // 7 was for a new drawing in place of the old one, up to version 7.
         DrawOp::Undo => b.push(8),
         DrawOp::Texture { paint, bytes } => { b.push(20); put_paint(*paint, b); b.extend_from_slice(bytes); }
-        DrawOp::Swap { gesture, to, edge } => { b.push(21); put_count(*gesture, b); put_paint(*to, b); b.extend_from_slice(&edge.concat()); }
+        DrawOp::Swap { gesture, to } => { b.push(21); put_count(*gesture, b); put_paint(*to, b); }
         DrawOp::Put { gesture, part, rest, bytes } => { b.push(9); put_count(*gesture, b); put_count(*part, b); b.push(*rest as u8); b.extend_from_slice(bytes); }
         DrawOp::Rows { gesture, rows, row } => {
             b.push(10);
@@ -698,7 +697,7 @@ fn get_drawop(r: &mut Reader<'_>) -> Result<DrawOp, DecodeError> {
         6 => DrawOp::Begin { gesture: r.count()? },
         8 => DrawOp::Undo,
         20 => DrawOp::Texture { paint: r.paint()?, bytes: r.rest().into() },
-        21 => DrawOp::Swap { gesture: r.count()?, to: r.paint()?, edge: [r.array()?, r.array()?] },
+        21 => DrawOp::Swap { gesture: r.count()?, to: r.paint()? },
         9 => DrawOp::Put { gesture: r.count()?, part: r.count()?, rest: match r.u8()? { 0 => Rest::More, 1 => Rest::Paper, _ => return Err(DecodeError::BadValue) }, bytes: r.rest().into() },
         10 => DrawOp::Rows { gesture: r.count()?, rows: r.ids()?.into(), row: match r.u8()? {
             1 => Row::Lay(Place::Into(r.id()?)),

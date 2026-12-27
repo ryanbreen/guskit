@@ -400,8 +400,6 @@ type Key = (u8, Color);
 /// what has none yet is gray.
 struct Known { all: BTreeMap<Key, Arc<Material>>, tried: Vec<(Key, Arc<Material>)>, next: u32 }
 static KNOWN: RwLock<Known> = RwLock::new(Known { all: BTreeMap::new(), tried: Vec::new(), next: 0 });
-/// The most recipes at once: far more than anybody makes, and little memory.
-pub const MOST: usize = 2048;
 /// The number of those that are only tried out. No file and no message has it.
 pub const TRIED: u8 = 252;
 const _: () = assert!(*OWN.end() < TRIED);
@@ -418,25 +416,32 @@ pub fn of(number: u8, color: Color) -> Option<Arc<Material>> {
 pub fn recipe(paint: Paint) -> Option<Recipe> { of(paint.texture, paint.color).and_then(|material| material.brew().map(|brew| brew.recipe.clone())) }
 /// What a recipe looks like, for a picture that no paint is needed for.
 pub fn material(recipe: Recipe) -> Arc<Material> { Arc::new(Material::of(Arc::new(Brew::new(recipe)))) }
-/// Know a recipe by a paint that somebody gave it. Of two with one paint, which hardly ever
-/// happens, the one with the higher bytes has it, so that all who know both show the same.
+/// Know a recipe by its paint. Returns whether that stands for it now: not if it is another one's, and not if another recipe
+/// has it already. What a paint stands for never changes, for every open drawing, its Undo, and the tiles on the screen go by that.
 pub fn learn(paint: Paint, new: Recipe) -> bool {
-    if !OWN.contains(&paint.texture) || recipe(paint).is_some_and(|old| old.to_bytes() >= new.to_bytes()) { return false; }
-    let made = material(new);
-    let mut known = KNOWN.write().unwrap_or_else(|e| e.into_inner());
-    if known.all.len() >= MOST { return false; }
-    known.all.insert((paint.texture, paint.color), made).is_none()
+    if new.paint() != paint { return false; }
+    let is = |known: &Material| known.brew().is_some_and(|brew| brew.recipe == new);
+    if let Some(known) = of(paint.texture, paint.color) { return is(&known); }
+    let made = material(new.clone());
+    is(KNOWN.write().unwrap_or_else(|e| e.into_inner()).all.entry((paint.texture, paint.color)).or_insert(made))
 }
 /// Know a recipe that was made here, and give it a paint that no other one has.
-pub fn make(mut new: Recipe) -> (Recipe, Paint) {
+pub fn make(new: Recipe) -> (Recipe, Paint) {
+    // As everybody else reads it, who finds its paint from that.
+    let mut new = Recipe::from_bytes(&new.to_bytes()).unwrap_or(new);
     loop {
         let paint = new.paint();
-        match recipe(paint) { Some(old) if old != new && new.salt < 255 => new.salt += 1, _ => { learn(paint, new.clone()); return (new, paint); } }
+        if learn(paint, new.clone()) { return (new, paint); }
+        new.salt = new.salt.wrapping_add(1);
     }
+}
+impl Paint {
+    /// What this paint and those that the texture was before and after a change have in common, for one that somebody made.
+    pub fn family(&self) -> Option<u32> { of(self.texture, self.color).filter(|_| OWN.contains(&self.texture))?.brew().map(|brew| brew.recipe.family) }
 }
 /// Whether any recipe of that family is known.
 pub fn is_family(family: u32) -> bool {
-    KNOWN.read().unwrap_or_else(|e| e.into_inner()).all.keys().any(|(texture, color)| Paint { texture: *texture, color: *color }.family() == Some(family))
+    KNOWN.read().unwrap_or_else(|e| e.into_inner()).all.values().any(|known| known.brew().is_some_and(|brew| brew.recipe.family == family))
 }
 /// A paint for a recipe that somebody tries out. The last few of them are known.
 pub fn try_out(recipe: Recipe) -> Paint {

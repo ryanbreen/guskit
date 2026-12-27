@@ -4,16 +4,16 @@
 //!
 //! A recipe never changes. The texture and the color of a paint name it (`Recipe::paint`), and so do a shape, a pixel, a
 //! file, and a message, which all have a texture and a color anyway. A texture that somebody changes is another recipe of the
-//! same family, and only `Paint::family` says that the two belong together.
+//! same family, which the recipe says (`Paint::family`).
 use super::{alloc::{string::String, vec::Vec}, textures::{hash, Paint}, Color};
 
 /// The numbers that the textures people make have in a paint. No built-in texture ever gets one of them.
 pub const OWN: core::ops::RangeInclusive<u8> = libcollab::wire::OWN;
 /// The version of a recipe's bytes. One with a higher number is for a newer Gus Kit.
 pub const VERSION: u8 = 1;
-/// How many families there are, and how many recipes one can have that a paint tells apart.
+/// How many families there are, and how many recipes a paint tells apart.
 const FAMILIES: u32 = 1 << 20;
-const TURNS: u32 = (*OWN.end() - *OWN.start() + 1) as u32 * 16;
+const NAMES: u64 = ((*OWN.end() - *OWN.start() + 1) as u64) << 24;
 /// The most bytes of a recipe, of its name, and of the name of whoever made it.
 pub const MOST: usize = libcollab::wire::MAX_RECIPE;
 pub const NAME: usize = 48;
@@ -131,12 +131,12 @@ impl Recipe {
         if !rest.is_empty() { return None; }
         Some(Self { name, maker, family, salt, drawn, ..Self::new("", colors, knobs) })
     }
-    /// The paint that names it.
+    /// The paint that names it, which everybody finds from its bytes. One in two billion others has the same.
     pub fn paint(&self) -> Paint {
-        // FNV-1a: it only has to tell the recipes of one family apart.
+        // FNV-1a.
         let sum = self.to_bytes().iter().fold(0xCBF2_9CE4_8422_2325u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x100_0000_01B3));
-        let turn = ((sum ^ sum >> 32) % u64::from(TURNS)) as u32;
-        Paint { texture: OWN.start() + (turn / 16) as u8, color: [(self.family >> 12) as u8, (self.family >> 4) as u8, ((self.family & 15) << 4 | turn % 16) as u8] }
+        let [first, color @ ..] = (((sum ^ sum >> 32) % NAMES) as u32).to_be_bytes();
+        Paint { texture: OWN.start() + first, color }
     }
     /// The family for something new, by a number that is as good as chance.
     pub fn family_of(chance: u32) -> u32 { hash(chance as i32, (chance >> 7) as i32, 211) % FAMILIES }
@@ -197,13 +197,6 @@ fn light(c: Color) -> u32 { 3 * u32::from(c[0]) + 6 * u32::from(c[1]) + u32::fro
 /// As much of a name as there is room for.
 pub fn short(text: &str) -> &str { let mut end = text.len().min(NAME); while !text.is_char_boundary(end) { end -= 1; } &text[..end] }
 pub const fn hex(c: u32) -> Color { [(c >> 16) as u8, (c >> 8) as u8, c as u8] }
-impl Paint {
-    /// What this paint and those that the texture was before and after a change have in common, for one that somebody made.
-    pub fn family(&self) -> Option<u32> {
-        let [a, b, c] = self.color.map(u32::from);
-        OWN.contains(&self.texture).then_some(a << 12 | b << 4 | c >> 4)
-    }
-}
 
 /// Colors that go together: a body, and what lies on it.
 const PAIRS: [(u32, u32); 24] = [

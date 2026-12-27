@@ -76,6 +76,8 @@ impl Material {
     /// The picture that a tile of the canvas shows at a moment, and how far to the right of a place and below it on
     /// that picture the pixel lies that the place shows, which is the same for all tiles.
     pub fn shows(&self, frame: u32, tile: (i32, i32)) -> (usize, (i32, i32)) { match &self.skin { Skin::Built { shows, .. } => shows(frame, tile), Skin::Own(brew) => brew.shows(frame) } }
+    /// Whether its tile goes over the canvas for good, and not only to and fro.
+    pub fn flows(&self) -> bool { self.brew().is_some_and(|brew| brew.recipe.flows() != (0, 0)) }
     /// The bubble of the cell `(i, j)` of the canvas at a moment, or what else is there.
     pub fn bubble(&self, i: i32, j: i32, frame: u32) -> Option<Bubble> { match &self.skin { _ if !self.bubbles => None, Skin::Built { .. } => bubble(i, j, frame), Skin::Own(brew) => brew.bubble(i, j, frame) } }
     /// The level of a pixel of its shape, that far from its middle.
@@ -139,6 +141,9 @@ pub fn base(number: u8, color: Color) -> Color {
 }
 /// What tells a material painted with a color from any that looks another way: that color for the eye, or the name.
 pub fn dye(number: u8, color: Color) -> Color { if brew::is_own(number) { color } else { base(number, color) } }
+/// Whether what is painted with two of them in their colors is one stuff, which flows together: slime is in every color, and what somebody
+/// made is only that one texture, by its whole name.
+pub fn alike((a, color): (u8, Color), (b, other): (u8, Color)) -> bool { a == b && (!brew::is_own(a) || color == other) }
 /// Whether a color is black, white, or a gray, or nearly so.
 fn hueless(c: Color) -> bool { c.iter().max().zip(c.iter().min()).is_some_and(|(most, least)| most - least < 24) }
 /// A color, a green one brighter and with less of the others in it, and how green it is, of 256: from none at yellow and

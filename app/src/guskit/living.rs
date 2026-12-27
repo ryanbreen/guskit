@@ -376,7 +376,7 @@ impl Tile {
 /// Where a part lies on a surface that has the first pixel of all at `origin`.
 fn scaled(r: Clip, origin: Point, scale: i32) -> Clip { Clip::new(origin.0 + r.x * scale, origin.1 + r.y * scale, r.w * scale, r.h * scale) }
 
-/// A material as it looks from far off: the pictures of a moment with their bubbles, if it has some, and from farther
+/// A material as it looks from far off: the pictures of a moment with their bubbles, and as far on as they flowed, if it has or does that, and from farther
 /// those as small as they show, side by side as they lie on the drawing, as far as that repeats, `size` texels in all.
 struct Far { level: u8, frame: u32, near: Option<Surface>, all: Option<Surface>, size: (i32, i32) }
 impl Far {
@@ -385,7 +385,7 @@ impl Far {
         // Large enough that a view takes few copies of it.
         let long = |length: i32| { let length = length >> level; length * (256 / length).max(1) };
         let size = (long(material.period.0), long(material.period.1));
-        let near = if material.bubbles { Some(surface(material.few.0 as i32 * material.side, material.side)?) } else { None };
+        let near = if material.bubbles || material.flows() { Some(surface(material.few.0 as i32 * material.side, material.side)?) } else { None };
         Ok(Self { level, frame: u32::MAX, near, all: if level > 0 { Some(surface(size.0, size.1)?) } else { None }, size })
     }
     /// Go on to a moment, for which the tile's pictures are ready.

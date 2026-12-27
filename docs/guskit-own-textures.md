@@ -40,7 +40,8 @@ A texture that somebody made has a pencil in the corner of its picture in the li
 
 - **Use It** keeps the change under the same name. What is painted with it already stays as it was.
 - **Change the Drawing Too** changes everything in the open drawing that is painted with it, at once, also what is hidden. What is
-  [locked](guskit-layers.md) stays as it is. Undo takes that back. The button is there when the drawing uses the texture.
+  [locked](guskit-layers.md) stays as it is. Undo takes that back. The button is there when the drawing uses the texture, and it also
+  works later, for one that you changed with Use It before. An outline in the texture's own shade changes with it.
 - With another name, it becomes a new texture, and the old one stays as well.
 - One that somebody else made can be changed, too. That makes one of your own, and leaves theirs alone.
 - **Delete** takes your own out of the list. Drawings that use it keep it.
@@ -52,7 +53,8 @@ A texture that somebody made has a pencil in the corner of its picture in the li
 Each of your textures is a small drawing of a blob in the folder `Gus Kit Textures` of your home, called as you called the texture. It is saved as
 a drawing is: a texture that you change keeps the one before it in `Gus Kit Versions` in that folder, a file that somebody else changed meanwhile stays beside yours, and
 Delete moves the file there, too ([Saving in Gus Kit](guskit-saving.md)). Give the file to somebody, who puts it into their own
-folder, and they have the texture.
+folder, and they have the texture. Any other drawing in the folder is only a drawing, whatever it is painted with: it is not in the
+list, and nothing is saved over it.
 
 A drawing's file has all the textures that it is painted with, so it looks the same on every computer, and they show in the list
 while that drawing is open. An older Gus Kit cannot draw them, and says that a newer one made the file. A drawing without any still
@@ -65,8 +67,8 @@ host last.
 ## How it works
 
 A texture that somebody makes is a recipe (`guskit/recipe.rs`): a version, a name, a maker, two colors, 13 small numbers, and the pixels of
-a tile if somebody drew one. It has no program in it. Each number has a few steps, and one from a file or a session that lies beyond them is
-brought inside. A file with bytes that are no recipe is not opened, and what a session paints with such ones is gray. So
+a tile if somebody drew one. It has no program in it. Each number has a few steps, and none ever lies beyond them.
+A file with bytes that are no recipe is not opened, and what a session paints with such ones is gray. So
 none can stop Gus Kit, hold up the screen, or be loud, and every place of every control is a texture that is fine to look at.
 
 **The same everywhere.** A recipe is drawn by `guskit/brew.rs` with whole numbers and the four operations on fractions, which every
@@ -83,10 +85,13 @@ no place on it turns from one color to the other and back more than about once i
 through all patterns with the most light and speed.
 
 **A recipe never changes.** The paint of a shape is one byte for the texture and three for the color. For a texture that somebody
-made, all four are its name: 20 bits say which family it belongs to, and the rest which one of that family it is, from a hash of the recipe. So shapes,
-pixels, files, and messages need nothing new to carry it. One that somebody changed is another recipe of the same family.
-Change the Drawing Too paints everything of the family with the new one. Of two different recipes with the same name, which hardly ever happens, all
-sides keep the one whose bytes are higher.
+made, all four are its name, one of about two billion, from a hash of the recipe. So shapes,
+pixels, files, and messages need nothing new to carry it. One that somebody changed is another recipe of the same family, a number that both
+have in them. Change the Drawing Too paints everything of the family with the new one.
+
+Gus Kit finds the name of every recipe that comes from a file or a session itself, and refuses one that comes under another name. What a
+name stands for never changes while Gus Kit runs, so nobody's file or message can change a texture in a drawing that is open. There is no
+limit to how many recipes it knows.
 
 A session sends a recipe once, before the first message that paints with it (`DrawOp::Texture`), and Change the Drawing Too as one operation
 (`DrawOp::Swap`). Both lie in the session's log, in the order of the host, so every side ends with the same drawing, also who joins later.

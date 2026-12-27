@@ -93,6 +93,8 @@ fn look(folder: &Path, known: &[Own]) -> Vec<Own> {
         let Ok(Completion::Opened { image, .. }) = Request::Open(path.clone()).run() else { return None };
         let (texture, color) = image.made().into_iter().next()?;
         let paint = Paint { texture, color };
+        // Any other drawing stays what it is: a texture that somebody changes takes the place of all that its file has.
+        if image.state() != maker::blob(paint, BLOB).state() { return None; }
         Some(Own { recipe: brew::recipe(paint)?, paint, path, stat, at: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH) })
     }).collect();
     all.sort_by(|a, b| (b.at, &a.path).cmp(&(a.at, &b.path)));
@@ -154,7 +156,7 @@ impl App {
         let from = change.and_then(|paint| {
             let file = self.tub.all.iter().find(|own| own.paint == paint).map(|own| (own.path.clone(), own.stat.seen()));
             let family = paint.family();
-            let used = self.whole().made().into_iter().any(|(texture, color)| Paint { texture, color }.family() == family);
+            let used = self.whole().made().into_iter().any(|(texture, color)| family.is_some() && Paint { texture, color }.family() == family);
             Some(maker::From { recipe: brew::recipe(paint)?, paint, file, used })
         });
         let recipe = from.as_ref().map(|from| from.recipe.clone()).or_else(|| self.tub.unfinished.take()).unwrap_or_else(|| super::canvas::recipe::first(0));
@@ -185,7 +187,7 @@ impl App {
         let same = from.as_ref().filter(|from| from.file.is_some() && from.recipe.name == called);
         // One that somebody took as it is stays what it is, and one of somebody else's is one's own then, too.
         if let Some(from) = from.as_ref().filter(|from| from.recipe.name == called && from.recipe.is_like(&maker.recipe)) {
-            self.choose(super::Choice::Own(from.paint));
+            self.paint_with(from.paint, repaint);
             return if from.file.is_none() { self.save_texture(&from.recipe, from.paint, None) };
         }
         let file = same.and_then(|from| from.file.clone());
@@ -197,12 +199,22 @@ impl App {
         };
         recipe.salt = 0;
         let (recipe, paint) = brew::make(recipe);
-        if let Some(from) = from.filter(|_| repaint) {
-            let edge = |paint: Paint| super::canvas::textures::edge(paint);
-            self.put(vec![DrawOp::Swap { gesture: 0, to: paint.into(), edge: [edge(from.paint), edge(paint)] }]);
-        }
-        self.choose(super::Choice::Own(paint));
+        self.paint_with(paint, repaint);
         self.save_texture(&recipe, paint, file);
+    }
+    /// The tools paint with a texture from now on. It is a choice for what is selected, too, or with `repaint` one for all that the drawing
+    /// has of the texture as it was, and for nothing else.
+    fn paint_with(&mut self, paint: Paint, repaint: bool) {
+        if !repaint { return self.choose(super::Choice::Own(paint)); }
+        if !self.whole().others_of(paint).is_empty() { self.put(vec![DrawOp::Swap { gesture: 0, to: paint.into() }]); }
+        // While something is selected, the palette shows what that has, and the tools' own comes back after it.
+        if self.select.id.is_some() { self.select.own.get_or_insert((self.hue, self.sat, self.val, self.selected_color, self.texture, self.key)); }
+        self.take_up(paint);
+    }
+    /// Give the tools a paint, and leave what is selected as it is.
+    fn take_up(&mut self, paint: Paint) {
+        let (texture, key) = match &mut self.select.own { Some((.., texture, key)) => (texture, key), None => (&mut self.texture, &mut self.key) };
+        (*texture, *key) = (paint.texture, paint.color);
     }
     fn save_texture(&mut self, recipe: &Recipe, paint: Paint, file: Option<(PathBuf, Seen)>) {
         let Some(folder) = self.tub.folder.clone() else { return };
@@ -228,7 +240,10 @@ impl App {
         let Some(session) = &mut self.session else { return false };
         let new = std::mem::take(&mut session.core.model.swapped);
         if new.is_empty() { return false; }
-        for to in new { if self.paint().family().is_some_and(|family| to.family() == Some(family)) { (self.texture, self.key) = (to.texture, to.color); } }
+        for to in new {
+            let mine = self.select.own.map_or_else(|| self.paint(), |(.., texture, color)| Paint { texture, color });
+            if mine.family().is_some_and(|family| to.family() == Some(family)) { self.take_up(to); }
+        }
         self.list_textures();
         true
     }

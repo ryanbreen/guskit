@@ -123,12 +123,38 @@ fn the_textures_go_along_in_the_file_and_look_the_same_elsewhere() {
     }
 }
 
+/// A paint stands for its own recipe and for no other, whoever says so, in a session or in a file. However many recipes there are already, those
+/// of one more drawing are known, too, and go into its file.
+#[test]
+fn a_paint_stands_for_its_own_recipe_and_there_is_always_room_for_one_more() {
+    let make = |family: u32, seed: u8| { let mut recipe = recipe::first(0).with(Knob::Seed, seed); (recipe.name, recipe.family) = ("Goo 1".into(), family); brew::make(recipe) };
+    let ((mine, paint), (other, _)) = (make(41, 1), make(41, 2));
+    let bytes = |recipe: &Recipe| -> std::sync::Arc<[u8]> { recipe.to_bytes().into() };
+    let mut drawing = Drawing::default();
+    drawing.act_alone(&DrawOp::Texture { paint: paint.into(), bytes: bytes(&other) });
+    assert_eq!(brew::recipe(paint), Some(mine.clone()));
+    round(&mut drawing, 1, paint, 0);
+    let good = drawing.to_bytes();
+    let at = good.windows(5).position(|w| w == b"Goo 1").unwrap();
+    let mut forged = good.clone();
+    forged[at + 4] = b'2';
+    let afar = there::canvas::textures::Paint { texture: paint.texture, color: paint.color };
+    assert!(there::scene::Drawing::from_bytes(&forged).is_none() && there::canvas::brew::recipe(afar).is_none());
+
+    for n in 0..2500 { make(1000 + n, 0); }
+    let (last, paint) = make(42, 3);
+    round(&mut drawing, 2, paint, 80);
+    let opened = there::files::decode(&files::pack(&drawing, files::Look::default()).unwrap()).unwrap_or_else(|why| panic!("{why}")).drawing;
+    assert_eq!(opened.made(), drawing.made());
+    for (paint, recipe) in [(afar, mine), (there::canvas::textures::Paint { texture: paint.texture, color: paint.color }, last)] { assert_eq!(there::canvas::brew::recipe(paint).unwrap().to_bytes(), recipe.to_bytes()); }
+}
+
 /// A texture that somebody changed changes what is painted with it when the user says so, in things, on the paper, and in the outline's color,
-/// and nothing that is painted with another one.
+/// also of one that has the texture as it was some changes ago, and nothing that is painted with another one.
 #[test]
 fn a_changed_texture_changes_the_shapes_of_its_family_alone() {
     let own = |family: u32, color: [u8; 3]| { let mut recipe = recipe::first(0); (recipe.colors[0], recipe.family) = (color, family); brew::make(recipe).1 };
-    let (old, new, other) = (own(900, [200, 30, 30]), own(900, [30, 30, 200]), own(901, [30, 200, 30]));
+    let (oldest, old, new, other) = (own(900, [30, 200, 30]), own(900, [200, 30, 30]), own(900, [30, 30, 200]), own(901, [30, 200, 30]));
     assert!(old != new && old.family() == new.family() && old.family() != other.family());
     let mut drawing = Drawing::default();
     drawing.act_alone(&DrawOp::Fill { gesture: 0, at: (500, 500), paint: old.into() });
@@ -138,8 +164,13 @@ fn a_changed_texture_changes_the_shapes_of_its_family_alone() {
     // Also what is hidden.
     let hidden = drawing.rows().next().unwrap().0;
     drawing.act_alone(&DrawOp::Rows { gesture: 4, rows: [hidden].into(), row: Row::Hide(true) });
-    let edge = here::canvas::textures::edge;
-    drawing.act_alone(&DrawOp::Swap { gesture: 5, to: new.into(), edge: [edge(old), edge(new)] });
+    let edge = |paint: Paint| Paint::plain(here::canvas::textures::edge(paint));
+    for (gesture, x, paint) in [(5, 240, oldest), (6, 320, old), (7, 400, other)] {
+        drawing.act_alone(&DrawOp::Shape { gesture, tool: 4, look: Look { width: 3, line: Some(edge(paint).into()), inside: Some(paint.into()), edge: None }, points: [(x, 0), (x + 30, 0)].into() });
+    }
+    drawing.act_alone(&DrawOp::Swap { gesture: 8, to: new.into() });
     let key = |paint: Paint| (paint.texture, paint.color);
     assert_eq!(drawing.made(), [key(new), key(other)].into());
+    let lines: Vec<Paint> = drawing.rows().filter_map(|(id, ..)| drawing.thing(id)?.look().line).map(Paint::from).filter(|line| line.color != [9; 3]).collect();
+    assert!(lines.len() == 3 && lines.iter().filter(|line| **line == edge(new)).count() == 2 && lines.contains(&edge(other)), "{lines:?}");
 }

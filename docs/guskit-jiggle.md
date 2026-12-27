@@ -14,7 +14,8 @@ Slime and lava also flow in a thing that [Select moves or resizes](guskit-select
 It is play. The drawing, its Undo, and what is saved stay as they are, and Pull has nothing to undo.
 
 - A piece is all the pixels of one material that touch, and what lies enclosed in it, such as a slime monster's
-  eyes, comes along. A press up to 6 pixels beside a piece takes hold of it too.
+  eyes, comes along. Slime is one material in all of its colors, and each texture that somebody made is one of its
+  own. A press up to 6 pixels beside a piece takes hold of it too.
 - What shows in the place that a piece leaves is the paper under it, with a background's sky or ground, where the paper is
   most of what lies round the piece. Round a piece that lies on other things, or that was poured on the paper itself, it is
   the nearest of the colors common there, taken from beyond an outline. Where all colors are rare, as in a sky, the

@@ -169,7 +169,8 @@ fn a_file_of_a_newer_gus_kit_says_so() {
     let mut all = parts(&file);
     let things = &mut all.iter_mut().find(|part| part.0 == *b"THNG").unwrap().2;
     let at = things.windows(4).position(|w| w == [0, 200, 0, 0]).unwrap();
-    things[at] = 200;
+    // Up to 252 they are those that people made.
+    things[at] = 253;
     assert!(newer(&file_of(all.iter().map(|(kind, how, body)| (kind, *how, &body[..])))));
     file[4] = 2;
     assert!(newer(&file));
@@ -181,8 +182,8 @@ fn a_large_drawing_that_packs_well_opens_again() {
     let mut sky = Drawing::of_picture(Canvas::new(4096, 4096).into()).unwrap();
     let picture = things(&sky).remove(0);
     let paper = sky.paper_to_bytes();
-    // Three of them, which `Drawing::from_bytes` takes from a session if the bytes are as many as their memory asks for.
-    let mut bytes = [&[0, 0][..], &paper, &[3], &picture[1..], &picture[1..], &picture[1..]].concat();
+    // Three of them, after a corner and no texture that somebody made, which `Drawing::from_bytes` takes from a session if the bytes are as many as their memory asks for.
+    let mut bytes = [&[0, 0, 0][..], &paper, &[3], &picture[1..], &picture[1..], &picture[1..]].concat();
     assert!(Drawing::from_bytes(&bytes).is_none());
     bytes.resize(bytes.len() + (1 << 18), 0);
     sky = Drawing::from_bytes(&bytes).unwrap();

@@ -349,7 +349,7 @@ impl Jiggle {
             let (field, piece) = (&self.field, &body.piece);
             // The skin in its light, and on it those of its bubbles that its edge cuts, which bend with that. The others stay
             // round, each where its middle has come to.
-            let skins: Vec<_> = scope.within(area).into_iter().filter(|(kind, _)| kind.0 == piece.material).collect();
+            let skins: Vec<_> = scope.within(area).into_iter().filter(|(kind, _)| piece.is_of((kind.0, kind.1))).collect();
             let near = Clip::new(area.x - materials::LARGEST, area.y - materials::LARGEST, area.w + 2 * materials::LARGEST, area.h + 2 * materials::LARGEST);
             let whole = |bubble: &Bubble| {
                 let reach = materials::radius(bubble.shape);
@@ -476,6 +476,21 @@ mod tests {
             assert_eq!(piece.count(Clip::new(135, 90, 1, 1)), 1);
             let shows = |x: i32, y: i32| piece.under.iter().find(|(_, parts)| parts.iter().any(|r| (r.x..r.x + r.w).contains(&x) && (r.y..r.y + r.h).contains(&y))).unwrap().0;
             assert_eq!([shows(150, 120), shows(135, 90)], [(0, [120, 170, 250], (0, 0)), (0, [120, 170, 250 - u8::from(holes)], (0, 0))]);
+        }
+    }
+    /// Two textures that somebody made can have one number and differ in the rest of their names. Where they touch each other, a hand takes hold of
+    /// one, which gives way as it was made to, and the other stays.
+    #[test]
+    fn two_textures_of_one_number_that_touch_are_two_pieces() {
+        use super::super::canvas::{recipe::{first, Knob}, shape::{Shape, Style}};
+        let made = |squish: u8, seed: u8| brew::make(first(0).with(Knob::Squish, squish).with(Knob::Seed, seed)).1;
+        let stiff = made(0, 0);
+        let soft = (0..=u8::MAX).map(|seed| made(4, seed)).find(|soft| soft.texture == stiff.texture).unwrap();
+        let mut canvas = Canvas::new(300, 200);
+        for (x, paint) in [(50, stiff), (150, soft)] { canvas.shape(&Shape::new(3, Style::Filled, 1, &[(x, 50), (x + 99, 149)]), paint); }
+        for (x, paint) in [(100, stiff), (200, soft)] {
+            let piece = Piece::at(&canvas, (x, 100), &white).unwrap();
+            assert_eq!((piece.area, piece.color, piece.others.len()), (Clip::new(x - 50, 50, 100, 100), paint.color, 0));
         }
     }
     /// Let everything go on by `ms`, and return the time then.

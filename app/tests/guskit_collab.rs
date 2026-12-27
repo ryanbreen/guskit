@@ -480,7 +480,7 @@ fn whatever_two_sides_do_at_once_they_and_who_joins_later_have_the_same_drawing(
             if sides[n].model.state == "connected" {
                 match dice.next(12) {
                     0 | 1 => { sides[n].submit(DrawOp::Undo); }
-                    2 if seed >= 60 => { let to = own(&mut dice); sides[n].submit_stroke(vec![DrawOp::Swap { gesture: 0, to: to.into(), edge: [[0, 0, 0], [200, 30, 30]] }]); }
+                    2 if seed >= 60 => { let to = own(&mut dice); sides[n].submit_stroke(vec![DrawOp::Swap { gesture: 0, to: to.into() }]); }
                     _ => {
                         let mut op = ops::some_op(&mut dice, size, sides[n].model.whole());
                         if seed >= 60 {

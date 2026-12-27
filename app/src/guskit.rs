@@ -5182,6 +5182,13 @@ mod tests {
         assert_eq!(used(&app), [key(old)]);
         read(&mut app);
         assert!(files() == 1 && app.tub.all.len() == 1 && app.tub.all[0].paint == old);
+        // Another drawing in the folder is no texture, also with a texture in it, and so nothing is ever saved over it.
+        let other = folder.join("My picture.gus");
+        file_io::Request::Save { path: Some(other.clone()), image: app.canvas().clone(), look: file_io::Look::default(), over: file_io::Over::Ask, known: None }.run().unwrap();
+        app.tub = tub::Tub::new(folder.clone());
+        read(&mut app);
+        assert!(files() == 2 && app.tub.all.len() == 1 && app.tub.all[0].paint == old);
+        std::fs::remove_file(other).unwrap();
 
         // Changed for the tools alone, and then for the drawing, too.
         app.open_maker(Some(old));
@@ -5196,11 +5203,24 @@ mod tests {
         assert_eq!(used(&app), [key(app.paint())]);
         app.action(UNDO);
         assert_eq!(used(&app), [key(old)]);
+        // The drawing can take it later as it is, in one step. What is selected and has nothing to do with it stays, and so does what that shows.
+        read(&mut app);
+        let latest = app.tub.all[0].paint;
+        app.put(vec![figure(3, 5, Style::Filled, [220, 20, 20], &[(100, 100), (140, 140)])]);
+        let red = app.canvas().rows().map(|(id, ..)| id).find(|id| app.canvas().thing(*id).is_some_and(|thing| !thing.paint().is_own())).unwrap();
+        app.choose(Choice::Tool(SELECT));
+        app.select_thing(red);
+        let (depth, shown) = (app.undo_depth(), app.paint());
+        app.open_maker(Some(latest));
+        press(&mut app, &mut pointer, "maker-repaint");
+        assert!(used(&app) == [key(latest)] && app.undo_depth() == depth + 1 && app.canvas().thing(red).unwrap().paint() == shown && app.paint() == shown);
+        app.deselect();
+        assert_eq!(app.paint(), latest);
         app.tub.finish();
         assert_eq!(files(), 1, "the ones before are in the folder with the versions");
         let mut later = start();
         read(&mut later);
-        assert!(later.tub.all.len() == 1 && later.tub.all[0].paint == app.paint());
+        assert!(later.tub.all.len() == 1 && later.tub.all[0].paint == latest);
         std::fs::remove_dir_all(home).unwrap();
     }
 

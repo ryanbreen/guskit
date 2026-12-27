@@ -18,7 +18,7 @@
 //!
 //! Each thing is also a row of a tree of layers, with groups, names, and who made it (`tree`). What somebody hid is there and
 //! paints nothing, and what somebody locked stays as it is.
-use super::canvas::{brew, recipe::Recipe, BARE, shape::{self, along, Path, Row, Within}, textures::Paint, Canvas, Color, Kept};
+use super::canvas::{brew, materials::alike, recipe::Recipe, BARE, shape::{self, along, Path, Row, Within}, textures::Paint, Canvas, Color, Kept};
 use libcollab::wire::{self, Area, Change, DrawOp, Id, Look, Point, Rest, BEFORE};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
@@ -385,10 +385,12 @@ impl Thing {
         let poured = self.marks.iter().filter_map(|mark| match &mark.what { What::Pour { ink, .. } => Some(ink), What::Cut { .. } => None });
         poured.chain(&self.line).chain(&self.inside).chain(self.edge.as_ref().map(|(_, ink)| ink))
     }
-    /// The materials that move in it, each once.
-    pub fn materials(&self) -> BTreeSet<u8> { self.inks().map(|ink| ink.paint.material()).filter(|&m| m != 0).collect() }
-    /// The color of the first ink that has a material.
-    pub fn color_of(&self, material: u8) -> [u8; 3] { self.inks().find(|ink| ink.paint.material() == material).map_or([0; 3], |ink| ink.paint.color) }
+    /// What moves in it, each once: a material, and the color of the first ink that has it.
+    pub fn stuffs(&self) -> Vec<(u8, [u8; 3])> {
+        let mut all = Vec::new();
+        for of in self.inks().map(|ink| (ink.paint.material(), ink.paint.color)).filter(|of| of.0 != 0) { if !all.iter().any(|had| alike(*had, of)) { all.push(of); } }
+        all
+    }
     /// The same with the pattern of each material starting so much farther on, for the window to know it by (`living::NAMED`).
     pub fn named(&self, by: impl Fn(u8) -> i32) -> Self {
         let mut new = self.clone().renewed();
@@ -1392,7 +1394,7 @@ impl Drawing {
             }
             DrawOp::Put { part, rest, bytes, .. } => self.put(id, *part, *rest, bytes),
             DrawOp::Texture { paint, bytes } => if let Some(recipe) = Recipe::from_bytes(bytes) { brew::learn((*paint).into(), recipe); },
-            DrawOp::Swap { to, edge, .. } => self.swap((*to).into(), *edge),
+            DrawOp::Swap { to, .. } => self.swap((*to).into()),
             DrawOp::Rows { rows, row, .. } => self.scene.arrange(id, rows, row),
             DrawOp::Begin { .. } | DrawOp::Undo | DrawOp::Sign { .. } | DrawOp::Veil { .. } => {}
         }
