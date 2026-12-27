@@ -33,9 +33,7 @@ mod save_barrier {
 mod living {pub fn cover(rects:Vec<super::Clip>,_:usize)->Vec<super::Clip> {rects}}
 #[derive(Default)] struct Living {frames:Vec<Clip>}
 impl Living {fn advance(&mut self,_:Instant)->bool {false}}
-impl App {fn moving(&self)->Vec<Clip> {vec![]} fn wobble(&mut self,_:Instant)->Option<Clip> {None}}
-struct Jiggle;
-impl Jiggle {fn wake(&self,_:Instant)->Option<std::time::Duration> {None}}
+impl App {fn moving(&self)->Vec<Clip> {vec![]} fn beating(&mut self)->&mut Living {&mut self.living} fn wobble_on(&mut self,_:Instant)->Vec<Clip> {vec![]}}
 use std::time::Instant;
 // One drawing is open, in a tab of its own, and no copies of unsaved work are kept.
 struct Page {id:u32}
@@ -53,7 +51,7 @@ impl App {
 }
 struct App {
     tabs:Tabs,keeper:Keeper,
-    living:Living,jiggle:Jiggle,
+    living:Living,
     history:History<Drawing>,clean:[u8;32],file:Option<PathBuf>,message:String,damage:Option<Clip>,tree_stale:bool,
     // FILE_IO_FIELD
 }
@@ -113,7 +111,7 @@ fn scenario(open:bool,save_as:bool) {
     let expected=image.state();
     let ui=std::thread::spawn(move || {
         let blank=Drawing::default();
-        let mut app=App{tabs:Tabs{saves:0},keeper:Keeper,living:Living::default(),jiggle:Jiggle,clean:blank.state(),history:History::new(if open {blank} else {image}),file:Some(path.clone()),message:String::new(),damage:None,tree_stale:true,
+        let mut app=App{tabs:Tabs{saves:0},keeper:Keeper,living:Living::default(),clean:blank.state(),history:History::new(if open {blank} else {image}),file:Some(path.clone()),message:String::new(),damage:None,tree_stale:true,
             // FILE_IO_INIT
         };
         let mut win=Window{handled:0,since_pixel:vec![],font_watcher:FontWatcher,held:0,tree:String::new(),fail:false};

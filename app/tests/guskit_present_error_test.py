@@ -25,11 +25,9 @@ mod cursors {pub fn overlap(a:crate::Clip,_:crate::Clip)->crate::Clip {a}}
 mod living {pub fn cover(rects:Vec<crate::Clip>,_:usize)->Vec<crate::Clip> {rects}}
 #[derive(Default)] struct Living {frames:Vec<Clip>}
 impl Living {fn advance(&mut self,_:Instant)->bool {false}}
-impl App {fn moving(&self)->Vec<Clip> {vec![]} fn wobble(&mut self,_:Instant)->Option<Clip> {None}}
-struct Jiggle;
-impl Jiggle {fn wake(&self,_:Instant)->Option<std::time::Duration> {None}}
+impl App {fn moving(&self)->Vec<Clip> {vec![]} fn beating(&mut self)->&mut Living {&mut self.living} fn wobble_on(&mut self,_:Instant)->Vec<Clip> {vec![]}}
 use std::time::Instant;
-struct App {living:Living,jiggle:Jiggle,damage:Option<Clip>, drawing:Vec<u8>, session:bool}
+struct App {living:Living,damage:Option<Clip>, drawing:Vec<u8>, session:bool}
 struct MenuBar; struct CachedFont; struct Surface {fail:bool}
 struct Acquired {replay_full:bool,replay:Vec<Clip>}
 struct Window {fail:u8,commits:usize}
@@ -44,7 +42,7 @@ fn publish(_:&mut Window,_:&App,_:&MenuBar,_:f32) {}
 FUNCTION
 fn main() {
  for failure in [1,2,3] {
-  let mut app=App{living:Living::default(),jiggle:Jiggle,damage:None,drawing:vec![7,8,9],session:true};let mut win=Window{fail:failure,commits:0};
+  let mut app=App{living:Living::default(),damage:None,drawing:vec![7,8,9],session:true};let mut win=Window{fail:failure,commits:0};
   assert_eq!(present_frame(&mut win,&mut app,&MenuBar,&mut None,14.0,true,Vec::new()),Err("refused".into()));
   assert_eq!(app.drawing,[7,8,9]);assert!(app.session);
   win.fail=0;assert!(present_frame(&mut win,&mut app,&MenuBar,&mut None,14.0,true,Vec::new()).is_ok());assert_eq!(win.commits,1);

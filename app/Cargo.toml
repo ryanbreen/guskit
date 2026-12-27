@@ -8,9 +8,10 @@ license = "MIT OR Apache-2.0"
 publish = false
 description = "A drawing app for Breenix"
 
-# The oldest Breenix commit that has what Gus Kit uses. `bdev sync-userland` stops at an older machine.
+# The oldest Breenix whose kernel Gus Kit runs on. `bdev sync-userland` stops at an older machine. To build it takes a
+# Breenix of at least af4a3885, for libbui's `Shape::Hidden`. A desktop from before that shows its arrow over the tool.
 [package.metadata]
-breenix = "af4a388514dc13ecc8861327d75439c14850cc2c"
+breenix = "9a4de8fe9c446a632b0d4defd8138e16dbe4ddf5"
 
 [workspace]
 

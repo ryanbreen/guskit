@@ -41,7 +41,8 @@ for no pointer over its window (`Shape::Hidden`). It asks after the first frame 
 so there is never a moment with neither. When the desktop did not get that, Gus Kit says it again a moment later.
 The shape belongs to the window: when the pointer leaves it, or the program ends, the desktop has its own pointer at once.
 
-Measured in an ARM64 virtual machine with four processors and a screen of 1280 by 800, against the program without tools:
+Measured in an ARM64 virtual machine with four processors and a screen of 1280 by 800, against the program without tools.
+"With" is commit d4d4751, "Without" is 8e22aa1, and both also wrote down their times. What came later was not measured:
 
 | | Without | With |
 |---|---|---|
