@@ -6,9 +6,10 @@
 //!   otherwise a mark for that part.
 //! - The paper inside a thing that goes round it alone, as a circle does or a loop of the pen, becomes that thing's
 //!   inside, so that it goes along.
-//! - All other paper is poured itself.
+//! - All other paper is poured itself. On a background the region is another one (`super::back`).
 //!
-//! What lies hidden under other things gets what is nearest to it, so that taking those away leaves no hole. A shape
+//! What lies hidden under other things gets what is nearest to it, so that taking those away leaves no hole. The soft edge
+//! of a letter goes in the same way with the ink of the letter, and what shows through it with what lies beside it. A shape
 //! whose inside is bare while a part of the paper round it is poured keeps a bare inside of its own, and the pour goes on
 //! under it.
 //!
@@ -16,6 +17,7 @@
 //! on the paper takes memory for its edge alone (`Piece`).
 use super::*;
 use super::super::canvas::textures;
+use libcollab::coverage::FULL;
 use std::collections::{BinaryHeap, VecDeque};
 
 /// The side of the pieces in which a region is looked for, and the most of them.
@@ -190,12 +192,13 @@ fn share<T: Copy>(grid: &Grid<T>, cells: &mut [Cell]) {
 impl Drawing {
     /// Fill the region of one paint round a place.
     pub(super) fn pour(&mut self, at: Point, paint: Paint) {
+        if self.pour_back(at, paint) { return; }
         let one = Area::new(at.0, at.1, 1, 1);
         // The thing that shows there, and its paint.
         let mut picture = None;
         let owner = self.scene.each(one).rev().find_map(|(spot, (_, _, thing))| match thing.layers(&within(one)).pop()? {
             Layer::Rows { paint, anchor, .. } => Some((spot, Some((paint, anchor)))),
-            Layer::Levels { paint, anchor, levels, .. } => Some((spot, (levels[0] == libcollab::coverage::FULL).then_some((paint, anchor)))),
+            Layer::Levels { paint, anchor, levels, .. } => Some((spot, (levels[0] == FULL).then_some((paint, anchor)))),
             Layer::Colors { to, .. } => { picture = Some(to); Some((spot, None)) }
         });
         let owner = owner.and_then(|(spot, ink)| Some((spot, ink?)));
@@ -224,7 +227,7 @@ impl Drawing {
             match owner {
                 // Something as white as the paper that it lies on: that alone was meant.
                 Some((spot, _)) => if let Some(new) = self.scene.chunks[spot.0].things[spot.1].2.in_paint(at, paint) { self.scene.set(spot, new); },
-                None if open => self.scene.base = paint,
+                None if open => self.scene.repaint(paint),
                 None => {}
             }
             return;
@@ -302,7 +305,10 @@ impl Drawing {
         }
         // No change here moves one of them.
         for (spot, rows) in mine { self.pour_on(spot, &shape::joined(rows), paint); }
-        // The paper: the inside of the smallest shape that goes round all of it, or itself.
+        self.pour_open(rest, paint);
+    }
+    /// Fill rows that show the paper: the inside of the smallest shape that goes round all of them, or the paper itself.
+    pub(super) fn pour_open(&mut self, rest: Vec<Row>, paint: Paint) {
         let Some(part) = extent(&rest) else { return };
         if self.pour_closed(&rest, part, paint) { return; }
         let part = part.wider(4);
@@ -383,6 +389,11 @@ impl Drawing {
             Thing { inside: Some(ink), ..(**thing).clone() }.renewed()
         } else {
             share(grid, &mut state);
+            if cells.levels.is_some() {
+                // A letter's soft edge shows what is under it, so the pour goes on there, halfway to the other side.
+                for (i, cell) in state.iter_mut().enumerate() { if cells.solid[i] { *cell = Cell::Hidden; } else if *cell == Cell::Out { *cell = Cell::Other; } }
+                share(grid, &mut state);
+            }
             // It goes on to the middle of the line round it, which stays as wide when the thing grows.
             let mut edge: Vec<usize> = (0..state.len()).filter(|i| state[*i] == Cell::Poured).collect();
             for _ in 0..thing.reach() {
@@ -507,16 +518,18 @@ impl Thing {
         let look = |area: Area| {
             let slots = self.slots(area);
             let top = shape::joined(slots[1].values().flatten().cloned().collect());
-            (slots, covered(area), top)
+            // The soft edge of a letter is of the color beside it.
+            let soft = self.letters(&within(area)).map_or_else(Vec::new, |Grid { area, cells }| rows_of(area, |i| cells[i] > 0 && cells[i] < FULL));
+            (slots, covered(area), top, soft)
         };
-        let hidden = |over: bool, rows: &[Row], hides: &[Row], top: &[Row]| if over { both(rows, hides) } else { both(rows, &all_of(hides.to_vec(), top.to_vec())) };
-        let (slots, hides, top) = look(near);
+        let hidden = |over: bool, rows: &[Row], hides: &[Row], top: &[Row], soft: &[Row]| both(rows, &all_of(hides.to_vec(), if over { soft } else { top }.to_vec()));
+        let (slots, hides, top, soft) = look(near);
         // The rest of its box, above, below, and beside that.
         let (foot, right) = (near.y + near.h, near.x + near.w);
         let beside = [Area::new(bounds.x, bounds.y, bounds.w, near.y - bounds.y), Area::new(bounds.x, foot, bounds.w, bounds.y + bounds.h - foot), Area::new(bounds.x, near.y, near.x - bounds.x, near.h), Area::new(right, near.y, bounds.x + bounds.w - right, near.h)];
         let shows_beside = |over: bool, slot: Slot| pixels(bounds) > SEARCHED || beside.into_iter().filter(|area| !area.is_empty()).flat_map(parts).any(|area| {
-            let (slots, hides, top) = look(area);
-            slots[usize::from(over)].get(&slot).is_some_and(|rows| !without(rows, &hidden(over, rows, &hides, &top)).is_empty())
+            let (slots, hides, top, soft) = look(area);
+            slots[usize::from(over)].get(&slot).is_some_and(|rows| !without(rows, &hidden(over, rows, &hides, &top, &soft)).is_empty())
         });
         for (over, slots) in [(false, &slots[0]), (true, &slots[1])] {
             let mine = if over { mine.to_vec() } else { without(mine, &top) };
@@ -524,7 +537,7 @@ impl Thing {
             for (&slot, rows) in slots {
                 let here = both(rows, &mine);
                 if here.is_empty() { continue; }
-                let hidden = hidden(over, rows, &hides, &top);
+                let hidden = hidden(over, rows, &hides, &top, &soft);
                 let other = without(&without(rows, &hidden), &mine);
                 if self.takes_whole(slot, paint) && other.is_empty() && !shows_beside(over, slot) { new.take_whole(slot, ink); continue; }
                 let under = nearer(&here, &other, without(&hidden, &here), NEAR);
@@ -574,6 +587,8 @@ impl Thing {
                 let mut state: Vec<Cell> = (0..slots.len()).map(|i| match slots[i] {
                     s if s != slot => if s == 0 && new_cells[i] && (over || grid.cells[i] == 0) { Cell::Poured } else { Cell::Out },
                     _ if covered.cells[i] || !over && grid.cells[i] != 0 => Cell::Hidden,
+                    // The soft edge of a letter is of the color beside it.
+                    _ if over && cells.levels.as_ref().is_some_and(|levels| levels[i] < FULL) => Cell::Hidden,
                     _ => if new_cells[i] { Cell::Poured } else { Cell::Other },
                 }).collect();
                 if self.takes_whole(slot, paint) && !state.contains(&Cell::Other) { new.take_whole(slot, ink); continue; }

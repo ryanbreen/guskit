@@ -8,6 +8,7 @@
 //! | the paper's paint | its texture and its color |
 //! | the pieces of the paper on which something else is | how many, and for each its place in 64ths, and runs of pixels, each as 8 times its length and its kind: 0 the paper's paint, 2 one color, 3 a material with its color and the anchor of its pattern, and 4 a color for each, or 5 for a piece that is all one paint, with that and its anchor |
 //! | the things, the lowest first | how many, and for each its form with its points, its letters, or its picture's size and pieces, its paints with how far it had moved when it got each, its box and how far it moved, and its marks |
+//! | the background, if there is one | the same as the pieces of the paper, and 6 for a piece that the paper has, too |
 //!
 //! A PNG of before had these beside its picture. Their corner is where the picture's first pixel lies on the drawing, and
 //! runs of kind 1 look as the picture shows them. The oldest have no paint for the paper, which was white (`FIRST`).
@@ -18,6 +19,8 @@ use libcollab::wire::{put_area, put_count, put_int, put_paint, put_points, Reade
 const PIXELS: usize = (TILE * TILE) as usize;
 /// What a piece that is all one paint begins with.
 const ALL_ONE: u32 = (PIXELS as u32) << 3 | 5;
+/// What stands for a piece of the background that is the same on the paper.
+const AS_PAPER: u32 = (PIXELS as u32) << 3 | 6;
 /// The layouts: without a paint for the paper, and with one.
 pub const FIRST: u8 = 1;
 pub const LAYOUT: u8 = 2;
@@ -50,23 +53,19 @@ impl Gathered {
         self.scene.take_things(&mut r, None, &mut self.room)?;
         r.is_done().then_some(())
     }
+    /// The same for what `Drawing::back_to_bytes` gave, after the paper.
+    pub fn back(&mut self, bytes: &[u8]) -> Option<()> {
+        let mut r = Reader::new(bytes);
+        self.scene.back = Arc::new(take_pieces(&mut r, None, Some(&self.scene.paper), &mut self.room)?.into());
+        r.is_done().then_some(())
+    }
     pub fn count(&self) -> usize { self.scene.count }
     pub fn drawing(self) -> Drawing { Drawing { scene: self.scene, ..Drawing::default() } }
 }
 impl Scene {
     fn take_paper(&mut self, layout: u8, r: &mut Reader<'_>, shown: Option<Shown<'_>>, room: &mut i64) -> Option<()> {
         match layout { FIRST => {} LAYOUT => self.base = r.paint().ok()?.into(), _ => return None }
-        let mut paper = BTreeMap::new();
-        for _ in 0..r.count().ok()? {
-            let at = r.point().ok()?;
-            // A place that a pixel of the drawing can have.
-            if at.0.abs().max(at.1.abs()) > wire::FAR / TILE { return None; }
-            let mut one = r.clone();
-            let piece = if one.count().ok()? == ALL_ONE { *r = one; Piece::One(r.paint().ok()?.into(), r.point().ok()?) } else { spend(room, PIXELS as i64)?; Piece::Each(tile(r, at, shown)?) };
-            paper.insert(at, Arc::new(piece));
-        }
-        paper.retain(|_, piece: &mut Arc<Piece>| !piece.is_bare());
-        self.paper = Arc::new(paper.into());
+        self.paper = Arc::new(take_pieces(r, shown, None, room)?.into());
         Some(())
     }
     /// The next things over those that are here.
@@ -80,6 +79,30 @@ impl Scene {
         Some(())
     }
 }
+/// Some pieces, which can be the same as those of the `paper`.
+fn take_pieces(r: &mut Reader<'_>, shown: Option<Shown<'_>>, paper: Option<&Paper>, room: &mut i64) -> Option<BTreeMap<Point, Arc<Piece>>> {
+    let mut pieces = BTreeMap::new();
+    for _ in 0..r.count().ok()? {
+        let at = r.point().ok()?;
+        // A place that a pixel of the drawing can have.
+        if at.0.abs().max(at.1.abs()) > wire::FAR / TILE { return None; }
+        let mut one = r.clone();
+        let piece = match (one.count().ok()?, paper) {
+            (ALL_ONE, _) => { *r = one; Arc::new(Piece::One(r.paint().ok()?.into(), r.point().ok()?)) }
+            (AS_PAPER, Some(paper)) => { *r = one; paper.get(&at)?.clone() }
+            _ => { spend(room, PIXELS as i64)?; Arc::new(Piece::Each(tile(r, at, shown)?)) }
+        };
+        pieces.insert(at, piece);
+    }
+    pieces.retain(|_, piece: &mut Arc<Piece>| !piece.is_bare());
+    Some(pieces)
+}
+fn put_piece(piece: &Piece, b: &mut Vec<u8>) {
+    match piece {
+        Piece::One(paint, anchor) => { put_count(ALL_ONE, b); put_paint((*paint).into(), b); put_place(*anchor, b); }
+        Piece::Each(tile) => put_tile(tile, b),
+    }
+}
 /// Take pixels from what there is room for.
 fn spend(room: &mut i64, pixels: i64) -> Option<()> { *room -= pixels; (*room >= 0).then_some(()) }
 
@@ -91,20 +114,29 @@ impl Drawing {
         b.extend_from_slice(&self.paper_to_bytes());
         put_count(self.scene.count as u32, &mut b);
         for (_, _, thing) in self.scene.chunks.iter().flat_map(|chunk| &chunk.things) { thing.put(&mut b); }
+        if let Some(back) = self.back_to_bytes() { b.extend_from_slice(&back); }
         b
+    }
+    /// Whether the paper has a piece as the background has it.
+    fn is_as_paper(&self, at: &Point, piece: &Arc<Piece>) -> bool { self.scene.paper.get(at).is_some_and(|paper| Arc::ptr_eq(paper, piece) || paper.digest() == piece.digest()) }
+    /// The background alone, if there is one.
+    pub fn back_to_bytes(&self) -> Option<Vec<u8>> {
+        let back = &self.scene.back;
+        if back.is_empty() { return None; }
+        let mut b = Vec::new();
+        put_count(back.len() as u32, &mut b);
+        for (at, piece) in back.iter() {
+            put_place(*at, &mut b);
+            if self.is_as_paper(at, piece) { put_count(AS_PAPER, &mut b); } else { put_piece(piece, &mut b); }
+        }
+        Some(b)
     }
     /// The paper alone: its paint, and its pieces.
     pub fn paper_to_bytes(&self) -> Vec<u8> {
         let mut b = Vec::new();
         put_paint(self.scene.base.into(), &mut b);
         put_count(self.scene.paper.len() as u32, &mut b);
-        for (at, piece) in self.scene.paper.iter() {
-            put_place(*at, &mut b);
-            match &**piece {
-                Piece::One(paint, anchor) => { put_count(ALL_ONE, &mut b); put_paint((*paint).into(), &mut b); put_place(*anchor, &mut b); }
-                Piece::Each(tile) => put_tile(tile, &mut b),
-            }
-        }
+        for (at, piece) in self.scene.paper.iter() { put_place(*at, &mut b); put_piece(piece, &mut b); }
         b
     }
     /// The things alone, the lowest first, some at a time: each time how many, and they themselves, with one that brings
@@ -121,26 +153,28 @@ impl Drawing {
         })
     }
     pub fn count(&self) -> usize { self.scene.count }
-    /// How many of its pixels have a color for each in memory: those of its pictures, and of the paper on which something
-    /// is.
+    /// How many of its pixels have a color for each in memory: those of its pictures, of the paper on which something is, and
+    /// of a background under that.
     pub fn pixels(&self) -> i64 {
-        let paper = self.scene.paper.values().filter(|piece| matches!(***piece, Piece::Each(_))).count() * PIXELS;
+        let own = self.scene.back.iter().filter(|(at, piece)| !self.is_as_paper(at, piece)).map(|(_, piece)| piece);
+        let paper = self.scene.paper.values().chain(own).filter(|piece| matches!(***piece, Piece::Each(_))).count() * PIXELS;
         let pictures = self.scene.chunks.iter().flat_map(|chunk| &chunk.things).filter_map(|(_, _, thing)| match &thing.form { Form::Picture(image) => Some(image.size()), _ => None });
         paper as i64 + pictures.map(|(w, h)| i64::from(w) * i64::from(h)).sum::<i64>()
     }
-    /// The SHA-256 of all of it: the paper and each thing, in their order, also where another hides it. The numbers of
+    /// The SHA-256 of all of it: the paper, its background, and each thing, in their order, also where another hides it. The numbers of
     /// the things are not in it, for a new session changes those alone.
     pub fn state(&self) -> [u8; 32] {
         *self.state.get_or_init(|| {
             let mut b = Vec::new();
             put_paint(self.scene.base.into(), &mut b);
             // Each part keeps its own: a stroke over a photo takes the photo's no second time.
-            let paper = &self.scene.paper;
-            b.extend_from_slice(paper.digest.get_or_init(|| {
-                let mut b = Vec::new();
-                for (at, piece) in paper.iter() { put_place(*at, &mut b); b.extend_from_slice(&piece.digest()); }
-                gus_image::sha256::sha256(&b)
-            }));
+            for paper in [&self.scene.paper, &self.scene.back].into_iter().enumerate().filter(|(i, paper)| *i == 0 || !paper.is_empty()).map(|(_, paper)| paper) {
+                b.extend_from_slice(paper.digest.get_or_init(|| {
+                    let mut b = Vec::new();
+                    for (at, piece) in paper.iter() { put_place(*at, &mut b); b.extend_from_slice(&piece.digest()); }
+                    gus_image::sha256::sha256(&b)
+                }));
+            }
             for (_, _, thing) in self.scene.chunks.iter().flat_map(|chunk| &chunk.things) { b.extend_from_slice(thing.digest()); }
             gus_image::sha256::sha256(&b)
         })
@@ -154,7 +188,10 @@ impl Drawing {
         let mut all = Gathered::new(i64::MAX);
         all.scene.take_paper(layout, &mut r, shown, &mut all.room)?;
         all.scene.take_things(&mut r, shown, &mut all.room)?;
-        if !r.is_done() { return None; }
+        if !r.is_done() {
+            all.scene.back = Arc::new(take_pieces(&mut r, None, Some(&all.scene.paper), &mut all.room)?.into());
+            if all.scene.back.is_empty() || !r.is_done() { return None; }
+        }
         Some((all.drawing(), corner))
     }
     /// What a picture of before shows as the paper itself, white where nothing was.

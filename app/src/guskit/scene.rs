@@ -14,13 +14,14 @@
 //! The paper has one paint without an end (`Scene::base`), which a fill on open paper changes. What lies on it and is no
 //! thing is kept in pieces: what was poured between several things, a background (`Rest::Paper`), and the oldest things of
 //! a drawing that has more of them than `MOST` or takes more memory for them than `ROOM`. These look as before, and can no
-//! more be taken alone.
+//! more be taken alone. A background is kept as it came, too, for what is erased on it (`back`).
 use super::canvas::{BARE, shape::{self, along, Path, Row, Within}, textures::Paint, Canvas, Color, Kept};
 use libcollab::wire::{self, Area, Change, DrawOp, Id, Look, Point, Rest, BEFORE};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
 #[path = "pour.rs"] mod pour;
+#[path = "back.rs"] mod back;
 #[path = "pack.rs"] pub mod pack;
 #[path = "tiles.rs"] pub mod tiles;
 #[path = "written.rs"] pub mod written;
@@ -944,6 +945,8 @@ pub struct Scene {
     base: Paint,
     /// What else was painted on the paper itself.
     paper: Arc<Paper>,
+    /// The background as it was laid on the paper, for the eraser to show it again (`back`).
+    back: Arc<Paper>,
     chunks: Vec<Arc<Chunk>>,
     count: usize,
     weight: usize,
@@ -957,7 +960,7 @@ pub struct Scene {
     coming: Option<(Id, Arc<Vec<Arc<[u8]>>>)>,
 }
 impl Default for Scene {
-    fn default() -> Self { Self { base: WHITE, paper: Arc::default(), chunks: Vec::new(), count: 0, weight: 0, last: 0, open: BTreeMap::new(), coming: None } }
+    fn default() -> Self { Self { base: WHITE, paper: Arc::default(), back: Arc::default(), chunks: Vec::new(), count: 0, weight: 0, last: 0, open: BTreeMap::new(), coming: None } }
 }
 const WHITE: Paint = Paint { texture: 0, color: [255; 3] };
 impl Scene {
@@ -1022,20 +1025,24 @@ impl Scene {
             }
         }
     }
-    /// Bare some rows of the paper.
+    /// Bare some rows of the paper, or show the background there.
     fn wipe(&mut self, rows: &[Row]) {
         let Some(area) = extent(rows) else { return };
         let met: Vec<Point> = self.pieces(area).map(|(at, _)| at).collect();
         if met.is_empty() { return; }
-        let paper = Paper::change(&mut self.paper);
+        let mut all = std::mem::take(&mut self.paper);
+        let paper = Paper::change(&mut all);
         for at in met {
             let Some(piece) = paper.get_mut(&at) else { continue };
             let area = Piece::area(at);
-            // The path went by it.
+            // The path went by it, or nobody drew there.
             if cut(rows, &within(area)).is_empty() { continue; }
+            if self.back.get(&at).is_some_and(|back| Arc::ptr_eq(back, piece)) { continue; }
             Arc::make_mut(piece).each(at).wipe((area.x, area.y), rows);
+            self.restore(piece, at, rows);
             if piece.is_bare() { paper.remove(&at); }
         }
+        self.paper = all;
     }
     /// The pieces of the paper that touch an area, without looking for each that could.
     fn pieces(&self, area: Area) -> impl Iterator<Item = (Point, &Arc<Piece>)> {
@@ -1102,10 +1109,12 @@ impl Scene {
     }
     /// The bytes that it takes beside another one, which shares most of it: its paper, its things, and their pictures.
     fn beside(&self, other: &Self) -> usize {
-        let paper = if Arc::ptr_eq(&other.paper, &self.paper) { 0 } else {
+        let paper = |own: &Arc<Paper>, other: &Arc<Paper>| -> usize {
+            if Arc::ptr_eq(other, own) { return 0; }
             // Its list of pieces is its own, too.
-            self.paper.iter().map(|(at, piece)| 32 + match &**piece { Piece::Each(canvas) if other.paper.get(at).is_none_or(|old| !Arc::ptr_eq(old, piece)) => canvas.bytes(), _ => 0 }).sum()
+            own.iter().map(|(at, piece)| 32 + match &**piece { Piece::Each(canvas) if other.get(at).is_none_or(|old| !Arc::ptr_eq(old, piece)) => canvas.bytes(), _ => 0 }).sum()
         };
+        let paper = paper(&self.paper, &other.paper) + paper(&self.back, &other.back);
         let first = self.chunks.iter().zip(&other.chunks).take_while(|(a, b)| Arc::ptr_eq(a, b)).count();
         let last = self.chunks[first..].iter().rev().zip(other.chunks[first..].iter().rev()).take_while(|(a, b)| Arc::ptr_eq(a, b)).count();
         let things = |scene: &Self| -> Vec<Arc<Thing>> { scene.chunks[first..scene.chunks.len() - last].iter().flat_map(|chunk| &chunk.things).map(|thing| thing.2.clone()).collect() };
@@ -1304,16 +1313,10 @@ impl Drawing {
         put.chunks.append(&mut self.scene.chunks);
         // Somebody has painted all of the paper meanwhile, or else some of it.
         if self.scene.base != WHITE { (put.base, put.paper) = (self.scene.base, Arc::default()); }
-        let paper = Paper::change(&mut put.paper);
-        for (at, piece) in self.scene.paper.iter() {
-            let (Some(tile), Piece::Each(over)) = (paper.get_mut(at), &**piece) else { paper.insert(*at, piece.clone()); continue };
-            let tile = Arc::make_mut(tile).each(*at);
-            over.each_run(None, |run| if run.material != BARE {
-                let (x, y) = (run.x as i32, run.y as i32);
-                tile.copy(over, (0, 0), &(x..x + run.width as i32, y..y + 1));
-            });
-        }
-        self.scene = Scene { chunks: put.chunks, base: put.base, paper: put.paper, count: self.scene.count + put.count, weight: self.scene.weight + put.weight, ..self.scene.clone() };
+        let mut back = put.paper.clone();
+        Scene::lay(&mut back, &self.scene.back);
+        Scene::lay(&mut put.paper, &self.scene.paper);
+        self.scene = Scene { chunks: put.chunks, base: put.base, paper: put.paper, back, count: self.scene.count + put.count, weight: self.scene.weight + put.weight, ..self.scene.clone() };
     }
     /// The thing that an operation begins or goes on with, and where that is: `None` once somebody has removed it. One
     /// that was erased meanwhile, or that has become paper, begins again under its number, for the rest to be one thing.
@@ -1349,7 +1352,7 @@ impl Drawing {
         new.keep_marks(old.to);
         if fits(new.to) { self.scene.set(spot, new); }
     }
-    /// Bare the paper along a path, and take that from every thing there.
+    /// Bare the paper along a path, or show its background, and take that from every thing there.
     fn erase(&mut self, points: &Arc<[Point]>, width: u8) {
         let Some(area) = Area::round(points.iter().copied()).map(|a| a.wider(i32::from(width) + 1)) else { return };
         let rows = shape::stroke(points, width.into(), WHITE, &within(area));

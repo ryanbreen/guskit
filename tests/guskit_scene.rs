@@ -402,6 +402,36 @@ fn a_fill_inside_a_letter_shows_while_it_is_resized() {
         }
     }
 }
+/// The edge of a letter is soft: a pixel there has some of the letter's color and some of what lies beside it. So a fill in
+/// the opening of an "o" shows through its edge, and a fill of the letter takes the edge along. The letter beside it, and
+/// the outer edge, stay as they are.
+#[test]
+fn a_fill_in_a_letter_leaves_no_specks_at_its_soft_edge() {
+    let (area, middles) = (Area::new(0, 0, 200, 100), [(50.0, 50.0), (150.0, 50.0)]);
+    let away = |(x, y): Point, i: usize| (x as f32 - middles[i].0).hypot(y as f32 - middles[i].1);
+    let level = |at: Point| middles.iter().enumerate().map(|(i, _)| ((40.0 - away(at, i)).min(away(at, i) - 25.0) * 6.0 + 7.5).clamp(0.0, 15.0) as u8).max().unwrap();
+    let levels: Vec<u8> = (0..200 * 100).map(|i| level((i % 200, i / 200))).collect();
+    let (red, blue) = (Paint::plain([200, 0, 0]), Paint::plain([0, 0, 200]));
+    for exact in [scene::LIMIT.get(), 0] {
+        scene::LIMIT.set(exact);
+        let mut drawing = Drawing::default();
+        drawing.act_alone(&DrawOp::Letters { gesture: 1, part: 0, paint: Paint::plain([0; 3]).into(), area, coverage: libcollab::coverage::pack(&levels).into() });
+        let before = seen(&drawing, (200, 100));
+        let check = |drawing: &Drawing, ink: Paint, what: &str| {
+            let now = seen(drawing, (200, 100));
+            for (x, y) in (0..100).flat_map(|y| (0..200).map(move |x| (x, y))) {
+                let (part, color) = (u16::from(level((x, y))), now.color(x as usize, y as usize));
+                let under = if away((x, y), 0) < 32.0 { [200, 0, 0] } else { [255; 3] };
+                let mix: [u8; 3] = std::array::from_fn(|c| ((u16::from(ink.color[c]) * part + under[c] * (15 - part) + 7) / 15) as u8);
+                if x < 100 { assert_eq!(color, mix, "{what} at {x}, {y}, level {part}"); } else { assert_eq!(color, before.color(x as usize, y as usize), "{what} at {x}, {y}"); }
+            }
+        };
+        drawing.act_alone(&ops::fill((50, 50), red));
+        check(&drawing, Paint::plain([0; 3]), "the opening");
+        drawing.act_alone(&ops::fill((50, 17), blue));
+        check(&drawing, blue, "the letter");
+    }
+}
 /// From far off a line one pixel wide stays a line without a gap that shows clearly, wherever it runs, and a pattern is
 /// calm: its mean color.
 #[test]
@@ -723,6 +753,23 @@ fn saved(drawing: &Drawing) -> Drawing {
     let opened = files::decode(&files::pack(drawing, look).unwrap()).unwrap_or_else(|why| panic!("{why}"));
     assert_eq!(opened.look, Some(look));
     opened.drawing
+}
+/// A background goes into a file with what was drawn over it, and the eraser finds it there. A piece that nobody drew on is
+/// written once.
+#[test]
+fn a_file_has_the_background_under_what_was_poured_on_it() {
+    let mut picture = Drawing::default();
+    for i in 0..200 { picture.act_alone(&stroke(3, Paint::plain([100 + i as u8 / 2, 90, 40]), &[(i, 0), (i, 299)])); }
+    let mut drawing = Drawing::default();
+    drawing.act_alone(&DrawOp::Put { gesture: 1, part: 0, rest: wire::Rest::Paper, bytes: picture.to_bytes().into() });
+    let (before, state, bytes) = (seen(&drawing, (200, 300)), drawing.state(), drawing.to_bytes().len());
+    assert!(bytes < drawing.paper_to_bytes().len() + 200);
+    for op in [stroke(9, Paint::plain([0; 3]), &[(-20, 70), (230, 70)]), ops::fill((50, 20), Paint::plain([0, 0, 200]))] { drawing.act_alone(&op); }
+    assert_eq!([color(&drawing, 150, 10), color(&drawing, 150, 200)], [[0, 0, 200], before.color(150, 200)]);
+    let mut same = saved(&again(&drawing));
+    assert!(same.state() == drawing.state());
+    same.act_alone(&ops::erase(200, &[(-20, 40), (230, 40)]));
+    assert!(same.state() == state && first_difference(&seen(&same, (200, 300)), &before).is_none());
 }
 /// The used rectangle by looking at every pixel: what differs once the paper under all of it is another.
 fn used(drawing: &Drawing, area: Area) -> Option<Area> {

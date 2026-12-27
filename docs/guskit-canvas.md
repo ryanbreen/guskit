@@ -38,6 +38,12 @@ to the endless paper, it colors the paper itself, everywhere, with the color or 
 one step. What was drawn keeps its own color, white strokes too. An outline whose inside is bare shows the paper, so its inside changes
 with it. The eraser bares the paper as it is, in its color or with its pattern.
 
+The edge of a letter is soft: its pixels have some of the letter's color and some of what lies under them. So a fill inside
+a letter goes on under that edge, to the middle of the letter, and a fill of the letter takes its edge along.
+
+On a background, a picture that is part of the paper, a fill goes over all colors that change little by little from pixel to
+pixel, such as a whole sky ([Templates](guskit-templates.md#a-background)).
+
 ## The paper
 
 The paper is one paint, a color or a texture, that shows wherever nobody has drawn. It has no end, takes no memory however far
@@ -48,7 +54,7 @@ the view goes, and looks the same on every computer, because a texture's pixel i
 - **Fill on bare paper** gives all of the paper the color or the texture that is chosen. A press on a star or on a brick of the
   paper means the paper, not that star. The picture of a background was painted on the paper, so it stays. Night sky
   under Texture and one more press bring the stars back.
-- **The eraser** brings the paper back, never white, unless the paper is white.
+- **The eraser** brings the paper back, never white, unless the paper is white, and on a background the picture.
 - **Undo** takes a new paper back like any other step. A drawing's file, a session, a template of one's own, and an exported
   picture all have the paper. In an exported picture it fills the used rectangle and does not make that larger.
 - **An older Gus Kit** that does not know a paper's texture says that a newer one made the file, or that the session needs the

@@ -8,8 +8,8 @@ use alloc::{collections::BTreeMap, vec::Vec};
 /// lines of any width, polygons, and filled shapes, version 5 for a drawing that knows its things, version 6 for
 /// templates of one's own, and version 7 for a drawing without an end. Version 8 is for any number of drawings, each with
 /// a session of its own, on one connection between two computers (`crate::line`). Version 9 is for the night sky as a
-/// texture, which an older copy would draw as another one.
-pub const VERSION: u16 = 9;
+/// texture, which an older copy would draw as another one, and version 10 for a background that stays under what is erased.
+pub const VERSION: u16 = 10;
 
 /// Why a join with version `theirs` is refused, for its user to read.
 pub fn version_refusal(theirs: u16) -> Option<&'static [u8]> {

@@ -268,8 +268,39 @@ pub fn of(texture: u8, color: u32) -> Paint { let [_, r, g, b] = color.to_be_byt
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{*, super::{canvas::{shape::Style, Canvas}, scene::pack::LAYOUT, templates::TEMPLATES}};
 
+    /// Fill on the sky of a background takes all of it, with the stars in it, and leaves the land and what stands in the sky.
+    /// The eraser shows the picture again, also for somebody who joins.
+    #[test]
+    fn a_background_is_filled_as_one_and_comes_back_where_it_is_erased() {
+        let faces = Faces::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../fonts"));
+        let (area, pink) = (Area::new(-40, 15, 1020, 548), Paint::plain([240, 60, 160]));
+        let spot = |(x, y): Spot| (area.x + x * area.w / 1000, area.y + y * area.h / 600);
+        // Where to press, what gets the paint, and what does not.
+        let all: [(&str, Spot, &[Spot], &[Spot]); 3] = [
+            ("Saturn Night", (560, 480), &[(300, 500), (700, 520), (500, 300), (900, 480)], &[(500, 590), (790, 180)]),
+            ("Mars", (480, 60), &[(330, 200), (600, 90), (900, 40), (60, 60), (440, 230)], &[(196, 118), (768, 92), (600, 330), (500, 560), (100, 500)]),
+            ("Mars", (500, 520), &[(420, 560), (380, 470)], &[(480, 60), (600, 330)]),
+        ];
+        for (name, press, with, without) in all {
+            let mut drawing = Drawing::default();
+            for op in TEMPLATES.iter().find(|t| t.name == name).unwrap().ops(area, &faces) { drawing.act_alone(&op); }
+            let before = drawing.part(area);
+            let color = |canvas: &Canvas, at: Spot| { let (x, y) = spot(at); canvas.color((x - area.x) as usize, (y - area.y) as usize) };
+            drawing.act_alone(&DrawOp::Fill { gesture: 0, at: spot(press), paint: pink.into() });
+            let filled = drawing.part(area);
+            for at in with { assert_eq!(color(&filled, *at), pink.color, "{name} at {at:?}"); }
+            for at in without { assert_eq!(color(&filled, *at), color(&before, *at), "{name} at {at:?}"); }
+            let mut opened = Drawing::from_bytes(LAYOUT, &drawing.to_bytes(), None).expect("its own bytes").0;
+            assert!(opened.state() == drawing.state());
+            for y in (0..=area.h + 40).step_by(40) {
+                let points = [(area.x - 20, area.y + y), (area.x + area.w + 20, area.y + y)];
+                for op in collab::stroke(6, 50, Style::Outline, pink, &points) { drawing.act_alone(&op); opened.act_alone(&op); }
+            }
+            assert!(drawing.part(area).same(&before) && opened.state() == drawing.state());
+        }
+    }
     /// On a stage of any size a star has the pixels that it has on the paper, and none is painted beside what is drawn.
     #[test]
     fn stars_show_pixel_by_pixel_on_what_is_drawn_and_nowhere_else() {

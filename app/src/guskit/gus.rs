@@ -1,7 +1,7 @@
 //! A drawing as a `.gus` file, and back. docs/guskit-format.md has the format byte by byte.
 //!
 //! After four bytes that name the format and its version come parts, each with its type, its length, and a checksum: where
-//! somebody looked, a small picture, the paper, the things (`super::scene::pack`), and one that ends the file. A reader
+//! somebody looked, a small picture, the paper, its background, the things (`super::scene::pack`), and one that ends the file. A reader
 //! passes over a part that it does not know, unless the part says that it must be known.
 //!
 //! What a file unpacks to and how many pixels it gives are limited by how long it is (`allowed`), so that a small file from
@@ -17,6 +17,9 @@ const VIEW: &[u8; 4] = b"VIEW";
 const TINY: &[u8; 4] = b"TINY";
 const PAPER: &[u8; 4] = b"PAPR";
 const THINGS: &[u8; 4] = b"THNG";
+/// A background as it was before somebody drew on it, for the eraser. A Gus Kit that does not know it shows the same
+/// drawing, and its eraser bares the paper there.
+const BACK: &[u8; 4] = b"BACK";
 /// Says that Gus Kit wrote this copy of unsaved work by itself. A save over it has none, so the next run knows a copy that
 /// somebody opened and saved from one that is still what it was.
 const COPY: &[u8; 4] = b"COPY";
@@ -79,9 +82,10 @@ pub fn write(drawing: &Drawing, look: Look, copy: bool) -> Result<Vec<u8>, Error
     put(VIEW, 0, &[look.at.0 as u32, look.at.1 as u32, look.zoom].map(u32::to_be_bytes).concat(), &mut file);
     if let Some(picture) = tiny(drawing, look) { put(TINY, 0, &picture, &mut file); }
     let mut unpacked = 0;
-    let mut part = |kind, body: Vec<u8>| { unpacked += body.len() as i64; put(kind, MUST | PACKED, &body, &mut file); };
-    part(PAPER, drawing.paper_to_bytes());
-    for things in drawing.things_to_bytes(LARGE) { part(THINGS, things); }
+    let mut part = |kind, how, body: Vec<u8>| { unpacked += body.len() as i64; put(kind, how | PACKED, &body, &mut file); };
+    part(PAPER, MUST, drawing.paper_to_bytes());
+    if let Some(back) = drawing.back_to_bytes() { part(BACK, 0, back); }
+    for things in drawing.things_to_bytes(LARGE) { part(THINGS, MUST, things); }
     let (bytes, pixels) = allowed(file.len());
     let missing = (unpacked - bytes).max(drawing.pixels() - pixels);
     if missing > 0 { put(SPACE, 0, &vec![0; missing as usize / 64 + 1], &mut file); }
@@ -123,7 +127,7 @@ pub fn read(file: &[u8]) -> Result<Opened, Trouble> {
         length += HEAD + part.body.len() + 4;
         // Damage, or something after the end.
         if !part.sound || done.is_some() { whole = false; continue; }
-        let mine = [VIEW, PAPER, THINGS, DONE].into_iter().find(|kind| part.kind == *kind).filter(|_| part.how & !(MUST | PACKED) == 0);
+        let mine = [VIEW, PAPER, BACK, THINGS, DONE].into_iter().find(|kind| part.kind == *kind).filter(|_| part.how & !(MUST | PACKED) == 0);
         let Some(kind) = mine else {
             newer |= part.how & MUST != 0;
             continue;
@@ -135,6 +139,7 @@ pub fn read(file: &[u8]) -> Result<Opened, Trouble> {
         newer |= match kind {
             VIEW => { look = view(&body); false }
             PAPER => { whole &= !std::mem::replace(&mut paper, true); all.paper(&body).is_none() }
+            BACK => { whole &= all.back(&body).is_some(); false }
             THINGS => all.things(&body).is_none(),
             _ => { done = Some(word(&body)); false }
         };
