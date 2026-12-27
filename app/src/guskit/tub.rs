@@ -215,6 +215,7 @@ impl App {
     fn take_up(&mut self, paint: Paint) {
         let (texture, key) = match &mut self.select.own { Some((.., texture, key)) => (texture, key), None => (&mut self.texture, &mut self.key) };
         (*texture, *key) = (paint.texture, paint.color);
+        self.last = (paint.texture, paint.color);
     }
     fn save_texture(&mut self, recipe: &Recipe, paint: Paint, file: Option<(PathBuf, Seen)>) {
         let Some(folder) = self.tub.folder.clone() else { return };
@@ -242,7 +243,9 @@ impl App {
         if new.is_empty() { return false; }
         for to in new {
             let mine = self.select.own.map_or_else(|| self.paint(), |(.., texture, color)| Paint { texture, color });
+            let last = Paint { texture: self.last.0, color: self.last.1 };
             if mine.family().is_some_and(|family| to.family() == Some(family)) { self.take_up(to); }
+            else if last.family().is_some_and(|family| to.family() == Some(family)) { self.last = (to.texture, to.color); }
         }
         self.list_textures();
         true

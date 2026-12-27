@@ -3,7 +3,7 @@
 //! The palette's sizes follow the look's grid: the toolkit theme's content inset is one step
 //! and its spacing the gap between neighbouring controls, and a control row is three steps.
 //! The line widths are drawing sizes in image pixels.
-//! The tools, the line's sizes with the slider between them, the color well, the texture well, and for a
+//! The tools, the line's sizes with the slider between them, the choice between color and texture, the well of each, and for a
 //! shape its styles sit in a palette down the window's left edge; the drawing takes the rest, below the tabs and a one-row
 //! status line with the zoom's control at its end. The well opens the picker in a
 //! popover over the drawing: the hue bar, the saturation and value square, the preset swatches,
@@ -61,6 +61,9 @@ const TEXTURE: (i32, i32) = (64, 48);
 pub const OWNS: usize = 8;
 const MAKE_H: i32 = 44;
 const PENCIL: i32 = 22;
+/// How high the choice between color and texture is, where the client has the room, and the rim round its two sides.
+const PAINTS_H: i32 = 34;
+pub const RIM: i32 = 2;
 /// A font's name and the height of a letter size's button, in logical units, and in how many columns
 /// the fonts stand.
 const FONT: (i32, i32) = (136, 32);
@@ -107,18 +110,21 @@ pub struct Layout {
     pub letters_popover: Rect,
     pub fonts: [Rect; 12],
     pub letters: [Rect; SIZES.len()],
+    /// What the tools paint with: the color, or the texture.
+    pub paints: [Rect; 2],
     pub colors_header: Rect,
     /// The current colour; a click opens the picker.
     pub well: Rect,
     pub textures_header: Rect,
-    /// The current texture; a click opens the textures.
+    /// The texture chosen last; a click opens the textures.
     pub texture_well: Rect,
     /// A shape's three styles, for a tool that has them.
     pub styles_header: Rect,
     pub styles: [Rect; 3],
     /// The popover that opens beside the texture well, and the swatches in it.
     pub texture_popover: Rect,
-    pub textures: [Rect; TEXTURES.len()],
+    /// All but the first of `TEXTURES`, which is none.
+    pub textures: [Rect; TEXTURES.len() - 1],
     /// The button that opens the maker, what stands over the textures that people made, those, the pencils on them, and the two
     /// buttons that turn their pages.
     pub make: Rect,
@@ -181,9 +187,10 @@ impl Layout {
         // Each size shows the disc it paints: four steps, or the largest disc and a gap round it.
         let size_h = (4 * step).max(LINES[2] + 2 * gap);
         // The tools and the styles are a gap taller than a control row, or less in a client that is too
-        // short for all of the palette then.
-        let rest = top + 5 * (step + header) + header + size_h + 2 * row + TOOLS.1 * gap;
-        let (tool_w, tool_h) = ((inner - (TOOLS.0 - 1) * gap) / TOOLS.0, ((client_h - rest) / (TOOLS.1 + 1)).clamp(header, row + gap));
+        // short for all of the palette then. The choice between color and texture takes some of what they leave.
+        let rest = top + 5 * (step + header) + step + header + size_h + 2 * row + TOOLS.1 * gap;
+        let (tool_w, tool_h) = ((inner - (TOOLS.0 - 1) * gap) / TOOLS.0, ((client_h - rest) / (TOOLS.1 + 2)).clamp(header, row + gap));
+        let paints_h = (client_h - rest - (TOOLS.1 + 1) * tool_h).clamp(tool_h, PAINTS_H.max(tool_h));
         let mut y = top + step;
         let tools_header = r(left, y, inner, header);
         y += header;
@@ -200,6 +207,9 @@ impl Layout {
         let letters_anchor = Rect::new(left, y, inner, size_h);
         let letters_well = r(left, y, inner, size_h);
         y = slider_y + header + step;
+        let paint_w = inner / 2 - RIM;
+        let paints = [0, 1].map(|i| r(left + RIM + i * paint_w, y + RIM, paint_w, paints_h - 2 * RIM));
+        y += paints_h + step;
         let colors_header = r(left, y, inner, header);
         y += header;
         let well = r(left, y, inner, row);
@@ -276,7 +286,7 @@ impl Layout {
         let recent = core::array::from_fn(|i| grid(y, i));
         let popover = r(popover.x, popover.y, popover.w, popover.h);
         let palette = r(x0, hue_y, bar, sv_y + picker.square - hue_y);
-        let (lines, owns) = ((TEXTURES.len() as i32 + COLUMNS - 1) / COLUMNS, OWNS as i32 / COLUMNS);
+        let (lines, owns) = ((TEXTURES.len() as i32 - 1 + COLUMNS - 1) / COLUMNS, OWNS as i32 / COLUMNS);
         let turn = header.max(24);
         let size = (COLUMNS * (TEXTURE.0 + gap) - gap + 2 * step, MAKE_H + gap + (lines + owns) * (TEXTURE.1 + gap) + turn + gap - gap + 2 * step);
         let panel = beside_well("Texture", texture_anchor, size, client, top + head, theme).rect();
@@ -315,7 +325,7 @@ impl Layout {
         Self {
             scale, grid: g, client: Rect::new(people, 0, client_w, client_h), people: r(-people, top, people, 4096),
             sidebar: r(0, top, side, 4096),
-            tools_header, tools, sizes_header, sizes, slider, size_card, colors_header, well, styles_header, styles,
+            tools_header, tools, sizes_header, sizes, slider, size_card, paints, colors_header, well, styles_header, styles,
             textures_header, texture_well, texture_popover, textures, make, own_label, own, changes, pages,
             letters_well, letters_popover, fonts, letters,
             popover, presets_label, presets, recent_label, recent, palette, hue, sv, preview,

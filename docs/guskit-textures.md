@@ -1,9 +1,16 @@
 # Textures in Gus Kit
 
-**Texture**, under Color in the side panel, chooses what the tools paint with: plain (the default), crayon,
-chalk, spray paint, bricks, stripes, dots, grass, wood, lava, slime, or night sky. Lava and slime move. Choosing a texture
-or a color leaves the tool as it is. Above them is the button for [slime and other textures of your own](guskit-own-textures.md), and below
-them are those that people made.
+The side panel has a control with two sides, **Color** and **Texture**, that says what the tools paint with. One press goes from a
+texture to the plain color, and one goes back: the color and the texture chosen last are both kept. It begins at Color, and the first
+texture is slime.
+
+Under it are two wells. The one named **Texture** opens the list: crayon, chalk, spray paint, bricks, stripes, dots, grass, wood,
+lava, slime, and night sky. Lava and slime move. Above them is the button for [slime and other textures of your own](guskit-own-textures.md),
+and below them are those that people made. On Color this well shows the last texture dimmed, and a press on it turns the control to Texture.
+
+A color chosen while the texture has colors of its own, as lava and the ones that people made do, turns the control to Color. The color's
+well is dim with such a texture, for it makes no difference then. With any other the texture stays, in the new color. Choosing a texture or a
+color leaves the tool as it is.
 
 | Tool | With a texture |
 |---|---|
@@ -71,7 +78,7 @@ there is one, a frame copies its shape over the skin, and none of them repeat.
   moves, or resizes shows all 60 moments. With the list of textures open it is 15 times a second, and never more often than
   something looks different.
 - In a thing that somebody moves or resizes the pattern flows as a thick liquid does ([Slime and lava in a thing](guskit-select.md#slime-and-lava-in-a-thing)).
-- A drawing where nothing moves has no timer, no layer, and no tile. The panel shows a texture still; in the
+- A drawing where nothing moves has no timer, no layer, and no tile of its own. The panel shows a texture still, from one small tile if it is slime, lava, or one that somebody made; in the
   open list lava, slime, and the textures that people made move.
 - While another window is in front, nothing moves. While the window is minimized, or nothing of it shows on the screen, nothing is drawn. Gus Kit asks four times a
   second whether that is so (`Window::hidden`), and only while something moves.

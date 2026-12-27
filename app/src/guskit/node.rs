@@ -27,13 +27,13 @@ pub fn status(bounds: [i64; 4], s: &Status<'_>) -> Node {
         "undo":s.undo,"redo":s.redo,"dirty":s.dirty,"file":s.file,"message":s.message,
         "font":{"path":s.font_path,"size":s.font_size}}))
 }
-/// The colour well, which opens the picker.
-pub fn well(bounds: [i64; 4], color: [u8; 3], open: bool) -> Node {
-    node("color-well", Role::Button, bounds, json!({"color":color,"open":open}))
+/// The colour well, which opens the picker, and whether what the tools paint has that color.
+pub fn well(bounds: [i64; 4], color: [u8; 3], used: bool, open: bool) -> Node {
+    node("color-well", Role::Button, bounds, json!({"color":color,"used":used,"open":open}))
 }
-/// The texture well, which opens the textures.
-pub fn texture_well(bounds: [i64; 4], texture: &str, open: bool) -> Node {
-    node("texture-well", Role::Button, bounds, json!({"texture":texture,"open":open}))
+/// The texture well, which opens the textures, and whether the tools paint with the one it shows.
+pub fn texture_well(bounds: [i64; 4], texture: &str, used: bool, open: bool) -> Node {
+    node("texture-well", Role::Button, bounds, json!({"texture":texture,"used":used,"open":open}))
 }
 /// The swatch of a texture, `texture-` and its number, or `texture-own-` and its place for one that somebody made, and the buttons
 /// beside them.

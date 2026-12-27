@@ -10,7 +10,7 @@ circles, polygons, texts, and the strokes of the pen and the brush.
 | Resize it | Drag a handle, the line of the box, or the outline of the shape. The nearest side or corner goes with the hand, and the opposite one stays |
 | Keep its proportions | Hold Shift while resizing |
 | Move one corner of a polygon, or one end of a line | Drag the round mark on it |
-| Change its color, texture, size, or style | Choose another in the side panel. Your own color comes back when you let go of the shape |
+| Change its color, texture, size, or style | Choose another in the side panel, whose Color and Texture show which of the two it has. Your own color comes back when you let go of the shape |
 | Remove it | Delete or Backspace |
 | Put it back in the middle of a drag | Escape |
 | Let go of it | Press on nothing, press Escape, or choose another tool |

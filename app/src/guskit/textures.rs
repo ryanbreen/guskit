@@ -23,7 +23,8 @@ pub const TEXTURES: [Texture; 12] = [
     Texture { name: "Slime", look: Look::Moves(materials::SLIME) },
     Texture { name: "Night sky", look: Look::Night },
 ];
-/// The number of the night sky.
+/// The numbers of slime and the night sky.
+pub const SLIME: u8 = 10;
 pub const NIGHT: u8 = 11;
 const PLAIN: u8 = 0;
 
@@ -55,6 +56,8 @@ impl Paint {
     pub fn is_plain(&self) -> bool { self.texture == PLAIN }
     /// Whether somebody made the texture (`super::recipe`). Its color is then a part of its name.
     pub fn is_own(&self) -> bool { brew::is_own(self.texture) }
+    /// Whether another color would show: lava has its own, and one that somebody made has those of its recipe.
+    pub fn takes_color(&self) -> bool { !self.is_own() && (self.material() == 0 || materials::held(self.material(), [0; 3]) == [0; 3]) }
     /// Its color for the eye.
     pub fn color(&self) -> Color { materials::base(self.material(), self.color) }
     fn look(&self) -> &'static Look { &TEXTURES[usize::from(self.texture).min(TEXTURES.len() - 1)].look }
