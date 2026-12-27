@@ -975,6 +975,7 @@ fn a_tool_redraws_what_it_covers_and_leaves_nothing_behind() {
                     damage = damage.into_iter().chain(app.hold.own.step(now, doing, &mut app.hold.rack, view)).reduce(union);
                     if damage.is_some() { app.damage = damage; render(&mut kept, &mut app); }
                     assert!(kept.pixels == from_scratch(&mut app).pixels, "tool {hold}, step {i}, {ms} ms: a frame that redraws {damage:?} misses a change");
+                    app.hold.order(now, app.cursors.things(), false, Vec::new());
                     if !app.hold.rack.working() && damage.is_none() { break; }
                     while app.hold.rack.working() { app.hold.rack.take(&[]); std::thread::sleep(Duration::from_millis(1)); }
                     now += Duration::from_millis(17);
@@ -998,6 +999,79 @@ fn a_tool_redraws_what_it_covers_and_leaves_nothing_behind() {
     render(&mut kept, &mut app);
     assert_canvas(&kept, &app, &part(&Drawing::default()));
     assert!(host.model.peer.log().is_empty() && app.image.state() == Drawing::default().state());
+}
+
+/// Wherever a tool shows, there is something of it to see, also at the edges of the view and in its corners, and it is missing
+/// nowhere but close to the lower and the right one. The plain pointer shows then.
+#[test]
+fn no_tool_hides_the_pointer_where_nothing_of_it_is_seen() {
+    use hold::{Doing, Hold, Tool};
+    use std::time::{Duration, Instant};
+    const S: i32 = 2;
+    let view = Clip::new(0, 0, 700, 500);
+    let mut now = Instant::now();
+    let paint = Paint { texture: 0, color: [40, 110, 220] };
+    for tool in (1..=8).filter_map(Tool::of) {
+        let mut hold = Hold::new(S);
+        let mut hidden = 0;
+        for at in [(300, 200), (300, 499), (300, 490), (300, 470), (699, 200), (690, 200), (699, 499), (690, 490), (0, 499), (0, 0), (699, 0), (20, 440), (640, 200)] {
+            let doing = Doing { tool, at, down: false, far: 0.0, paint, color: [208, 48, 48], other: false };
+            loop {
+                now += Duration::from_millis(17);
+                hold.own.step(now, Some(doing), &mut hold.rack, view);
+                hold.order(now, std::iter::empty(), false, Vec::new());
+                if !hold.rack.working() { break; }
+                while hold.rack.working() && !hold.rack.take(&[]) { std::thread::sleep(Duration::from_millis(1)); }
+            }
+            let mut fb = Surface::new(view.w as usize, view.h as usize, libgfx::surface::Format::BGRX).unwrap();
+            fb.pixels.fill(CLEAR);
+            hold.own.draw(&mut fb, &hold.rack);
+            let seen = fb.pixels.iter().filter(|c| **c != CLEAR).count();
+            assert!(if hold.own.shows() { seen >= 40 * (S * S) as usize } else { seen == 0 }, "{tool:?} at {at:?}: {seen} pixels");
+            let near = view.w - at.0 <= 25 * S || view.h - at.1 <= 25 * S;
+            assert!(hold.own.shows() || near, "{tool:?} does not show at {at:?}");
+            hidden += usize::from(!hold.own.shows());
+        }
+        assert!(hidden > 0, "{tool:?} shows in the lowest row");
+    }
+}
+
+/// Somebody who goes from color to color faster than a picture is made has no more of them made than the last one needs, and
+/// none once gone. What this user holds comes first.
+#[test]
+fn colors_that_nobody_holds_any_more_are_not_made() {
+    use hold::{Carried, Doing, Hold, Tool, Typing};
+    use std::time::{Duration, Instant};
+    let (view, mut now) = (Clip::new(0, 0, 700, 500), Instant::now());
+    let doing = |tool, color, other| Some(Doing { tool, at: (300, 200), down: false, far: 0.0, paint: Paint { texture: 0, color }, color: [208, 48, 48], other });
+    let (mut hold, mut theirs, typing) = (Hold::new(1), Carried::default(), Typing::default());
+    let mut most = 0;
+    for i in 0..2000u32 {
+        now += Duration::from_millis(17);
+        theirs.step(now, doing(if i % 2 == 0 { Tool::Brush } else { Tool::Bucket }, [i as u8, (i >> 8) as u8, 9], true), &mut hold.rack, view);
+        hold.order(now, [(&theirs, &typing)].into_iter(), false, Vec::new());
+        most = most.max(hold.rack.waiting());
+    }
+    // One picture and the eight that may follow it, and those that were made or begun meanwhile.
+    assert!(most < 9 + 60, "{most} pictures wait");
+    while hold.rack.take(&[]) {}
+    // The user's own tool does not wait for any of that.
+    for i in 0..400u32 {
+        now += Duration::from_millis(17);
+        hold.own.step(now, doing(Tool::Pencil, [1, 2, 3], false), &mut hold.rack, view);
+        if hold.own.shows() { break; }
+        theirs.step(now, doing(Tool::Brush, [i as u8, (i >> 8) as u8, 200], true), &mut hold.rack, view);
+        hold.order(now, [(&theirs, &typing)].into_iter(), false, Vec::new());
+        std::thread::sleep(Duration::from_millis(5));
+        hold.rack.take(&[]);
+    }
+    assert!(hold.own.shows());
+    // Both are gone, and so is what they wanted, but for the picture that was begun.
+    theirs.step(now, None, &mut hold.rack, view);
+    hold.own.step(now, None, &mut hold.rack, view);
+    hold.rack.take(&[]);
+    hold.order(now, [(&theirs, &typing)].into_iter(), false, Vec::new());
+    assert!(hold.rack.waiting() <= 1);
 }
 
 /// A polygon that somebody leaves open hides no pen and no eraser, whoever holds it.

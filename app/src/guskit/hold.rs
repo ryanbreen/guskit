@@ -9,8 +9,8 @@
 use super::{canvas::{materials, textures::Paint}, cursors::{color_at, overlap}, libgfx, union, Clip, Surface};
 use gus_tools::{Grasp, Piece, Side, LEANS, SWINGS, TIPS};
 use libgfx::blit::Texture;
-use std::collections::{BTreeMap, VecDeque};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 type Rgb = [u8; 3];
@@ -21,6 +21,9 @@ const LACQUER: Rgb = [110, 24, 26];
 const ROOM: usize = 24 << 20;
 /// What was used within that time is in use.
 const RECENT: Duration = Duration::from_secs(5);
+/// A tool shows while so many places of it are in the view, each of them four units wide and high: about as much as a plain
+/// pointer has. With less than that nobody would see where the hand is.
+const SEEN: usize = 6;
 /// The least time between two steps of what moves by itself.
 const FRAME: Duration = Duration::from_millis(16);
 /// How long a hand takes to close, and how long it stays open wide after it let go, and on its way there and back.
@@ -80,9 +83,11 @@ impl Key {
             Self::Typebar(swing) => Piece::Typebar { swing }.make(scale),
         };
         let (at, size) = (made.picture.at, (made.picture.w, made.picture.h));
+        let every = |from: i32, to: i32| (from + 2 * scale..to).step_by(4 * scale as usize);
+        let solid = every(0, size.1).flat_map(|y| every(0, size.0).map(move |x| (x, y))).filter(|(x, y)| made.picture.pixels[((y * size.0 + x) * 4 + 3) as usize] > 200).map(|(x, y)| (x - at.0, y - at.1)).collect();
         let image = gus_image::png::Image { width: size.0 as u32, height: size.1 as u32, pixels: made.picture.pixels };
         let image = libimg::Decoded::png(&gus_image::encode::encode(&image).ok()?).ok()?;
-        Some(Fresh { image, at, wrist: made.wrist, size })
+        Some(Fresh { image, at, wrist: made.wrist, size, solid })
     }
     /// How unlike another picture of the same thing is, if it is one.
     fn unlike(self, other: Self) -> Option<i32> {
@@ -97,9 +102,50 @@ impl Key {
         }
     }
 }
-struct Fresh { image: libimg::Decoded<'static>, at: (i32, i32), wrist: (i32, i32), size: (i32, i32) }
-struct Ready { texture: Texture, at: (i32, i32), wrist: (i32, i32), size: (i32, i32), used: Instant }
-impl Ready { fn bytes(&self) -> usize { (self.size.0 * self.size.1 * 4) as usize } }
+/// `solid` has the places of it that cover what is below, as seen from its point.
+struct Fresh { image: libimg::Decoded<'static>, at: (i32, i32), wrist: (i32, i32), size: (i32, i32), solid: Vec<(i32, i32)> }
+struct Ready { texture: Texture, at: (i32, i32), wrist: (i32, i32), size: (i32, i32), solid: Vec<(i32, i32)>, used: Instant }
+impl Ready {
+    fn bytes(&self) -> usize { (self.size.0 * self.size.1 * 4) as usize }
+    /// Whether enough of it is in the view with its point at a place.
+    fn is_seen(&self, at: (i32, i32), view: Clip) -> bool {
+        let inside = |(x, y): &&(i32, i32)| (view.x..view.x + view.w).contains(&(at.0 + x)) && (view.y..view.y + view.h).contains(&(at.1 + y));
+        self.solid.iter().filter(inside).take(SEEN).count() == SEEN
+    }
+}
+
+/// The pictures that somebody wants: at once, and those that are likely to come next. Each step says it anew.
+#[derive(Default)]
+pub struct Wants { now: Vec<Key>, soon: Vec<Key> }
+
+/// What the thread has to do, and what it did.
+#[derive(Default)]
+struct Queue { todo: VecDeque<Key>, making: Option<Key>, made: Vec<(Key, Option<Fresh>)>, over: bool }
+#[derive(Default)]
+struct Shared { queue: Mutex<Queue>, wake: Condvar }
+impl Shared { fn queue(&self) -> MutexGuard<'_, Queue> { self.queue.lock().unwrap_or_else(PoisonError::into_inner) } }
+/// The thread, which ends with this.
+struct Maker(Arc<Shared>);
+impl Maker {
+    fn start(scale: i32) -> std::io::Result<Self> {
+        let shared = Arc::<Shared>::default();
+        let theirs = shared.clone();
+        std::thread::Builder::new().name("guskit-tools".into()).spawn(move || {
+            let mut queue = theirs.queue();
+            while !queue.over {
+                queue.making = queue.todo.pop_front();
+                let Some(key) = queue.making else { queue = theirs.wake.wait(queue).unwrap_or_else(PoisonError::into_inner); continue };
+                drop(queue);
+                let fresh = key.make(scale);
+                queue = theirs.queue();
+                queue.making = None;
+                queue.made.push((key, fresh));
+            }
+        })?;
+        Ok(Self(shared))
+    }
+}
+impl Drop for Maker { fn drop(&mut self) { self.0.queue().over = true; self.0.wake.notify_one(); } }
 
 /// The pictures that are there, and the thread that makes them. One that is wanted comes within some frames, and until
 /// then the nearest one that is there does.
@@ -107,57 +153,52 @@ impl Ready { fn bytes(&self) -> usize { (self.size.0 * self.size.1 * 4) as usize
 pub struct Rack {
     scale: i32,
     ready: BTreeMap<Key, Ready>,
-    /// What is on its way, and whether it is wanted at once.
-    asked: BTreeMap<Key, bool>,
-    thread: Option<(Sender<(Key, bool)>, Receiver<(Key, Option<Fresh>)>)>,
+    maker: Option<Maker>,
+    /// When there was no room for a picture, or no thread.
+    refused: Option<Instant>,
 }
 impl Rack {
     pub fn new(scale: i32) -> Self { Self { scale, ..Self::default() } }
+    /// How many are on their way.
+    pub fn waiting(&self) -> usize { self.maker.as_ref().map_or(0, |maker| { let queue = maker.0.queue(); queue.todo.len() + usize::from(queue.making.is_some()) + queue.made.len() }) }
     /// Whether some are on their way.
-    pub fn working(&self) -> bool { !self.asked.is_empty() }
-    /// Have a picture made, if it is not there. One that is wanted at once comes before all that is only likely to be.
-    fn ask(&mut self, key: Key, at_once: bool) {
-        if self.ready.contains_key(&key) || self.asked.get(&key).is_some_and(|before| *before >= at_once) { return; }
-        self.asked.insert(key, at_once);
+    pub fn working(&self) -> bool { self.waiting() > 0 }
+    /// Have those made that are wanted now and are not there. This takes the place of all that was asked for before, so what
+    /// nobody wants any more is not made, however fast somebody goes from one color to the next. First comes what this user's
+    /// own hand wants, then what the others' do, those first that wait already, and then what is only likely to be wanted,
+    /// unless what is in use fills half of the room already.
+    fn order(&mut self, now: Instant, own: Vec<Key>, mut others: Vec<Key>, soon: Vec<Key>) {
         let scale = self.scale;
-        let thread = self.thread.get_or_insert_with(|| {
-            let ((ask, asked), (make, made)) = (channel::<(Key, bool)>(), channel());
-            // Without a thread the pointer stays the plain one.
-            let _ = std::thread::Builder::new().name("guskit-tools".into()).spawn(move || {
-                let mut todo = VecDeque::new();
-                loop {
-                    let first = if todo.is_empty() { let Ok(first) = asked.recv() else { break }; Some(first) } else { None };
-                    for (key, at_once) in first.into_iter().chain(asked.try_iter()) {
-                        todo.retain(|k| *k != key);
-                        if at_once { todo.push_front(key); } else { todo.push_back(key); }
-                    }
-                    let Some(key) = todo.pop_front() else { continue };
-                    if make.send((key, key.make(scale))).is_err() { break; }
-                }
-            });
-            (ask, made)
-        });
-        let _ = thread.0.send((key, at_once));
-    }
-    /// Have those made that are likely to be wanted soon, unless what is in use fills half of the room already.
-    fn ahead(&mut self, now: Instant, keys: impl Iterator<Item = Key>) {
+        let mut lacks = |keys: Vec<Key>| -> Vec<Key> { keys.into_iter().filter(|key| self.ready.get_mut(key).map(|ready| ready.used = now).is_none()).collect() };
+        let (own, soon) = (lacks(own), lacks(soon));
+        others = lacks(others);
         let busy: usize = self.ready.values().filter(|r| now.saturating_duration_since(r.used) < RECENT).map(Ready::bytes).sum();
-        for key in keys {
-            if let Some(ready) = self.ready.get_mut(&key) { ready.used = now; } else if busy < ROOM / 2 { self.ask(key, false); }
+        let rests = self.refused.is_some_and(|at| now.saturating_duration_since(at) < RECENT);
+        if self.maker.is_none() {
+            if rests || own.is_empty() && others.is_empty() && soon.is_empty() { return; }
+            // Without a thread the pointer stays the plain one.
+            match Maker::start(scale) { Ok(maker) => self.maker = Some(maker), Err(e) => { eprintln!("Gus Kit: no tools in hand: {e}"); self.refused = Some(now); } }
         }
+        let Some(Maker(shared)) = &self.maker else { return };
+        let mut queue = shared.queue();
+        let mut known: BTreeSet<Key> = queue.making.into_iter().chain(queue.made.iter().map(|(key, _)| *key)).collect();
+        let before: BTreeMap<Key, usize> = queue.todo.drain(..).enumerate().map(|(i, key)| (key, i)).collect();
+        if rests { return; }
+        others.sort_by_key(|key| before.get(key).copied().unwrap_or(usize::MAX));
+        let soon = soon.into_iter().filter(|_| busy < ROOM / 2);
+        queue.todo.extend(own.into_iter().chain(others).chain(soon).filter(|key| known.insert(*key)));
+        if !queue.todo.is_empty() { shared.wake.notify_one(); }
     }
     /// Take in what was made. Returns whether something was.
     pub fn take(&mut self, shown: &[Key]) -> bool {
-        let Some((_, made)) = &self.thread else { return false };
-        let made: Vec<_> = made.try_iter().collect();
-        for (key, fresh) in &made { if fresh.is_none() { eprintln!("Gus Kit: no picture for {key:?}"); } }
+        let Some(Maker(shared)) = &self.maker else { return false };
+        let made = std::mem::take(&mut shared.queue().made);
         let some = !made.is_empty();
         for (key, fresh) in made {
-            self.asked.remove(&key);
-            let Some(Fresh { image, at, wrist, size }) = fresh else { continue };
+            let Some(Fresh { image, at, wrist, size, solid }) = fresh else { eprintln!("Gus Kit: no picture for {key:?}"); self.refused = Some(Instant::now()); continue };
             match Texture::from_decoded(image) {
-                Ok(texture) => { self.ready.insert(key, Ready { texture, at, wrist, size, used: Instant::now() }); }
-                Err(e) => eprintln!("Gus Kit: no room for a tool's picture: {e}"),
+                Ok(texture) => { self.ready.insert(key, Ready { texture, at, wrist, size, solid, used: Instant::now() }); }
+                Err(e) => { eprintln!("Gus Kit: no room for a tool's picture: {e}"); self.refused = Some(Instant::now()); }
             }
         }
         if some { self.make_room(shown); }
@@ -173,14 +214,12 @@ impl Rack {
     }
     /// The picture for that, or the nearest one that is there.
     fn find(&mut self, now: Instant, key: Key) -> Option<Key> {
-        self.ask(key, true);
         let found = if self.ready.contains_key(&key) { key } else { self.ready.keys().filter_map(|k| Some((key.unlike(*k)?, *k))).min_by_key(|(far, _)| *far)?.1 };
         if let Some(ready) = self.ready.get_mut(&found) { ready.used = now; }
         Some(found)
     }
     /// After the graphics card refused a frame: make them again.
     pub fn drop_pictures(&mut self) { self.ready.clear(); }
-    pub fn prepare(&mut self, now: Instant, keys: Vec<Key>) { self.ahead(now, keys.into_iter()); }
 }
 
 /// What somebody does with a tool, as the window sees it.
@@ -218,9 +257,10 @@ pub struct Carried {
     /// Whether there is more to come without news.
     goes_on: bool,
     shown: Vec<Placed>,
+    wants: Wants,
 }
 impl Carried {
-    /// Whether it shows.
+    /// Whether it shows. The plain pointer does otherwise.
     pub fn shows(&self) -> bool { !self.shown.is_empty() }
     pub fn tool(&self) -> Option<Tool> { self.tool.filter(|_| self.shows()) }
     fn bounds(&self) -> Option<Clip> { self.shown.iter().map(|(_, r)| *r).reduce(union) }
@@ -323,25 +363,28 @@ impl Carried {
             }
         };
         self.goes_on = moves || doing.at != self.from;
+        // What comes next of the same tool is there then when it is wanted.
+        let soon = match key {
+            Key::Pencil(_, a, b) => leans().map(|lean| Key::Pencil(lean, a, b)).collect(),
+            Key::Eraser(_, a) => leans().map(|lean| Key::Eraser(lean, a)).collect(),
+            Key::Brush(_, a, b) => leans().map(|lean| Key::Brush(lean, a, b)).collect(),
+            Key::Bucket(_, a) => (1..=TIPS).map(|tip| Key::Bucket(tip, a)).collect(),
+            Key::Hand(_, side) if doing.tool == Tool::Pulls => Grasp::ALL.into_iter().filter(|g| !matches!(g, Grasp::Points | Grasp::Pushes)).map(|grasp| Key::Hand(grasp, side)).collect(),
+            Key::Hand(_, side) if doing.tool == Tool::Points => vec![Key::Hand(Grasp::Holds, side)],
+            _ => Vec::new(),
+        };
+        let sleeve = |side| [Key::Cuff(doing.color, side), Key::Cloth(doing.color, side)];
+        self.wants = Wants { now: std::iter::once(key).chain(if let Key::Hand(_, side) = key { Some(sleeve(side)) } else { None }.into_iter().flatten()).collect(), soon };
         let mut all = Vec::new();
         let Some(found) = rack.find(now, key) else { return all };
-        // What comes next of the same tool, so that it is there when it is wanted.
-        match key {
-            Key::Pencil(_, a, b) => rack.ahead(now, leans().map(|lean| Key::Pencil(lean, a, b))),
-            Key::Eraser(_, a) => rack.ahead(now, leans().map(|lean| Key::Eraser(lean, a))),
-            Key::Brush(_, a, b) => rack.ahead(now, leans().map(|lean| Key::Brush(lean, a, b))),
-            Key::Bucket(_, a) => rack.ahead(now, (1..=TIPS).map(|tip| Key::Bucket(tip, a))),
-            Key::Hand(_, side) if doing.tool == Tool::Pulls => rack.ahead(now, Grasp::ALL.into_iter().filter(|g| !matches!(g, Grasp::Points | Grasp::Pushes)).map(|grasp| Key::Hand(grasp, side))),
-            Key::Hand(_, side) if doing.tool == Tool::Points => rack.ahead(now, std::iter::once(Key::Hand(Grasp::Holds, side))),
-            _ => {}
-        }
-        let Some(ready) = rack.ready.get(&found) else { return all };
+        // At the lower and the right edge of the view there can be next to nothing of it to see.
+        let Some(ready) = rack.ready.get(&found).filter(|ready| ready.is_seen(doing.at, view)) else { return all };
         let place = |ready: &Ready, (x, y): (i32, i32)| Clip::new(x - ready.at.0, y - ready.at.1, ready.size.0, ready.size.1);
         all.push((found, place(ready, doing.at)));
         let Key::Hand(_, side) = found else { return all };
         // The sleeve goes on from the wrist to the edge of the view.
         let mut wrist = (doing.at.0 + ready.wrist.0, doing.at.1 + ready.wrist.1);
-        let (cuff, cloth, step) = (rack.find(now, Key::Cuff(doing.color, side)), rack.find(now, Key::Cloth(doing.color, side)), side.step(scale));
+        let ([cuff, cloth], step) = (sleeve(side).map(|key| rack.find(now, key)), side.step(scale));
         let (Some(cuff), Some(cloth)) = (cuff, cloth) else { return Vec::new() };
         for key in std::iter::once(cuff).chain(std::iter::repeat_n(cloth, 64)) {
             let part = place(&rack.ready[&key], wrist);
@@ -370,7 +413,7 @@ impl Carried {
         for (key, r) in &self.shown { if let Some(ready) = rack.ready.get(key) { libgfx::blit::blit_over(fb, &ready.texture, r.x, r.y); } }
     }
 }
-/// The pictures that this user's tool has where it rests, so that they are there when the pointer comes.
+/// The pictures that this user's tool has where it rests, which so are there when the pointer comes.
 pub fn at_rest(tool: Tool, paint: Paint, color: Rgb) -> Vec<Key> {
     let (side, p) = (Side::Below, (paint.texture, paint.color));
     let hand = |grasp| vec![Key::Hand(grasp, side), Key::Cuff(color, side), Key::Cloth(color, side)];
@@ -384,17 +427,19 @@ pub fn at_rest(tool: Tool, paint: Paint, color: Rgb) -> Vec<Key> {
         Tool::Pushes => hand(Grasp::Pushes),
     }
 }
-/// Those of the bar that strikes.
-pub fn typebars() -> Vec<Key> { (0..=SWINGS).map(Key::Typebar).collect() }
+/// Those of the bar that strikes, in the order that it has them.
+fn typebars() -> Vec<Key> { (0..=SWINGS).rev().map(Key::Typebar).collect() }
 /// The leans of a tool, the small ones first.
 fn leans() -> impl Iterator<Item = i32> { (1..=LEANS).flat_map(|lean| [lean, -lean]) }
 
 /// The bar that struck last, over the text that somebody writes.
 #[derive(Default)]
-pub struct Typing { struck: Option<(Instant, (i32, i32))>, shown: Option<Placed> }
+pub struct Typing { struck: Option<(Instant, (i32, i32))>, shown: Option<Placed>, wrote: bool }
 impl Typing {
     /// A letter lands at a place of the window.
-    pub fn strike(&mut self, now: Instant, at: (i32, i32)) { self.struck = Some((now, at)); }
+    pub fn strike(&mut self, now: Instant, at: (i32, i32)) { (self.struck, self.wrote) = (Some((now, at)), true); }
+    /// The pictures that are wanted once there was a letter, for the ones that follow.
+    pub fn wants(&self) -> Vec<Key> { if self.wrote { typebars() } else { Vec::new() } }
     /// Whether what it struck still jolts.
     pub fn jolts(&self, now: Instant) -> bool { self.struck.is_some_and(|(at, _)| now.saturating_duration_since(at).as_millis() < STRIKES[0].into()) }
     pub fn wake(&self, now: Instant) -> Option<Duration> {
@@ -407,7 +452,6 @@ impl Typing {
             let age = now.saturating_duration_since(since).as_millis() as u64;
             let Some(step) = STRIKES.iter().position(|end| age < *end) else { self.struck = None; return None };
             let key = Key::Typebar(SWINGS - step as i32);
-            rack.ask(key, true);
             // One that is not there yet strikes nothing: the letter has landed anyway.
             let ready = rack.ready.get_mut(&key)?;
             ready.used = now;
@@ -418,7 +462,7 @@ impl Typing {
         before.into_iter().chain(next.map(|(_, r)| r)).reduce(union).map(|r| overlap(r, view)).filter(|r| !r.is_empty())
     }
     /// Its person is gone.
-    pub fn drop_now(&mut self, view: Clip) -> Option<Clip> { self.struck = None; self.shown.take().map(|(_, r)| overlap(r, view)).filter(|r| !r.is_empty()) }
+    pub fn drop_now(&mut self, view: Clip) -> Option<Clip> { (self.struck, self.wrote) = (None, false); self.shown.take().map(|(_, r)| overlap(r, view)).filter(|r| !r.is_empty()) }
     pub fn draw(&self, fb: &mut Surface, rack: &Rack) {
         if let Some((ready, r)) = self.shown.and_then(|(key, r)| Some((rack.ready.get(&key)?, r))) { libgfx::blit::blit_over(fb, &ready.texture, r.x, r.y); }
     }
@@ -440,12 +484,21 @@ pub struct Hold {
     /// `Presence::beat`: the kind of the last strike, and a number that is another one each time.
     pub beat: u8,
     pub jolted: bool,
-    /// The tool and its paint whose pictures were asked for before it showed.
-    pub prepared: Option<(Tool, Paint)>,
 }
 impl Hold {
     pub fn new(scale: i32) -> Self {
-        Self { rack: Rack::new(scale), own: Carried::default(), typing: Typing::default(), inside: false, fine: false, repeats: false, struck: None, writes: false, beat: 0, jolted: false, prepared: None }
+        Self { rack: Rack::new(scale), own: Carried::default(), typing: Typing::default(), inside: false, fine: false, repeats: false, struck: None, writes: false, beat: 0, jolted: false }
+    }
+    /// Have the pictures made that both this user's hand and the others' want now, and what this user's hand is `likely` to want.
+    pub fn order<'a>(&mut self, now: Instant, others: impl Iterator<Item = (&'a Carried, &'a Typing)>, writes: bool, likely: Vec<Key>) {
+        let (mut own, mut theirs, mut soon) = (self.own.wants.now.clone(), Vec::new(), likely);
+        soon.extend(&self.own.wants.soon);
+        if writes { own.extend(typebars()); }
+        for (carried, typing) in others {
+            theirs.extend(carried.wants.now.iter().copied().chain(typing.wants()));
+            soon.extend(&carried.wants.soon);
+        }
+        self.rack.order(now, own, theirs, soon);
     }
     /// How far the frame round the text gives now, in units.
     pub fn jolt(&self) -> i32 { i32::from(self.jolted) }

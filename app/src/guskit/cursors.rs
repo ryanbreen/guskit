@@ -193,6 +193,8 @@ impl Cursors {
     pub fn color_of(&self, name: &str, number: usize) -> [u8; 3] { hold::color_of(&self.named, name, number) }
     /// What the others hold.
     pub fn carried(&self) -> impl Iterator<Item = &Carried> { self.others.values().map(|cursor| &cursor.carried) }
+    /// What they hold and write with, for the pictures of it.
+    pub fn things(&self) -> impl Iterator<Item = (&Carried, &Typing)> { self.others.values().map(|cursor| (&cursor.carried, &cursor.typing)) }
     /// What they struck on their typewriters.
     pub fn strikes(&mut self) -> Vec<(Struck, Point, Paint)> { std::mem::take(&mut self.strikes) }
     /// Somebody's color.

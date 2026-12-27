@@ -17,7 +17,8 @@ The work happens at the tool's tip, which is exactly where the pointer is. The t
 comes in from the lower edge or the right one, whichever it hides less on its way to. A tool is as large at every zoom.
 
 The plain pointer is there wherever a tool would be in the way: over the panels, the menus, the dialogs, and the bars,
-over the handles and the points of what Select has chosen, and outside the window.
+over the handles and the points of what Select has chosen, and outside the window. It is there, too, at the lower and the right edge
+of the drawing, where next to nothing of the tool would be in view.
 
 In a session the others see your tool too, with your name, and your sleeve and your pencil have your color
 ([Where the others point](guskit-sharing.md#where-the-others-point)). None of it is part of the drawing. It is in no file, no export, no copy,
@@ -31,11 +32,14 @@ sharp as the screen is. A tool has some pictures for how far it leans, and a han
 
 `app/src/guskit/hold.rs` has a thread draw a picture when it is first wanted, and what is likely to follow it. That takes some tens of
 milliseconds, and until then the nearest picture that is there does. They stay on the graphics card, in at most 24 MB.
+Each frame says anew which pictures everybody's tools want, and that takes the place of what still waited. So whoever goes through
+a hundred colors in a second leaves no pile of brushes to draw.
 `Carried` says which picture shows where: a lean follows the hand's speed with a lag, and rests with the hand. A tool that rests asks for no frame.
 
 `in_hand.rs` decides whether a tool shows, right before each frame and from the newest place of the pointer. While one shows, Gus Kit asks the desktop
 for no pointer over its window (`Shape::Hidden`). It asks after the first frame with the tool, and asks for the pointer again before the first one without it,
-so there is never a moment with neither. The shape belongs to the window: when the pointer leaves it, or the program ends, the desktop has its own pointer at once.
+so there is never a moment with neither. When the desktop did not get that, Gus Kit says it again a moment later.
+The shape belongs to the window: when the pointer leaves it, or the program ends, the desktop has its own pointer at once.
 
 Measured in an ARM64 virtual machine with four processors and a screen of 1280 by 800, against the program without tools:
 

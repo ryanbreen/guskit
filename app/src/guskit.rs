@@ -2036,8 +2036,9 @@ fn main() {
     let mut checked = false;
     let (mut sidebar, mut layers) = (false, false);
     let mut shape = Followed::default();
-    // The shape that the pointer has where it shows, and whether the tool in the hand hides it.
-    let (mut wanted, mut hides) = (libbui::pointer::Shape::Arrow, false);
+    let mut told = in_hand::Told::default();
+    let window = win.id();
+    let point = |shape| breengel::drag::pointer(window, shape).is_ok();
     // Readable while the window has an event, from the first session on.
     let mut events = None;
     loop {
@@ -2077,8 +2078,8 @@ fn main() {
         app.tree_stale |= !shown.is_empty();
         // The tool in the hand is where the pointer was last, and nothing in the window's tree. The desktop's own pointer comes
         // back before the frame without the tool, and goes after the first one with it.
-        shown.extend(app.carry(now, menu.is_open(), wanted));
-        if app.pointer_shows() && hides { hides = false; let _ = breengel::drag::pointer(win.id(), wanted); }
+        shown.extend(app.carry(now, menu.is_open(), told.wanted));
+        if app.pointer_shows() { told.tell(false, point); }
         let (living, wobbles) = (!app.moving().is_empty(), app.wobbles(now).is_some());
         let behind = app.behind;
         let moves = (living || wobbles) && !app.living.away(now, || behind || win.hidden());
@@ -2089,7 +2090,7 @@ fn main() {
                 Err(e) => { eprintln!("Gus Kit presentation refused: {e}"); app.start_over(); true }
             }
         } else { false };
-        if !app.pointer_shows() && !hides && !presentation_failed { hides = true; let _ = breengel::drag::pointer(win.id(), libbui::pointer::Shape::Hidden); }
+        if !app.pointer_shows() && !presentation_failed { told.tell(true, point); }
         // After the frame, which so waits for no sound.
         app.hear();
         if redraw && !presentation_failed { app.said.clone_from(&app.message); }
@@ -2142,7 +2143,7 @@ fn main() {
         let result = match &mut waits { Some(waits) => win.wait_dispatch_or(wait_ns, waits, &mut dispatch), None => win.wait_dispatch(wait_ns, &mut dispatch) };
         let count=result.unwrap_or_else(|e| { if matches!(e, libbreenix::error::Error::Os(libbreenix::errno::Errno::ETIMEDOUT)) { 0 } else { eprintln!("Gus Kit dispatch: {e}"); std::process::exit(1) } });
         if app.quit { break; }
-        if let Some(shape) = shape.news() { wanted = shape; if !hides { let _ = breengel::drag::pointer(win.id(), shape); } }
+        if let Some(shape) = shape.news() { told.wanted = shape; if app.pointer_shows() { told.tell(false, point); } }
         if let Some(delay_ms) = app.panel.tooltip.wake() { win.timer(TIP, delay_ms, 0); }
         if let Some(delay_ms) = app.sheet.as_mut().and_then(Sheet::wake) { win.timer(CARDS, delay_ms, 0); }
         if let Some(delay_ms) = app.layers.tooltip.wake() { win.timer(layers::TIP, delay_ms, 0); }

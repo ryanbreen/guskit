@@ -1,7 +1,24 @@
 //! Which tool this user's own hand shows over the drawing, and what the keys of a text strike (`super::hold`).
-use super::{hold::{at_rest, typebars, Carried, Doing, Key, Struck, Tool, APART, REPEATS}, select::Grip, App, Clip, ERASER, FILL, PULL, SELECT, TEXT};
+use super::{hold::{at_rest, Carried, Doing, Key, Struck, Tool, APART, REPEATS}, select::Grip, App, Clip, ERASER, FILL, PULL, SELECT, TEXT};
 use libbui::pointer::Shape;
 use std::time::Instant;
+
+/// The pointer that the desktop shows over this window.
+pub struct Told {
+    /// The shape that it has where it shows.
+    pub wanted: Shape,
+    /// What the desktop took last, or nothing after it did not take one: it may have that one, or the one before.
+    told: Option<Shape>,
+}
+impl Default for Told { fn default() -> Self { Self { wanted: Shape::Arrow, told: Some(Shape::Arrow) } } }
+impl Told {
+    /// Have the desktop show the pointer, or none while a tool `hides` it. `send` says whether that got there, and what did not
+    /// is sent again at the next call.
+    pub fn tell(&mut self, hides: bool, send: impl FnOnce(Shape) -> bool) {
+        let shape = if hides { Shape::Hidden } else { self.wanted };
+        if self.told != Some(shape) { self.told = send(shape).then_some(shape); }
+    }
+}
 
 impl App {
     /// The color of this user's sleeve, which is the one that the others see this user in.
@@ -38,15 +55,11 @@ impl App {
         let doing = self.doing(menu, shape);
         let shown: Vec<Key> = self.hold.own.keys().chain(self.cursors.carried().flat_map(Carried::keys)).collect();
         self.hold.rack.take(&shown);
-        let coming = self.chosen_tool().filter(|_| doing.is_none() && !self.panel.is_open() && !self.panel.down).map(|tool| (tool, self.paint()));
-        if coming.is_some() && self.hold.prepared != coming {
-            self.hold.prepared = coming;
-            if let Some((tool, paint)) = coming { let keys = at_rest(tool, paint, self.sleeve()); self.hold.rack.prepare(now, keys); }
-        }
-        if self.text.is_some() { self.hold.rack.prepare(now, typebars()); }
+        let likely = self.chosen_tool().filter(|_| doing.is_none() && !self.panel.is_open() && !self.panel.down).map_or_else(Vec::new, |tool| at_rest(tool, self.paint(), self.sleeve()));
         let view = self.view.window;
         let mut parts: Vec<Clip> = self.hold.own.step(now, doing, &mut self.hold.rack, view).into_iter().collect();
         parts.extend(self.hold.typing.step(now, &mut self.hold.rack, view));
+        self.hold.order(now, self.cursors.things(), self.text.is_some(), likely);
         // The frame round the text gives a little under each strike.
         let jolts = self.text.is_some() && self.hold.typing.jolts(now);
         if std::mem::replace(&mut self.hold.jolted, jolts) != jolts { parts.extend(self.text_bounds()); }
@@ -114,6 +127,18 @@ mod tests {
         assert_eq!(tool(&app, false, Shape::Hand), Some(Tool::Pushes));
         app.travel.space = false;
         assert_eq!(tool(&app, false, Shape::Arrow), Some(Tool::Pulls));
+    }
+
+    /// The desktop did not hear that the pointer shows again, and then hears it without another change of its shape. After it
+    /// did not say whether it hid the pointer, it is told to show it in any case.
+    #[test]
+    fn the_desktop_hears_of_its_pointer_until_it_has() {
+        let (mut told, mut sent) = (Told::default(), Vec::new());
+        for (hides, arrives) in [(false, true), (true, true), (true, true), (false, false), (false, false), (false, true), (false, true), (true, false), (false, true)] {
+            told.tell(hides, |shape| { sent.push((shape, arrives)); arrives });
+        }
+        use Shape::{Arrow, Hidden};
+        assert_eq!(sent, [(Hidden, true), (Arrow, false), (Arrow, false), (Arrow, true), (Hidden, false), (Arrow, true)]);
     }
 
     /// A fill is done at its press, and the others are told that the bucket pours.
