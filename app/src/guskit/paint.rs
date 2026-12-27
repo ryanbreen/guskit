@@ -183,7 +183,9 @@ fn textured(fb: &mut Surface, app: &App, r: Rect, radius: i32, paint: Paint, s: 
         Some(kind) => app.living.draw(fb, kind, &parts, (r.x, r.y), s),
         None => {
             let mut fills = Fills::default();
-            for part in parts { living::pattern(fb, &mut fills, (paint, 0), part, (r.x, r.y), s); }
+            // A part of the night that has stars of each kind.
+            let (x, y) = if paint.goes_far() { (101, 4051) } else { (0, 0) };
+            for part in parts { living::pattern(fb, &mut fills, (paint, 0), Clip { x: part.x + x, y: part.y + y, ..part }, (r.x - x * s, r.y - y * s), s); }
             fills.draw(fb);
         }
     }

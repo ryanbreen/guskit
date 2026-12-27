@@ -305,7 +305,7 @@ fn the_largest_picture_opens_again_and_a_smaller_one_has_both_ends() {
 /// Paper in a color of its own fills what lies between, also with nothing on it, and comes back without an end.
 #[test]
 fn the_paper_fills_what_lies_between_and_comes_back() {
-    for paper in [Paint::plain([120, 170, 250]), LAVA] {
+    for paper in [Paint::plain([120, 170, 250]), LAVA, Paint { texture: canvas::textures::NIGHT, color: [5, 6, 14] }] {
         let bare = drawing([ops::fill((0, 0), paper)]);
         let dots = drawing([ops::stroke(1, RED, &[(-50, 0)]), ops::stroke(1, RED, &[(49, 9)]), ops::fill((0, 0), paper)]);
         for (d, size) in [(bare, (640, 400)), (dots, (100, 10))] {

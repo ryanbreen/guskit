@@ -78,7 +78,7 @@ What is packed into `PAPR` and `THNG` is written in the same way as in a message
 | place | Two ints, across and down, each from -16,777,216 to 16,777,216 |
 | box | The place of its upper left corner, and its width and height as another place |
 | points | A count, and each point as a place, by how far it lies from the one before. The first lies from (0, 0) |
-| paint | 1 byte for the texture, 0 for a plain color, and 3 for red, green, and blue ([Textures](guskit-textures.md)) |
+| paint | 1 byte for the texture, 0 for a plain color, and 3 for red, green, and blue ([Textures](guskit-textures.md)). Texture 11, the night sky, came last: a Gus Kit from before says that a newer one made the file |
 | ink | A paint, and a place: how far the thing had been moved when it got the paint, so that a texture goes along with it |
 
 **`PAPR`** has a paint, which is the paper's own and goes on without an end. Then come the pieces of 64 by 64 pixels on which

@@ -119,7 +119,7 @@ impl DrawOp {
     }
 }
 /// How many textures there are; 0 is a plain color.
-pub const TEXTURES: u8 = 11;
+pub const TEXTURES: u8 = 12;
 /// The widest line, in pixels.
 pub const MAX_WIDTH: u8 = 100;
 /// How many styles a shape comes in: an outline, filled, and filled with an outline.

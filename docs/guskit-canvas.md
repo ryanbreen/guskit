@@ -36,7 +36,23 @@ farthest place has room, and nothing beyond that is taken from a file or a sessi
 Inside something closed, Fill colors what is inside, also when the closed line goes on outside the window. Where the color would run out
 to the endless paper, it colors the paper itself, everywhere, with the color or the texture, and Undo takes that back in
 one step. What was drawn keeps its own color, white strokes too. An outline whose inside is bare shows the paper, so its inside changes
-with it. The eraser bares the paper in the color that it has.
+with it. The eraser bares the paper as it is, in its color or with its pattern.
+
+## The paper
+
+The paper is one paint, a color or a texture, that shows wherever nobody has drawn. It has no end, takes no memory however far
+the view goes, and looks the same on every computer, because a texture's pixel is a function of its place alone.
+
+- **Night sky** is a texture made for paper: stars on the color chosen, with small ones that fade as one zooms out and a few
+  that shine at every zoom. They stand still. Saturn Night begins with it ([Templates](guskit-templates.md#a-background)).
+- **Fill on bare paper** gives all of the paper the color or the texture that is chosen. A press on a star or on a brick of the
+  paper means the paper, not that star. The picture of a background was painted on the paper, so it stays. Night sky
+  under Texture and one more press bring the stars back.
+- **The eraser** brings the paper back, never white, unless the paper is white.
+- **Undo** takes a new paper back like any other step. A drawing's file, a session, a template of one's own, and an exported
+  picture all have the paper. In an exported picture it fills the used rectangle and does not make that larger.
+- **An older Gus Kit** that does not know a paper's texture says that a newer one made the file, or that the session needs the
+  newer one, and changes nothing.
 
 A line across a shape divides it, however large the shape is: each part is filled alone, and both go along with the shape.
 In a picture from elsewhere, Fill stays inside the picture, also when what it fills there is as white as the paper round it.
@@ -86,8 +102,8 @@ of the pattern that repeats.
 
 **One surface has all of it.** The pieces lie on one surface of at most 56 MB, because QEMU's graphics card takes none of
 more than 16,384 separate pages. In a window that is so large that it would show more, a square is twice as wide. While a thing is
-moved there is a second one with its picture, as large as the part of it that the window can show. If the card has no room for that, each move
-paints the thing.
+moved there is a second one with its picture, as large as the part of it that the window can show. On paper
+with a pattern, or if the card has no room for that, each move paints the thing.
 
 That picture does not grow with the thing. It has at most one row and one column of pieces more than the first surface, so 60 MB
 in the largest window, and it goes when the thing is let go of. A shape of 18,000 by 18,000 pixels that was moved in a window of

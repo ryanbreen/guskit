@@ -1,7 +1,7 @@
 # Textures in Gus Kit
 
 **Texture**, under Color in the side panel, chooses what the tools paint with: plain (the default), crayon,
-chalk, spray paint, bricks, stripes, dots, grass, wood, lava, or slime. Lava and slime move. Choosing a texture
+chalk, spray paint, bricks, stripes, dots, grass, wood, lava, slime, or night sky. Lava and slime move. Choosing a texture
 or a color leaves the tool as it is.
 
 | Tool | With a texture |
@@ -15,7 +15,8 @@ or a color leaves the tool as it is.
 
 A texture takes the color chosen, with lighter and darker shades of it. Lava always looks like lava. Slime is a glossy
 green while the color is black, white, a gray, or nearly one of them, and in a green it is more vivid than that. In any
-other color it has that color, so there is purple slime too.
+other color it has that color, so there is purple slime too. The night sky has white and faintly tinted stars on the color chosen,
+and dark ones on a light color.
 
 A pattern belongs to the canvas, not to the stroke, so two strokes side by side join without a seam. Fill on open paper gives
 the texture to all of the paper ([The endless canvas](guskit-canvas.md#fill)).
@@ -25,7 +26,12 @@ the texture to all of the paper ([The endless canvas](guskit-canvas.md#fill)).
 A still texture's pixel is an integer function of its place, the color, and the texture (`guskit/textures.rs`),
 and is written into the picture like any other pixel. Every side of a session computes the same bytes. A new
 texture is one entry at the end of `TEXTURES` and one function, and `TEXTURES` in `libs/libcollab/src/wire.rs`
-goes up by one. What it sounds like is one entry more ([Sounds in Gus Kit](guskit-sounds.md#how-it-works)).
+goes up by one, and with it the version of the session protocol in `host.rs`, for an older copy would draw another texture. What it sounds like is one entry more ([Sounds in Gus Kit](guskit-sounds.md#how-it-works)).
+
+From far off a pixel shows a square of the drawing. Most patterns are then one color, the mean of them. The night sky
+(`textures::night`) has in each pixel the mean of that very square, so its larger stars show at every zoom, and a picture with
+the same stars meets it without an edge. There are four kinds of stars. For each kind a hash of a square's place says whether
+there is a star in it, where, and how bright, so a pixel asks for one square of each kind.
 
 ## What moves
 

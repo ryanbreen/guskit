@@ -7,7 +7,7 @@
 //! has the number `BARE` where nothing was painted, so that the paper's own color shows there.
 //!
 //! A canvas can also stand for a drawing seen from far off (`far_off`), with a pixel for a square of 2 to the power of
-//! `far` pixels of the drawing. Patterns are then sampled that far apart, or are their mean color.
+//! `far` pixels of the drawing. Patterns are then sampled that far apart, or are their mean color; a night sky has its stars from there, too.
 extern crate alloc;
 use self::alloc::{sync::Arc, vec, vec::Vec};
 use core::ops::Range;
@@ -300,7 +300,7 @@ impl Canvas {
             }
         } else {
             let far = self.far;
-            let row: Vec<u8> = columns.flat_map(|x| paint.fill((x - anchor.0) << far, (y - anchor.1) << far)).collect();
+            let row: Vec<u8> = columns.flat_map(|x| paint.from_afar((x - anchor.0) << far, (y - anchor.1) << far, far)).collect();
             if self.pixels[colors.clone()] != row { self.pixels_mut()[colors].copy_from_slice(&row); }
         }
         if self.layer.is_some() || paint.material() != 0 { self.set_material(cells, paint.material(), anchor); }
@@ -316,7 +316,7 @@ impl Canvas {
         }
     }
     /// A paint as it looks from as far off as this canvas is.
-    fn seen_so(&self, paint: Paint) -> Paint { if self.far > 1 && paint.material() == 0 { Paint::plain(paint.mean()) } else { paint } }
+    fn seen_so(&self, paint: Paint) -> Paint { if self.far > 1 && paint.material() == 0 && !paint.goes_far() { Paint::plain(paint.mean()) } else { paint } }
     /// Give neighboring pixels of the row `y` of a drawing, from `x` on, a color each; `corner` is this one's first pixel.
     pub fn color_row(&mut self, corner: Point, y: i32, x: i32, colors: &[Color]) {
         let (y, from, to) = (y - corner.1, (x - corner.0).max(0), (x - corner.0 + colors.len() as i32).min(self.width as i32));
@@ -458,7 +458,7 @@ impl Canvas {
                     if level >= 8 { self.paint_row((py, px..px + 1), paint, anchor); }
                     continue;
                 }
-                let (over, under) = (paint.fill((px - anchor.0) << far, (py - anchor.1) << far), self.color(px as usize, py as usize));
+                let (over, under) = (paint.from_afar((px - anchor.0) << far, (py - anchor.1) << far, far), self.color(px as usize, py as usize));
                 let part = u16::from(level);
                 self.put(px, py, core::array::from_fn(|c| ((u16::from(over[c]) * part + u16::from(under[c]) * (15 - part) + 7) / 15) as u8));
             }

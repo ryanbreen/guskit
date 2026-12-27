@@ -16,7 +16,9 @@ impl Dice {
     pub fn paint(&mut self) -> Paint {
         let colors = [[0, 0, 0], [200, 30, 30], [40, 160, 60], [255, 255, 255], [20, 60, 220]];
         let color = if self.1 { std::array::from_fn(|_| self.next(256) as u8) } else { colors[self.next(5) as usize] };
-        Paint { texture: if self.next(2) == 0 { 0 } else { self.next(TEXTURES.len() as u32) as u8 }, color }
+        // The pictures of before were made by such dice when there were eleven textures.
+        let textures = if self.1 { 11 } else { TEXTURES.len() as u32 };
+        Paint { texture: if self.next(2) == 0 { 0 } else { self.next(textures) as u8 }, color }
     }
 }
 pub fn look(width: u8, line: Option<Paint>, inside: Option<Paint>) -> Look { Look { width, line: line.map(Into::into), inside: inside.map(Into::into), edge: None } }

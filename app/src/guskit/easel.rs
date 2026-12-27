@@ -9,7 +9,7 @@
 //! and words can be taken with Select. A session sends these as it does any others, and one Undo takes all of them back.
 //! The ground alone is the paper's own color, everywhere, for it lies under every place where somebody means the paper, and
 //! all of a background is pressed onto the paper, and goes as one picture (`press`).
-use super::{canvas::{shape::{self, CIRCLE, POLYGON}, textures::Paint, Point}, collab, letters::{self, Glyphs, Setting}, scene::Drawing, text::Faces};
+use super::{canvas::{shape::{self, CIRCLE, POLYGON}, textures::{self, Paint}, Point}, collab, letters::{self, Glyphs, Setting}, scene::Drawing, text::Faces};
 use libcollab::wire::{self, Area, DrawOp, Look};
 
 /// The stage's width and height.
@@ -106,6 +106,20 @@ impl<'a> Easel<'a> {
     /// All of the paper.
     pub fn ground(&mut self, paint: Paint) -> &mut Self {
         self.ops.push(DrawOp::Fill { gesture: 0, at: (self.area.x, self.area.y), paint: paint.into() });
+        self
+    }
+    /// The stars that the paper's night has in a part of the stage, as they show on what is drawn there. `back` says what color
+    /// that has at a place and how much of their light they have there, of 256; and nothing where they do not show.
+    pub fn stars(&mut self, (from, to): (Spot, Spot), back: impl Fn(Spot) -> Option<(u32, i32)>) -> &mut Self {
+        let area = self.stage().area;
+        let (from, to) = (self.spot((from.0 as f32, from.1 as f32)), self.spot((to.0 as f32, to.1 as f32)));
+        for (x, y) in textures::starlit(from, to) {
+            let on = |at: i32, from: i32, by: f32| ((at - from) as f32 / by) as i32;
+            let Some((color, light)) = back((on(x, area.x, self.place.by.0), on(y, area.y, self.place.by.1))) else { continue };
+            let [_, r, g, b] = color.to_be_bytes();
+            let lit = textures::night((x, y), 0, [r, g, b], light);
+            if lit != [r, g, b] { self.drawn(&[(x, y), (x, y)], 1, Paint::plain(lit)); }
+        }
         self
     }
     /// All that is drawn so far becomes a part of the paper, as a background that Select does not take. In a session it is

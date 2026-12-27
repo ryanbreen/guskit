@@ -757,9 +757,9 @@ pub fn pattern(fb: &mut Surface, fills: &mut Fills, (paint, far): (Paint, u8), p
     for y in part.y..part.y + part.h {
         let mut x = part.x;
         while x < part.x + part.w {
-            let (start, color) = (x, paint.fill(x << far, y << far));
+            let (start, color) = (x, paint.from_afar(x << far, y << far, far));
             x += 1;
-            while x < part.x + part.w && paint.fill(x << far, y << far) == color { x += 1; }
+            while x < part.x + part.w && paint.from_afar(x << far, y << far, far) == color { x += 1; }
             fills.add(fb, Clip::new(origin.0 + start * scale, origin.1 + y * scale, (x - start) * scale, scale), color);
         }
     }
