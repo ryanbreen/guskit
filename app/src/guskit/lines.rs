@@ -101,6 +101,8 @@ impl Lines {
         let of = || self.links.values().filter(|link| link.member == member);
         of().find(|link| !link.drawings.is_empty()).or_else(|| of().next()).map(|link| (&link.looks, &link.drawings[..]))
     }
+    /// What a drawing at the other end of a line is called now.
+    pub fn name(&self, link: u32, drawing: u32) -> Option<&[u8]> { self.links.get(&link)?.drawings.iter().find(|open| open.id == drawing).map(|open| &open.name[..]) }
     /// Begin a visit of a member's drawing: over which line, and its number there.
     pub fn visit(&mut self, member: usize, drawing: u32) -> Option<(u32, u32)> {
         let key = self.key;

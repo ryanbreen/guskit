@@ -145,6 +145,7 @@ impl App {
                 continue;
             }
             match said.get(i).unwrap_or(&Said::Away) {
+                Said::Nothing => rows.push(Row::new(Item::Away, format!("Looking for {name}"))),
                 Said::Away => rows.push(Row::new(Item::Away, format!("{name} is away"))),
                 Said::Other(version) => {
                     let what = if *version > VERSION { format!("{name} has a newer Gus Kit. Update this one to draw together.") } else { format!("{name} has an older Gus Kit, which needs an update to draw together.") };
@@ -182,8 +183,13 @@ impl App {
             if let Some(session) = self.session_of(to) { session.adopt(visitor.fd, &visitor.bytes); }
         }
     }
-    /// Bring the sidebar up to date; returns whether it changed.
+    /// Bring the sidebar up to date, and the names of the drawings that are visited: their owners can save them under other
+    /// ones. Returns whether the sidebar changed.
     pub fn follow_people(&mut self) -> bool {
+        if let Some(group) = &self.group {
+            let visits = self.tabs.pages.iter_mut().filter_map(|page| page.visit.as_mut()).chain(self.joining.iter_mut().filter_map(|joining| joining.visit.as_mut()));
+            for visit in visits { if let Some(name) = group.lines.name(visit.link, visit.place.1) { visit.drawing = text(name); } }
+        }
         let (rows, r) = (self.people(), self.sidebar());
         self.group.as_mut().is_some_and(|group| group.bar.show(rows, r, Theme::active()))
     }
@@ -472,6 +478,17 @@ pub(super) mod tests {
         move_to(&mut alex, 200);
         turns(&mut [&mut alex, &mut sam]);
         assert_eq!(points(&sam), 0);
+    }
+    /// Whoever saves a drawing gives it a name, and those who have it open see that one from then on.
+    #[test]
+    fn a_visitor_sees_the_name_that_a_drawing_gets_meanwhile() {
+        let (mut alex, mut sam) = two();
+        click(&mut alex, "fish");
+        turns(&mut [&mut alex, &mut sam]);
+        assert!(alex.title().contains("fish"), "{}", alex.title());
+        sam.tabs.pages[0].name = "shark".into();
+        turns(&mut [&mut alex, &mut sam]);
+        assert!(alex.title().contains("shark") && alex.drawing_name() == "shark", "{}", alex.title());
     }
     /// What a closed or lost drawing leaves with the others is an unsaved drawing of theirs, which says so, and can be taken
     /// back step by step.

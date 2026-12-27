@@ -49,7 +49,12 @@ drawings.
   same way, and a click opens the owner's drawing again.
 - Before you close a drawing that others have open, Gus Kit says who that is.
 - A member whose computer is off, or who has not started Gus Kit, is one dim
-  line. A computer that says nothing for 12 seconds counts as off.
+  line. A computer that says nothing for 12 seconds counts as off. In the first
+  seconds after Gus Kit starts, the line says "Looking for" and the name, for up
+  to about 6 seconds: a Gus Kit that started at the same moment lets nobody in
+  before it has looked up the names itself.
+- When the owner saves a drawing under another name, the tab, the window's title,
+  and the sidebar have that name on every side.
 - When a member's Gus Kit has another version of the session protocol, the line
   says which side needs the newer one.
 - **View → Sidebar** hides it and shows it again. `sidebar=off` in
@@ -65,8 +70,8 @@ that one.
 ### One connection for all of it
 
 Between two computers there is one connection, however many drawings are open on
-either side (`app/src/guskit/lines.rs`, `libs/libcollab/src/line.rs`). A thread for each member looks for the member every two seconds
-until there is one, and rests while there is. On it each side says what is open
+either side (`app/src/guskit/lines.rs`, `libs/libcollab/src/line.rs`). A thread for each member looks for the member every two seconds,
+and twice a second at first, until there is one, and rests while there is. On it each side says what is open
 there and which drawing its user looks at, at once when that changes and every
 two seconds otherwise (`Answer`). Each drawing of the one that the other has open
 is a session of its own, with its own host, order, and undo. Its frames follow an
@@ -175,7 +180,7 @@ first and then the strokes, and lacks the rest of them if the connection stops i
 Who joins begins where the host looks at that moment, at the host's zoom. From then on each person looks where they like
 ([The endless canvas](guskit-canvas.md)), and the size of one window means nothing to another.
 
-Both sides need the same version of the session protocol, which is 9
+Both sides need the same version of the session protocol, which is 10
 (`libs/libcollab/src/host.rs`). When one of them is older, the join is refused
 and the joining Gus Kit says which side needs the newer one.
 
@@ -187,8 +192,9 @@ listening on the port, the dialog says so.
 
 When a session ends, the status line says so, and the window's title no longer has the session's name. Each side
 asks its kernel to notice when the other one is gone without a word (SO_KEEPALIVE): after 30 seconds of silence,
-five questions 5 seconds apart. Between two virtual machines QEMU answers these itself, so there a session ends
-only when QEMU hears that the other side is gone. Each Gus Kit then keeps the drawing open, and who had joined has
+five questions 5 seconds apart. Between two virtual machines QEMU answers these itself, so who joined also asks
+the host's Gus Kit, after 5 seconds without a word: it shows the last pointer again, and the host answers each pointer.
+Without an answer for 15 seconds the session has ended. Each Gus Kit then keeps the drawing open, and who had joined has
 it as an unsaved one of their own. A copy of its last state is in the home folder's `Gus Kit Versions`
 ([Saving in Gus Kit](guskit-saving.md)). What somebody drew or wrote just before
 the end, which the host had not answered yet, stays in that person's drawing.
