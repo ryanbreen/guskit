@@ -181,10 +181,14 @@ fn a_large_drawing_that_packs_well_opens_again() {
     let mut sky = Drawing::of_picture(Canvas::new(4096, 4096).into()).unwrap();
     let picture = things(&sky).remove(0);
     let paper = sky.paper_to_bytes();
-    // Three of them, which `Drawing::from_bytes` takes from a session.
-    let bytes = [&[0, 0][..], &paper, &[3], &picture[1..], &picture[1..], &picture[1..]].concat();
-    (sky, _) = Drawing::from_bytes(scene::pack::LAYOUT, &bytes, None).unwrap();
+    // Three of them, which `Drawing::from_bytes` takes from a session if the bytes are as many as their memory asks for.
+    let mut bytes = [&[0, 0][..], &paper, &[3], &picture[1..], &picture[1..], &picture[1..]].concat();
+    assert!(Drawing::from_bytes(&bytes).is_none());
+    bytes.resize(bytes.len() + (1 << 18), 0);
+    sky = Drawing::from_bytes(&bytes).unwrap();
     assert_eq!((sky.count(), sky.pixels()), (3, 3 << 24));
+    let sent = sky.to_bytes();
+    assert!(sent.len() < bytes.len() && Drawing::from_bytes(&sent).is_some_and(|guest| guest.state() == sky.state()));
     let file = encode(&sky);
     println!("three flat pictures of 4096 by 4096: {} KiB", file.len() >> 10);
     assert!(parts(&file).iter().any(|part| part.0 == *b"ROOM") && file.len() < 2 << 20);
@@ -248,7 +252,7 @@ fn a_file_with_more_than_a_drawing_keeps_is_refused() {
     let paper = Drawing::default().paper_to_bytes();
     let file = |many: usize| file_of([(b"PAPR", MUST, &paper[..])].into_iter().chain(std::iter::repeat_n((b"THNG", MUST, &one[..]), many)).chain([(b"DONE", MUST, &(many as u32).to_be_bytes()[..])]));
     let host = decode(&file(10));
-    let (guest, _) = Drawing::from_bytes(scene::pack::LAYOUT, &host.to_bytes(), None).unwrap();
+    let guest = Drawing::from_bytes(&host.to_bytes()).unwrap();
     assert!((host.count(), guest.count()) == (10, 10) && guest.state() == host.state());
     assert!(matches!(files::decode(&file(11)), Err(Trouble::TooLarge)));
 }

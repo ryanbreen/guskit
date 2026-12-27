@@ -4,6 +4,9 @@
 //! same piece. So the eraser takes off what was drawn on it and shows the picture again. A fill goes over all the colors that
 //! change little by little from pixel to pixel there, as a sky does (`GENTLE`), and over the few stars in it, and ends where
 //! the color changes at once, where something is drawn, and where the picture goes over into the paper.
+//!
+//! A search over a background keeps two bits for each pixel that it looks at, and nothing for those of a piece in one color
+//! (`Part`), for a few bytes can say a background of any size.
 use super::*;
 
 /// How much the color of two pixels side by side can differ, of 255, in each of its parts, for a fill to go on from one to
@@ -15,17 +18,61 @@ const SIDE: usize = TILE as usize;
 /// What a pixel is: of the background as it was laid down, and of the region.
 const BACK: u8 = 1;
 const HERE: u8 = 2;
+/// The most pieces with a color for each pixel that a search goes over, 1 KiB for each.
+const MOST: usize = 1 << 17;
+#[cfg(test)]
+thread_local! { pub static PIECES: std::cell::Cell<usize> = const { std::cell::Cell::new(MOST) }; }
+/// The same. A test can ask for fewer.
+fn most() -> usize {
+    #[cfg(test)] { PIECES.get() }
+    #[cfg(not(test))] { MOST }
+}
 
-fn near(a: Color, b: Color) -> bool { a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= GENTLE) }
+/// Some pixels of a piece: a number for each row, with a bit for each pixel.
+type Bits = [u64; SIDE];
+fn bits(is: impl Fn(usize) -> bool) -> Bits { std::array::from_fn(|y| (0..SIDE).filter(|x| is(y * SIDE + x)).fold(0, |row, x| row | 1 << x)) }
+fn has(bits: &Bits, i: usize) -> bool { bits[i / SIDE] >> (i % SIDE) & 1 != 0 }
+/// A piece of a background in a search.
+enum Part {
+    /// The search does not go there.
+    Out,
+    /// All of it has one color, and is of the region or not.
+    One(Color, bool),
+    /// The pixels that the search goes to, and those of the region.
+    Each(Box<[Bits; 2]>),
+}
+impl Part {
+    fn of(open: Bits) -> Self { if open == [0; SIDE] { Self::Out } else { Self::Each(Box::new([open, [0; SIDE]])) } }
+    /// What a pixel of it is.
+    fn cell(&self, i: usize) -> u8 {
+        match self {
+            Self::Out | Self::One(_, false) => 0,
+            Self::One(_, true) => BACK | HERE,
+            Self::Each(of) => u8::from(has(&of[0], i)) * BACK | u8::from(has(&of[1], i)) * HERE,
+        }
+    }
+    /// Its pixels of the region.
+    fn here(&self) -> Bits { match self { Self::Out | Self::One(_, false) => [0; SIDE], Self::One(_, true) => [!0; SIDE], Self::Each(of) => of[1] } }
+}
+type Parts = BTreeMap<Point, Part>;
+/// Where a search goes on: in which piece, at which pixels, and from which color it comes to each.
+type Starts = BTreeMap<Point, Vec<(usize, Color)>>;
+
+/// Whether no part of two colors differs by more than `by`.
+fn near(a: Color, b: Color, by: u8) -> bool { a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= by) }
 /// The piece of the drawing with a pixel, and the number of the pixel there.
 fn split((x, y): Point) -> (Point, usize) { ((x.div_euclid(TILE), y.div_euclid(TILE)), (y.rem_euclid(TILE) * TILE + x.rem_euclid(TILE)) as usize) }
+fn place(at: Point, i: usize) -> Point { (at.0 * TILE + (i % SIDE) as i32, at.1 * TILE + (i / SIDE) as i32) }
+fn beside((x, y): Point) -> [Point; 4] { [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)] }
 fn color(canvas: &Canvas, i: usize) -> Color { canvas.color(i % SIDE, i / SIDE) }
 /// The pixels that are as the background has them.
-fn alike(back: &Canvas, paper: &Canvas) -> Vec<bool> { (0..SIDE * SIDE).map(|i| back.cell(i).0 == 0 && paper.cell(i).0 == 0 && color(back, i) == color(paper, i)).collect() }
+fn alike(back: &Canvas, paper: &Canvas) -> Bits { bits(|i| back.cell(i).0 == 0 && paper.cell(i).0 == 0 && color(back, i) == color(paper, i)) }
 
 impl Piece {
     /// A canvas with its pixels.
     fn canvas(&self, at: Point) -> Canvas { self.clone().each(at).clone() }
+    /// The one color of all of it, if it has one.
+    fn color(&self) -> Option<Color> { match self { Self::One(paint, _) if paint.is_plain() => Some(paint.color), _ => None } }
 }
 impl Scene {
     /// Lay the pieces of the paper that came later over those of a picture.
@@ -50,96 +97,156 @@ impl Scene {
         // Nothing is left of what was drawn there.
         if to.same_within(&from, 0..SIDE, 0..SIDE) { *piece = back.clone(); }
     }
-    /// Give the paper another paint. Where a background goes over into the old one, no edge of that can stay.
-    pub(super) fn repaint(&mut self, paint: Paint) {
-        let old = std::mem::replace(&mut self.base, paint);
-        for at in self.back.keys().copied().collect::<Vec<_>>() {
-            let area = Piece::area(at);
-            let back = self.back[&at].canvas(at);
-            let mut bare = Canvas::new(SIDE, SIDE);
-            bare.paint_rows((area.x, area.y), &all_rows(area), old, (0, 0));
-            let mut gone: Vec<bool> = (0..SIDE * SIDE).map(|i| back.cell(i).0 == 0 && near(color(&back, i), old.color)).collect();
-            // With the old paper's stars there.
-            let grid = Grid { area, cells: gone.clone() };
-            for (i, gone) in gone.iter_mut().enumerate() { *gone |= back.cell(i).0 == 0 && near(color(&back, i), color(&bare, i)) && grid.beside(i).any(|j| grid.cells[j]); }
-            if !gone.contains(&true) { continue; }
-            let shown = self.paper.get(&at).map(|piece| alike(&back, &piece.canvas(at)));
-            let wipe = |of: &mut Arc<Paper>, rows: &[Row]| {
-                let pieces = Paper::change(of);
-                let Some(piece) = pieces.get_mut(&at) else { return };
-                Arc::make_mut(piece).each(at).wipe((area.x, area.y), rows);
-                if piece.is_bare() { pieces.remove(&at); }
-            };
-            if let Some(shown) = shown { wipe(&mut self.paper, &rows_of(area, |i| gone[i] && shown[i])); }
-            wipe(&mut self.back, &rows_of(area, |i| gone[i]));
-        }
-    }
-    /// The colors of a piece of the background, and which of its pixels show it.
-    fn haze(&self, at: Point) -> Option<(Canvas, Vec<u8>)> {
-        let (back, paper) = (self.back.get(&at)?, self.paper.get(&at)?);
-        let area = Piece::area(at);
-        let canvas = back.canvas(at);
-        let same = if Arc::ptr_eq(back, paper) { alike(&canvas, &canvas) } else { alike(&canvas, &paper.canvas(at)) };
-        // The paper's own color goes with the paper.
-        let mut cells: Vec<u8> = (0..SIDE * SIDE).map(|i| if same[i] && !near(color(&canvas, i), self.base.color) { BACK } else { 0 }).collect();
-        for (_, (.., thing)) in self.each(area) { for (y, x) in thing.painted(area) { each_part(area, &[(y, x)], |part| cells[part].fill(0)); } }
-        Some((canvas, cells))
-    }
-    /// The rows of the region of a background round a place, if that shows one.
-    fn region(&self, at: Point) -> Option<Vec<Row>> {
-        let (first, i) = split(at);
-        let begin = self.haze(first)?;
-        if begin.1[i] == 0 { return None; }
-        let mut starts: BTreeMap<Point, Vec<(usize, Color)>> = BTreeMap::from([(first, vec![(i, color(&begin.0, i))])]);
-        let mut pieces = BTreeMap::from([(first, begin)]);
+    /// Go over a background from pixel to pixel, to those that `look` opens and whose color differs by no more than `by` from
+    /// the last one's. `None` if there are too many pieces to remember.
+    fn search(&self, mut starts: Starts, by: u8, look: impl Fn(Point) -> Part) -> Option<Parts> {
+        let (mut parts, mut kept) = (Parts::new(), 0);
         while let Some((here, mut stack)) = starts.pop_first() {
-            if !pieces.contains_key(&here) { let Some(piece) = self.haze(here) else { continue }; pieces.insert(here, piece); }
-            let Some((canvas, cells)) = pieces.get_mut(&here) else { continue };
+            let part = parts.entry(here).or_insert_with(|| { let part = look(here); kept += usize::from(matches!(part, Part::Each(_))); part });
+            if kept > most() { return None; }
+            let [open, seen] = match part {
+                Part::Out | Part::One(_, true) => continue,
+                Part::One(all, seen) => {
+                    if !stack.iter().any(|(_, from)| near(*all, *from, by)) { continue; }
+                    *seen = true;
+                    let all = *all;
+                    let mut side = |i: i32, j: i32, cell: fn(usize) -> usize| starts.entry((here.0 + i, here.1 + j)).or_default().extend((0..SIDE).map(|n| (cell(n), all)));
+                    side(-1, 0, |n| n * SIDE + SIDE - 1);
+                    side(1, 0, |n| n * SIDE);
+                    side(0, -1, |n| SIDE * (SIDE - 1) + n);
+                    side(0, 1, |n| n);
+                    continue;
+                }
+                Part::Each(of) => &mut **of,
+            };
+            stack.retain(|(i, _)| has(open, *i) && !has(seen, *i));
+            let (Some(back), false) = (self.back.get(&here), stack.is_empty()) else { continue };
+            let canvas = back.canvas(here);
             let mut to = |i: i32, j: i32, cell: usize, from: Color| starts.entry((here.0 + i, here.1 + j)).or_default().push((cell, from));
             while let Some((i, from)) = stack.pop() {
-                let now = color(canvas, i);
-                if cells[i] != BACK || !near(now, from) { continue; }
-                cells[i] |= HERE;
+                if !has(open, i) || has(seen, i) { continue; }
+                let now = color(&canvas, i);
+                if !near(now, from, by) { continue; }
                 let (x, y) = (i % SIDE, i / SIDE);
+                seen[y] |= 1 << x;
                 if x > 0 { stack.push((i - 1, now)); } else { to(-1, 0, i + SIDE - 1, now); }
                 if x + 1 < SIDE { stack.push((i + 1, now)); } else { to(1, 0, i + 1 - SIDE, now); }
                 if y > 0 { stack.push((i - SIDE, now)); } else { to(0, -1, i + SIDE * (SIDE - 1), now); }
                 if y + 1 < SIDE { stack.push((i + SIDE, now)); } else { to(0, 1, i - SIDE * (SIDE - 1), now); }
             }
         }
-        Self::take_stars(&mut pieces);
-        let mut lines: BTreeMap<i32, Vec<Row>> = BTreeMap::new();
-        for (at, (_, cells)) in &pieces { lines.entry(at.1).or_default().extend(rows_of(Piece::area(*at), |i| cells[i] & HERE != 0)); }
-        Some(lines.into_values().flat_map(shape::joined).collect())
+        Some(parts)
+    }
+
+    /// Give the paper another paint. Where a background goes over into the old one, no edge of that can stay: what looks like
+    /// the old paper there goes with it, from the bare paper on. The same color farther in is the picture's own.
+    pub(super) fn repaint(&mut self, paint: Paint) {
+        let old = std::mem::replace(&mut self.base, paint);
+        let look = |at: Point| {
+            let Some(back) = self.back.get(&at) else { return Part::Out };
+            if let Some(all) = back.color() { return if near(all, old.color, GENTLE) { Part::One(all, false) } else { Part::Out }; }
+            let canvas = back.canvas(at);
+            Part::of(bits(|i| canvas.cell(i).0 == 0 && near(color(&canvas, i), old.color, GENTLE)))
+        };
+        let bare = |at: Point| { let (at, i) = split(at); self.back.get(&at).is_none_or(|back| back.is_bare_at(i)) };
+        let mut starts = Starts::new();
+        for (at, back) in self.back.iter() {
+            let part = look(*at);
+            let edge = |i: usize| i < SIDE || i >= SIDE * (SIDE - 1) || i % SIDE == 0 || i % SIDE == SIDE - 1;
+            let rim: Vec<(usize, Color)> = (0..SIDE * SIDE).filter(|&i| match &part {
+                Part::Out => false,
+                Part::One(..) => edge(i) && beside(place(*at, i)).into_iter().any(bare),
+                Part::Each(of) => has(&of[0], i) && if edge(i) { beside(place(*at, i)).into_iter().any(bare) } else { [i - 1, i + 1, i - SIDE, i + SIDE].into_iter().any(|j| back.is_bare_at(j)) },
+            }).map(|i| (i, old.color)).collect();
+            if !rim.is_empty() { starts.insert(*at, rim); }
+        }
+        // One that is too large to look through stays as it is.
+        let Some(parts) = self.search(starts, u8::MAX, look) else { return };
+        for (at, part) in parts {
+            let mut gone = part.here();
+            if gone == [0; SIDE] { continue; }
+            let (area, back) = (Piece::area(at), self.back[&at].canvas(at));
+            if !old.is_plain() {
+                // With the old paper's stars there.
+                let mut bare = Canvas::new(SIDE, SIDE);
+                bare.paint_rows((area.x, area.y), &all_rows(area), old, (0, 0));
+                let round: Bits = std::array::from_fn(|y| gone[y] << 1 | gone[y] >> 1 | if y > 0 { gone[y - 1] } else { 0 } | gone.get(y + 1).unwrap_or(&0));
+                let stars = bits(|i| has(&round, i) && back.cell(i).0 == 0 && near(color(&back, i), color(&bare, i), GENTLE));
+                for (row, stars) in gone.iter_mut().zip(stars) { *row |= stars; }
+            }
+            let wipe = |of: &mut Arc<Paper>, gone: &dyn Fn(usize) -> bool| {
+                let pieces = Paper::change(of);
+                let Some(piece) = pieces.get_mut(&at) else { return };
+                Arc::make_mut(piece).each(at).wipe((area.x, area.y), &rows_of(area, gone));
+                if piece.is_bare() { pieces.remove(&at); }
+            };
+            let shown = self.paper.get(&at).map(|piece| (Arc::ptr_eq(piece, &self.back[&at]), piece.clone()));
+            wipe(&mut self.back, &|i| has(&gone, i));
+            match shown {
+                // Nobody drew there, so both stay the same piece.
+                Some((true, _)) => { let pieces = Paper::change(&mut self.paper); match self.back.get(&at) { Some(piece) => pieces.insert(at, piece.clone()), None => pieces.remove(&at) }; }
+                Some((false, piece)) => { let shown = alike(&back, &piece.canvas(at)); wipe(&mut self.paper, &|i| has(&gone, i) && has(&shown, i)); }
+                None => {}
+            }
+        }
+    }
+
+    /// What of a piece of the background shows, but for the paper's own color, which goes with the paper.
+    fn shown(&self, at: Point) -> Part {
+        let (Some(back), Some(paper)) = (self.back.get(&at), self.paper.get(&at)) else { return Part::Out };
+        let area = Piece::area(at);
+        let over: Vec<Row> = self.each(area).flat_map(|(_, (.., thing))| thing.painted(area)).collect();
+        let same = Arc::ptr_eq(back, paper);
+        if let (Some(all), true) = (back.color(), same || back.color() == paper.color()) {
+            if near(all, self.base.color, GENTLE) { return Part::Out; }
+            if over.is_empty() { return Part::One(all, false); }
+        }
+        let canvas = back.canvas(at);
+        let same = if same { alike(&canvas, &canvas) } else { alike(&canvas, &paper.canvas(at)) };
+        let mut free = [true; SIDE * SIDE];
+        each_part(area, &over, |part| free[part].fill(false));
+        Part::of(bits(|i| free[i] && has(&same, i) && !near(color(&canvas, i), self.base.color, GENTLE)))
+    }
+    /// The rows of the region of a background round a place, if that shows one: none if it is too large to look through.
+    fn region(&self, at: Point) -> Option<Vec<Row>> {
+        let (first, i) = split(at);
+        let from = color(&self.back.get(&first)?.canvas(first), i);
+        let Some(mut parts) = self.search(Starts::from([(first, vec![(i, from)])]), GENTLE, |at| self.shown(at)) else { return Some(Vec::new()) };
+        if parts.get(&first)?.cell(i) & HERE == 0 { return None; }
+        Self::take_stars(&mut parts);
+        // The pieces lie column by column, and all of their rows at once would be many times those of the whole.
+        let mut lines: BTreeMap<i32, Vec<(i32, &Part)>> = BTreeMap::new();
+        for ((i, j), part) in &parts { lines.entry(*j).or_default().push((*i, part)); }
+        let rows = |at: Point, part: &Part| match part { Part::Out | Part::One(_, false) => Vec::new(), Part::One(_, true) => all_rows(Piece::area(at)), Part::Each(of) => rows_of(Piece::area(at), |i| has(&of[1], i)) };
+        Some(lines.into_iter().flat_map(|(j, parts)| shape::joined(parts.into_iter().flat_map(|(i, part)| rows((i, j), part)).collect())).collect())
     }
     /// Add what is small and has the region all round it.
-    fn take_stars(pieces: &mut BTreeMap<Point, (Canvas, Vec<u8>)>) {
-        let is = |pieces: &BTreeMap<Point, (Canvas, Vec<u8>)>, p: Point| { let (at, i) = split(p); pieces.get(&at).map_or(0, |piece| piece.1[i]) };
-        let edges: Vec<Point> = pieces.iter().flat_map(|(at, (_, cells))| {
-            let area = Piece::area(*at);
-            (0..cells.len()).filter(|&i| cells[i] == BACK).map(move |i| (area.x + (i % SIDE) as i32, area.y + (i / SIDE) as i32))
-        }).filter(|&(x, y)| is(pieces, (x - 1, y)) & HERE != 0).collect();
+    fn take_stars(parts: &mut Parts) {
+        let is = |parts: &Parts, p: Point| { let (at, i) = split(p); parts.get(&at).map_or(0, |part| part.cell(i)) };
+        let edges: Vec<Point> = parts.iter().filter_map(|(at, part)| if let Part::Each(of) = part { Some((at, of)) } else { None })
+            .flat_map(|(at, of)| (0..SIDE * SIDE).filter(|&i| has(&of[0], i) && !has(&of[1], i)).map(|i| place(*at, i)))
+            .filter(|&(x, y)| is(parts, (x - 1, y)) & HERE != 0).collect();
         for edge in edges {
-            if is(pieces, edge) != BACK { continue; }
+            if is(parts, edge) != BACK { continue; }
             let (mut star, mut next) = (vec![edge], 0);
             let whole = loop {
-                let Some(&(x, y)) = star.get(next) else { break true };
+                let Some(&at) = star.get(next) else { break true };
                 next += 1;
-                let beside = [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)];
-                for p in beside { if is(pieces, p) == BACK && !star.contains(&p) { star.push(p); } }
-                if star.len() > STAR || beside.iter().any(|p| is(pieces, *p) == 0) { break false; }
+                for p in beside(at) { if is(parts, p) == BACK && !star.contains(&p) { star.push(p); } }
+                if star.len() > STAR || beside(at).into_iter().any(|p| is(parts, p) == 0) { break false; }
             };
             if !whole { continue; }
-            for p in star { let (at, i) = split(p); if let Some(piece) = pieces.get_mut(&at) { piece.1[i] |= HERE; } }
+            for p in star { let (at, i) = split(p); if let Some(Part::Each(of)) = parts.get_mut(&at) { of[1][i / SIDE] |= 1 << (i % SIDE); } }
         }
     }
 }
 impl Drawing {
-    /// Fill the part of a background that shows at a place. Returns whether one does.
+    /// Fill the part of a background that shows at a place. Returns whether one does. As on bare paper, what one thing goes
+    /// round is that thing's, and goes along with it.
     pub(super) fn pour_back(&mut self, at: Point, paint: Paint) -> bool {
         if self.scene.back.is_empty() { return false; }
         let Some(rows) = self.scene.region(at) else { return false };
-        self.pour_open(rows, paint);
+        if !self.pour_round(&rows, paint) { self.pour_open(rows, paint); }
         true
     }
 }

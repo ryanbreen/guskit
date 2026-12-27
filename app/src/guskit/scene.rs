@@ -27,7 +27,7 @@ use std::sync::{Arc, OnceLock};
 #[path = "written.rs"] pub mod written;
 #[path = "image.rs"] pub mod image;
 use image::Image;
-#[cfg(test)] #[allow(unused_imports)] pub use pour::LIMIT;
+#[cfg(test)] #[allow(unused_imports)] pub use {back::PIECES, pour::LIMIT};
 
 /// The most things of a drawing, and the most bytes that they take.
 const MOST: usize = 20_000;
@@ -1305,7 +1305,7 @@ impl Drawing {
         if parts.iter().map(|part| part.len()).sum::<usize>() + bytes.len() > wire::MAX_PUT { return; }
         Arc::make_mut(&mut parts).push(bytes.clone());
         if rest == Rest::More { self.scene.coming = Some((first, parts)); return; }
-        let Some((Self { scene: mut put, .. }, _)) = Self::from_bytes(pack::LAYOUT, &parts.concat(), None) else { return };
+        let Some(Self { scene: mut put, .. }) = Self::from_bytes(&parts.concat()) else { return };
         put.press(0, 0);
         // The numbers of its things are the same on every side, and far from those of what is drawn with a tool.
         let mut next = local.wrapping_mul(MOST as u32 + 1);

@@ -9,6 +9,7 @@
 //! | the pieces of the paper on which something else is | how many, and for each its place in 64ths, and runs of pixels, each as 8 times its length and its kind: 0 the paper's paint, 2 one color, 3 a material with its color and the anchor of its pattern, and 4 a color for each, or 5 for a piece that is all one paint, with that and its anchor |
 //! | the things, the lowest first | how many, and for each its form with its points, its letters, or its picture's size and pieces, its paints with how far it had moved when it got each, its box and how far it moved, and its marks |
 //! | the background, if there is one | the same as the pieces of the paper, and 6 for a piece that the paper has, too |
+//! | zeros, which a file has not | as many as the drawing's memory asks for (`room`), after a background of 0 pieces if there is none |
 //!
 //! A PNG of before had these beside its picture. Their corner is where the picture's first pixel lies on the drawing, and
 //! runs of kind 1 look as the picture shows them. The oldest have no paint for the paper, which was white (`FIRST`).
@@ -103,18 +104,25 @@ fn put_piece(piece: &Piece, b: &mut Vec<u8>) {
         Piece::Each(tile) => put_tile(tile, b),
     }
 }
+/// How many pixels with a color for each a drawing in so many bytes can have. A piece of 4,096 can be a few bytes, so without
+/// this a little of what comes from another computer would take all of the memory here. Whoever writes a drawing that needs more
+/// adds zeros.
+pub fn room(length: usize) -> i64 { length as i64 * 64 + (1 << 25) }
 /// Take pixels from what there is room for.
 fn spend(room: &mut i64, pixels: i64) -> Option<()> { *room -= pixels; (*room >= 0).then_some(()) }
 
 impl Drawing {
-    /// All of it.
+    /// All of it, as long as its memory asks for (`room`).
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut b = Vec::new();
         put_place((0, 0), &mut b);
         b.extend_from_slice(&self.paper_to_bytes());
         put_count(self.scene.count as u32, &mut b);
         for (_, _, thing) in self.scene.chunks.iter().flat_map(|chunk| &chunk.things) { thing.put(&mut b); }
-        if let Some(back) = self.back_to_bytes() { b.extend_from_slice(&back); }
+        let back = self.back_to_bytes();
+        if let Some(back) = &back { b.extend_from_slice(back); }
+        let missing = self.pixels() - room(b.len());
+        if missing > 0 { b.resize(b.len() + usize::from(back.is_none()) + missing as usize / 64 + 1, 0); }
         b
     }
     /// Whether the paper has a piece as the background has it.
@@ -179,20 +187,30 @@ impl Drawing {
             gus_image::sha256::sha256(&b)
         })
     }
-    /// The drawing that `to_bytes` gave, in that layout; `None` for bytes that are none. `shown` are the width, the
-    /// height, and the pixels of the picture that they went with in a PNG of before. Gives where that lies, too.
-    pub fn from_bytes(layout: u8, bytes: &[u8], shown: Option<(Point, &[u8])>) -> Option<(Self, Point)> {
+    /// The drawing that `to_bytes` gave; `None` for bytes that are none, or that ask for more memory than they may.
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let mut r = Reader::new(bytes);
+        r.point().ok()?;
+        let mut all = Gathered::new(room(bytes.len()));
+        all.scene.take_paper(LAYOUT, &mut r, None, &mut all.room)?;
+        all.scene.take_things(&mut r, None, &mut all.room)?;
+        if r.is_done() { return Some(all.drawing()); }
+        all.scene.back = Arc::new(take_pieces(&mut r, None, Some(&all.scene.paper), &mut all.room)?.into());
+        let mut zeros = usize::from(all.scene.back.is_empty());
+        while !r.is_done() { if r.u8().ok()? != 0 { return None; } zeros += 1; }
+        // Zeros that no memory asks for are no part of a drawing.
+        (zeros == 0 || room(bytes.len()) - all.room > room(bytes.len() - zeros)).then(|| all.drawing())
+    }
+    /// The drawing in a PNG of before, in that layout, and where the picture lies on it. `shown` are the width, the height, and the
+    /// pixels of that, if it shows any of the drawing.
+    pub fn of_before(layout: u8, bytes: &[u8], shown: Option<(Point, &[u8])>) -> Option<(Self, Point)> {
         let mut r = Reader::new(bytes);
         let corner = r.point().ok()?;
         let shown = match shown { Some(((w, h), rgb)) => Some(Shown { area: Area::new(corner.0, corner.1, w, h), rgb }).filter(|_| rgb.len() as i64 == 3 * i64::from(w) * i64::from(h)), None => None };
         let mut all = Gathered::new(i64::MAX);
         all.scene.take_paper(layout, &mut r, shown, &mut all.room)?;
         all.scene.take_things(&mut r, shown, &mut all.room)?;
-        if !r.is_done() {
-            all.scene.back = Arc::new(take_pieces(&mut r, None, Some(&all.scene.paper), &mut all.room)?.into());
-            if all.scene.back.is_empty() || !r.is_done() { return None; }
-        }
-        Some((all.drawing(), corner))
+        r.is_done().then(|| (all.drawing(), corner))
     }
     /// What a picture of before shows as the paper itself, white where nothing was.
     pub fn on_paper(picture: &Canvas) -> Self {

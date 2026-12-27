@@ -177,6 +177,10 @@ The host's last message of a drawing, `SyncEnd`, says that all of it is there. A
 2026 sends it after the picture and before the strokes of the session. Who joins such a host sees the picture
 first and then the strokes, and lacks the rest of them if the connection stops in between.
 
+A few bytes can say a very large drawing. So one of *n* bytes may have at most 64 *n* + 33,554,432 pixels that have a color for each,
+as in a file ([Memory](guskit-format.md#memory)), and a join with one that has more ends. Few drawings need more, and for those the
+host adds zeros at the end (`room` in `app/src/guskit/pack.rs`).
+
 Who joins begins where the host looks at that moment, at the host's zoom. From then on each person looks where they like
 ([The endless canvas](guskit-canvas.md)), and the size of one window means nothing to another.
 

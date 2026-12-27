@@ -8,7 +8,7 @@ extern crate alloc;
 use canvas::{shape::{Shape, Style}, textures::Paint, Canvas};
 use libcollab::wire::{self, Area, Change, DrawOp, Point};
 use ops::{pick, some_op, stroke, Dice};
-use scene::{pack::LAYOUT, tiles::{self, Patch, Step, Tiles}, Drawing};
+use scene::{tiles::{self, Patch, Step, Tiles}, Drawing};
 use std::{collections::BTreeMap, time::{Duration, Instant}};
 
 /// A stroke as a hand draws one: up to 80 points, a few pixels apart, with a pen, a brush, or a texture.
@@ -78,7 +78,7 @@ fn a_drawing_of_5000_strokes_costs_what_an_empty_one_does() {
     println!("to find a thing: {look:?}; to take one in hand: up to {worst:?}; a step of a drag: {step:?}, at most {slowest:?}");
     assert!(look < Duration::from_millis(1) && worst < Duration::from_millis(60) && step < Duration::from_millis(8));
     let start = Instant::now();
-    let opened = Drawing::from_bytes(LAYOUT, &bytes, None).unwrap().0;
+    let opened = Drawing::from_bytes(&bytes).unwrap();
     println!("to open it: {:?}", start.elapsed());
     assert!(opened.state() == drawing.state());
 }
@@ -564,7 +564,7 @@ fn looks_as_on_a_canvas() {
 /// The drawing that somebody gets who opens or joins: all of it, or the test stops.
 fn again(drawing: &Drawing) -> Drawing {
     let bytes = drawing.to_bytes();
-    let same = Drawing::from_bytes(LAYOUT, &bytes, None).expect("its own bytes").0;
+    let same = Drawing::from_bytes(&bytes).expect("its own bytes");
     let all = round(drawing);
     if i64::from(all.w) * i64::from(all.h) < 1 << 19 { assert_eq!(first_difference(&same.part(all), &drawing.part(all)), None); }
     assert_eq!(same.used(), drawing.used());
@@ -770,6 +770,62 @@ fn a_file_has_the_background_under_what_was_poured_on_it() {
     assert!(same.state() == drawing.state());
     same.act_alone(&ops::erase(200, &[(-20, 40), (230, 40)]));
     assert!(same.state() == state && first_difference(&seen(&same, (200, 300)), &before).is_none());
+}
+/// A drawing on a background with those things on it.
+fn on_background(ops: impl IntoIterator<Item = DrawOp>) -> Drawing {
+    let (mut picture, mut drawing) = (Drawing::default(), Drawing::default());
+    for op in ops { picture.act_alone(&op); }
+    drawing.act_alone(&DrawOp::Put { gesture: 1, part: 0, rest: wire::Rest::Paper, bytes: picture.to_bytes().into() });
+    drawing
+}
+/// What is poured inside a loop of the pen on a background goes along with the loop, as on bare paper, and leaves the
+/// background behind.
+#[test]
+fn a_fill_in_a_loop_on_a_background_goes_along() {
+    let (black, blue) = (Paint::plain([0; 3]), Paint::plain([0, 0, 200]));
+    let mut drawing = on_background((0..300).map(|i| stroke(3, Paint::plain([100 + i as u8 / 3, 90, 40]), &[(i, 0), (i, 399)])));
+    let before = seen(&drawing, (300, 400));
+    let ring: Vec<Point> = (0..=36).map(|i| { let a = i as f32 * std::f32::consts::TAU / 36.0; (100 + (40.0 * a.cos()) as i32, 100 + (40.0 * a.sin()) as i32) }).collect();
+    drawing.act_alone(&stroke(3, black, &ring));
+    drawing.act_alone(&ops::fill((100, 100), blue));
+    assert_eq!([(100, 100), (100, 130), (72, 100), (160, 100)].map(|(x, y)| color(&drawing, x, y)), [blue.color, blue.color, blue.color, before.color(160, 100)]);
+    let id = pick(&drawing, (140, 100), 2).unwrap();
+    let (at, by) = (drawing.thing(id).unwrap().place(), (90, 200));
+    drawing.act_alone(&ops::place(id, at.moved(by), by));
+    assert_eq!([(190, 300), (190, 330), (162, 300)].map(|(x, y)| color(&drawing, x, y)), [blue.color; 3]);
+    assert!(first_difference(&drawing.part(Area::new(0, 0, 300, 200)), &{ let mut part = Canvas::new(300, 200); part.copy(&before, (0, 0), &(0..300, 0..200)); part }).is_none());
+}
+/// A fill of a background in one color takes nothing for its pixels, however large that is, and one with more pieces than a
+/// search remembers leaves the drawing as it is.
+#[test]
+fn a_fill_of_a_large_background_takes_little_memory() {
+    let (green, blue) = (Paint::plain([20, 160, 60]), Paint::plain([0, 0, 200]));
+    scene::PIECES.set(0);
+    let mut large = on_background([ops::shape(3, 1, None, Some(green), &[(0, 0), (8191, 8191)])]);
+    let start = Instant::now();
+    large.act_alone(&ops::fill((4000, 4000), blue));
+    println!("a fill of a background of 67 million pixels: {:?}", start.elapsed());
+    assert_eq!([(0, 0), (8191, 8191), (4000, 4000), (8192, 5)].map(|(x, y)| color(&large, x, y)), [blue.color, blue.color, blue.color, [255; 3]]);
+    assert!(large.to_bytes().len() < 1 << 20);
+    let mut many = on_background((0..300).map(|i| stroke(3, Paint::plain([100 + i as u8 / 3, 90, 40]), &[(i, 0), (i, 299)])));
+    let state = many.state();
+    many.act_alone(&ops::fill((100, 100), blue));
+    assert!(many.state() == state);
+    scene::PIECES.set(1 << 17);
+    many.act_alone(&ops::fill((100, 100), blue));
+    assert_eq!(color(&many, 200, 200), blue.color);
+}
+/// A few bytes from another computer that say many pieces with a color for each pixel are no drawing.
+#[test]
+fn a_small_message_takes_no_large_memory() {
+    let bytes = |pieces: u32| {
+        let mut b = vec![0, 0, 0, 255, 255, 255, 0, 0];
+        wire::put_count(pieces, &mut b);
+        for i in 0..pieces as i32 { wire::put_int(i % 200, &mut b); wire::put_int(i / 200, &mut b); wire::put_count(4096 << 3 | 2, &mut b); b.extend_from_slice(&[9, 9, 9]); }
+        b
+    };
+    assert!(Drawing::from_bytes(&bytes(100)).is_some_and(|drawing| drawing.pixels() == 100 * 4096));
+    assert!(Drawing::from_bytes(&bytes(12_000)).is_none());
 }
 /// The used rectangle by looking at every pixel: what differs once the paper under all of it is another.
 fn used(drawing: &Drawing, area: Area) -> Option<Area> {

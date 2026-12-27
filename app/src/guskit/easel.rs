@@ -268,7 +268,7 @@ pub fn of(texture: u8, color: u32) -> Paint { let [_, r, g, b] = color.to_be_byt
 
 #[cfg(test)]
 mod tests {
-    use super::{*, super::{canvas::{shape::Style, Canvas}, scene::pack::LAYOUT, templates::TEMPLATES}};
+    use super::{*, super::{canvas::{shape::Style, Canvas}, templates::TEMPLATES}};
 
     /// Fill on the sky of a background takes all of it, with the stars in it, and leaves the land and what stands in the sky.
     /// The eraser shows the picture again, also for somebody who joins.
@@ -292,7 +292,7 @@ mod tests {
             let filled = drawing.part(area);
             for at in with { assert_eq!(color(&filled, *at), pink.color, "{name} at {at:?}"); }
             for at in without { assert_eq!(color(&filled, *at), color(&before, *at), "{name} at {at:?}"); }
-            let mut opened = Drawing::from_bytes(LAYOUT, &drawing.to_bytes(), None).expect("its own bytes").0;
+            let mut opened = Drawing::from_bytes(&drawing.to_bytes()).expect("its own bytes");
             assert!(opened.state() == drawing.state());
             for y in (0..=area.h + 40).step_by(40) {
                 let points = [(area.x - 20, area.y + y), (area.x + area.w + 20, area.y + y)];
@@ -300,6 +300,24 @@ mod tests {
             }
             assert!(drawing.part(area).same(&before) && opened.state() == drawing.state());
         }
+    }
+    /// Another paper takes along what goes over into the old one, and nothing farther in that only has its color: the middle of
+    /// the sun on Mars is as white as white paper.
+    #[test]
+    fn a_background_keeps_what_has_the_paper_s_color_farther_in() {
+        let faces = Faces::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../fonts"));
+        let area = Area::new(0, 0, 1000, 600);
+        let mut drawing = Drawing::default();
+        for op in TEMPLATES.iter().find(|t| t.name == "Mars").unwrap().ops(area, &faces) { drawing.act_alone(&op); }
+        let before = drawing.part(area);
+        let sun = drawing.part(Area::new(196, 118, 1, 1)).color(0, 0);
+        assert!(sun.iter().all(|c| *c > 247), "{sun:?}");
+        for color in [[255; 3], [20, 40, 220], sun, [0; 3]] {
+            drawing.act_alone(&DrawOp::Fill { gesture: 0, at: (-90_000, 7), paint: Paint::plain(color).into() });
+            assert!(drawing.base().color == color && drawing.part(area).same(&before), "{color:?}");
+        }
+        for op in collab::stroke(6, 50, Style::Outline, Paint::plain([0; 3]), &[(100, 118), (300, 118)]) { drawing.act_alone(&op); }
+        assert!(drawing.part(area).same(&before));
     }
     /// On a stage of any size a star has the pixels that it has on the paper, and none is painted beside what is drawn.
     #[test]

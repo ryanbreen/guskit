@@ -6,7 +6,7 @@
 //!
 //! What a file unpacks to and how many pixels it gives are limited by how long it is (`allowed`), so that a small file from
 //! a stranger takes no large memory. A drawing that needs more gets a part that only makes its file longer.
-use super::{super::scene::{pack::Gathered, Drawing}, tiny, Error, Look, Opened};
+use super::{super::scene::{pack::{self, Gathered}, Drawing}, tiny, Error, Look, Opened};
 use gus_image::{crc::crc32, deflate::zlib_compact, inflate::zlib_decompress_exact};
 
 /// The first byte is no letter, so that nothing takes the file for a text.
@@ -57,7 +57,7 @@ impl std::fmt::Display for Trouble {
 }
 
 /// How many bytes the parts of a file of that length may have unpacked, and how many pixels its drawing.
-fn allowed(length: usize) -> (i64, i64) { (length as i64 * 64 + (1 << 24), length as i64 * 64 + (1 << 25)) }
+fn allowed(length: usize) -> (i64, i64) { (length as i64 * 64 + (1 << 24), pack::room(length)) }
 
 pub fn is_ours(file: &[u8]) -> bool { file.starts_with(&MAGIC) }
 

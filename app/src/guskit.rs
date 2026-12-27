@@ -2597,7 +2597,7 @@ mod tests {
         let faces = Faces::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../fonts"));
         for size in [(300, 200), (1000, 600), (1148, 654), (2400, 1600)] { for template in &templates::TEMPLATES {
             let drawing = sheet::picture(template, size, &faces);
-            let (same, _) = Drawing::from_bytes(scene::pack::LAYOUT, &drawing.to_bytes(), None).unwrap_or_else(|| panic!("{} at {size:?}", template.name));
+            let same = Drawing::from_bytes(&drawing.to_bytes()).unwrap_or_else(|| panic!("{} at {size:?}", template.name));
             assert!(same.state() == drawing.state() && same.same(&drawing), "{} at {size:?}", template.name);
             let mut host = collab::Core::host("Father", drawing.clone());
             host.submit_stroke(pen(&[(5, 5), (9, 9)], [1, 2, 3]));

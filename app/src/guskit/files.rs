@@ -246,13 +246,13 @@ fn things(body: &[u8], width: u32, height: u32, still: &[u8]) -> Option<Opened> 
         FIRST => {
             let (head, bytes) = body.split_at_checked(5)?;
             if head[1..] != crc32(still).to_be_bytes() { return None; }
-            let (drawing, corner) = Drawing::from_bytes(FIRST, bytes, Some(shown))?;
+            let (drawing, corner) = Drawing::of_before(FIRST, bytes, Some(shown))?;
             Some(Opened { drawing, look: Some(middle(corner, width, height)) })
         }
         LAYOUT => {
             let (head, bytes) = body.split_at_checked(18)?;
             if word(&head[2..6])? != sum(still, width) { return None; }
-            let (drawing, _) = Drawing::from_bytes(LAYOUT, bytes, (head[1] == 0).then_some(shown))?;
+            let (drawing, _) = Drawing::of_before(LAYOUT, bytes, (head[1] == 0).then_some(shown))?;
             Some(Opened { drawing, look: Some(Look { at: (word(&head[6..10])? as i32, word(&head[10..14])? as i32), zoom: word(&head[14..18])? }) })
         }
         _ => None,

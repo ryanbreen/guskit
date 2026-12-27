@@ -280,11 +280,16 @@ impl Drawing {
         }
         let open: Vec<Row> = whose.rows(|i| whose.cells[i] == 0 && filled(whose.place(i)));
         if let Some(part) = extent(&open) {
-            match self.round(&open, part) {
-                Some((spot, cells)) => { self.pour_inside(spot, &cells, &open, Ink { paint, since: self.scene.chunks[spot.0].things[spot.1].2.shift }, false); }
-                None => if !self.pour_closed(&open, part, paint) { self.pour_paper(&open, &canvas, stage, seen, anchor, paint); },
-            }
+            if !self.pour_round(&open, paint) && !self.pour_closed(&open, part, paint) { self.pour_paper(&open, &canvas, stage, seen, anchor, paint); }
         }
+    }
+    /// Pour rows of the paper inside the smallest thing that goes round all of them, as a loop of the pen does or a letter.
+    /// Returns whether one does. For rows too large to go by each pixel that is left to `pour_closed`.
+    pub(super) fn pour_round(&mut self, rows: &[Row], paint: Paint) -> bool {
+        let Some(part) = extent(rows).filter(|part| pixels(*part) <= exact()) else { return false };
+        let Some((spot, cells)) = self.round(rows, part) else { return false };
+        self.pour_inside(spot, &cells, rows, Ink { paint, since: self.scene.chunks[spot.0].things[spot.1].2.shift }, false);
+        true
     }
     /// Fill a region that is too large to go by each pixel of it, as `pour` does with a smaller one. `specks` are the pixels
     /// that the grain of the pressed thing, `owner`, left bare there: these are its own, whatever shows through.

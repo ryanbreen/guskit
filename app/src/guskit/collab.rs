@@ -1,5 +1,5 @@
 //! Gus Kit's sequenced canvas and bounded session driver.
-use super::{canvas::{shape::{self, Style}, textures::{edge, Paint}, History, Point}, scene::{pack::LAYOUT, Drawing}};
+use super::{canvas::{shape::{self, Style}, textures::{edge, Paint}, History, Point}, scene::Drawing};
 use libcollab::{
     host::{Event, HostCore, Output, VERSION},
     peer::{PeerCore, Response},
@@ -158,7 +158,7 @@ impl Model {
     fn drawn(&self, log: &[Message], live: &Live, from: usize) -> Option<Drawing> {
         let (done, mut drawing) = match self.marks.iter().rev().find(|mark| mark.0 <= from) {
             Some((done, drawing)) => (*done, drawing.clone()),
-            None => (0, Drawing::from_bytes(LAYOUT, self.peer.base(), None)?.0),
+            None => (0, Drawing::from_bytes(self.peer.base())?),
         };
         let places = live.places();
         for &at in &places[places.partition_point(|&at| at < done)..] {
