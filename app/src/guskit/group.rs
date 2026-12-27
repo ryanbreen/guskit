@@ -587,6 +587,35 @@ pub(super) mod tests {
         assert!(alex.keeper.copy(alex.tabs.pages[3].id).is_some());
         std::fs::remove_dir_all(dir).unwrap();
     }
+    /// That work is in no file while its copy cannot be written, so Gus Kit stays open and says so, whether the user quits or
+    /// closes the last tab. The session goes on meanwhile.
+    #[test]
+    fn work_that_the_owner_did_not_answer_holds_the_end_until_it_is_written() {
+        let dir = std::env::temp_dir().join(format!("guskit-unanswered-end-{}", std::process::id()));
+        for last_tab in [false, true] {
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let folder = dir.join(versions::FOLDER);
+            std::fs::write(&folder, "in its place").unwrap();
+            let (mut alex, mut sam) = two();
+            click(&mut alex, "fish");
+            turns(&mut [&mut alex, &mut sam]);
+            while last_tab && alex.tabs.pages.len() > 1 { alex.close_page(0); }
+            alex.keeper = Keeper::new(folder.clone());
+            // Sam's computer says nothing any more.
+            alex.put(line((10, 300), (200, 300)));
+            let drawn = alex.whole().state();
+            let end = |alex: &mut App| if last_tab { alex.request_close(0) } else { alex.perform(unsaved::Pending::Quit) };
+            end(&mut alex);
+            assert!(!alex.quit && alex.is_visit(alex.tabs.front) && alex.status().contains("Quit again"), "{}", alex.status());
+            std::fs::remove_file(&folder).unwrap();
+            end(&mut alex);
+            assert!(alex.quit, "{}", alex.status());
+            let kept: Vec<_> = std::fs::read_dir(&folder).unwrap().map(|e| super::super::file_io::open_copy(e.unwrap().path()).unwrap()).collect();
+            assert!(kept.iter().any(|copy| matches!(copy, (super::super::file_io::Completion::Opened { image, .. }, true) if image.state() == drawn)), "{} copies", kept.len());
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
     /// Whoever gives up on a drawing that its owner still reads from a file is no guest of it afterwards.
     #[test]
     fn who_gives_up_is_not_let_in_later() {

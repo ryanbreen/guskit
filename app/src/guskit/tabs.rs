@@ -128,7 +128,7 @@ impl App {
     /// Whether a drawing is another's, and live. Nothing of it is this user's to save.
     pub fn is_visit(&self, i: usize) -> bool { self.session_at(i).is_some_and(|s| s.core.model.role == "peer" && s.core.model.state != "disconnected") }
     /// Whether its owner has not answered all that this user did there yet, so that it may never have come.
-    fn unanswered_at(&self, i: usize) -> bool { self.is_visit(i) && self.session_at(i).is_some_and(|s| s.core.model.waits()) }
+    pub fn unanswered_at(&self, i: usize) -> bool { self.is_visit(i) && self.session_at(i).is_some_and(|s| s.core.model.waits()) }
     /// Whether there is work of this user's to lose.
     pub fn unsaved_at(&self, i: usize) -> bool {
         let (.., file, clean) = self.has(i);
