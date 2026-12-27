@@ -1240,6 +1240,12 @@ impl Drawing {
         self.scene.paint(&mut canvas, (area.x, area.y), area, Far { far, least: 1 });
         canvas
     }
+    /// The same of the paper alone, with what was painted on that.
+    pub fn paper_from(&self, area: Area, far: u8) -> Canvas {
+        let mut canvas = Canvas::far_off(area.w.max(0) as usize, area.h.max(0) as usize, far);
+        self.scene.paint_things(&mut canvas, (area.x, area.y), area, Far { far, least: 1 }, Cover::new(area), std::iter::empty());
+        canvas
+    }
 
     /// Do an operation of this user's own, when there is no session. Returns whether it changed anything.
     pub fn act_alone(&mut self, op: &DrawOp) {

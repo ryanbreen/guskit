@@ -12,6 +12,9 @@ const ROUND: std::ops::Range<u16> = 14..40;
 /// or a sky has many colors, each of them rare.
 const COMMON: usize = 50;
 
+/// The paper under a part of the image, without the things that lie on it.
+pub type Paper<'a> = &'a dyn Fn(Clip) -> Canvas;
+
 #[derive(PartialEq)]
 pub struct Piece {
     pub material: u8,
@@ -36,7 +39,7 @@ thread_local! {
 }
 impl Piece {
     /// The piece at a point of the image, or beside it.
-    pub fn at(canvas: &Canvas, (x, y): Point) -> Option<Self> {
+    pub fn at(canvas: &Canvas, (x, y): Point, paper: Paper) -> Option<Self> {
         #[cfg(test)] FOUND.set(FOUND.get() + 1);
         let materials = canvas.materials()?;
         let (w, h) = canvas.dimensions();
@@ -86,7 +89,7 @@ impl Piece {
         };
         let parts = rows(&|i| cells[i].then_some((0, [0; 3], (0, 0)))).into_iter().flat_map(|(_, parts)| parts).collect();
         let others = rows(&|i| (cells[i] && materials[(top + i / aw) * w + left + i % aw] != material).then_some((0, [0; 3], (0, 0)))).into_iter().flat_map(|(_, parts)| parts).collect();
-        let round = surroundings(canvas, area, &cells);
+        let round = surroundings(canvas, area, &cells, paper);
         let under = rows(&|i| cells[i].then(|| round[i]));
         Some(Self { material, area, cells, counts, parts, others, under })
     }
@@ -139,8 +142,23 @@ fn enclose(cells: &mut [bool], w: usize, h: usize) {
     }
 }
 
-/// What lies round a piece, for each pixel of its area: the nearest of the colors common there.
-fn surroundings(canvas: &Canvas, area: Clip, cells: &[bool]) -> Vec<Kind> {
+/// Of many colors, each of them rare, those of the three quarters of all pixels that are the most like the one in the middle.
+/// So the sun beside a piece, and a star, do not spread into its place.
+fn usual(counts: BTreeMap<Kind, usize>, total: usize) -> BTreeMap<Kind, usize> {
+    let middle: [i32; 3] = core::array::from_fn(|c| {
+        let mut levels = [0usize; 256];
+        for ((_, color, _), n) in &counts { levels[usize::from(color[c])] += n; }
+        let mut before = 0;
+        levels.iter().position(|n| { before += n; before * 2 >= total }).unwrap_or(0) as i32
+    });
+    let mut all: Vec<(i32, Kind, usize)> = counts.into_iter().map(|(kind, n)| ((0..3).map(|c| (i32::from(kind.1[c]) - middle[c]).abs()).sum(), kind, n)).collect();
+    all.sort_unstable();
+    let mut before = 0;
+    all.into_iter().take_while(|(_, _, n)| { let takes = before * 4 < total * 3; before += n; takes }).map(|(_, kind, n)| (kind, n)).collect()
+}
+/// What shows in a piece's place, for each pixel of its area: the paper, if that is most of what lies round the piece, and
+/// otherwise the nearest of the colors common there.
+fn surroundings(canvas: &Canvas, area: Clip, cells: &[bool], paper: Paper) -> Vec<Kind> {
     let (cw, ch) = canvas.dimensions();
     let far = i32::from(ROUND.end);
     let (x0, y0) = ((area.x - far).max(0), (area.y - far).max(0));
@@ -177,6 +195,10 @@ fn surroundings(canvas: &Canvas, area: Clip, cells: &[bool]) -> Vec<Kind> {
         if new { away[n] = step; }
         new
     });
+    let below = paper(Clip::new(x0, y0, w as i32, h as i32));
+    let paper = |i: usize| -> Kind { let (material, anchor) = below.cell(i); (material, below.color(i % w, i / w), anchor) };
+    let ring: Vec<usize> = (0..w * h).filter(|&i| !all[i] && ROUND.contains(&away[i])).collect();
+    let is_paper = ring.iter().filter(|&&i| kind(i) == paper(i)).count() * 2 > ring.len();
     // The colors common in the ring, or in the one inside it where the image ends before.
     let common = |ring: std::ops::Range<u16>| {
         let mut counts: BTreeMap<Kind, usize> = BTreeMap::new();
@@ -188,7 +210,7 @@ fn surroundings(canvas: &Canvas, area: Clip, cells: &[bool]) -> Vec<Kind> {
         if let Some((k, n)) = last { *counts.entry(k).or_default() += n; }
         let total: usize = counts.values().sum();
         let many: usize = counts.values().filter(|n| **n * COMMON >= total).sum();
-        if many * 2 > total { counts.retain(|_, n| *n * COMMON >= total); }
+        if many * 2 > total { counts.retain(|_, n| *n * COMMON >= total); } else { counts = usual(counts, total); }
         counts
     };
     let mut colors = common(ROUND);
@@ -203,6 +225,9 @@ fn surroundings(canvas: &Canvas, area: Clip, cells: &[bool]) -> Vec<Kind> {
     let (dx, dy) = ((area.x - x0) as usize, (area.y - y0) as usize);
     (0..cells.len()).map(|i| {
         let (x, y) = (i % area.w as usize, i / area.w as usize);
-        found[(y + dy) * w + x + dx].unwrap_or(white)
+        let i = (y + dy) * w + x + dx;
+        // The piece itself can have been poured on the paper.
+        let own = is_paper.then(|| paper(i)).filter(|(material, ..)| *material == 0 || kind(i).0 != *material);
+        own.or(found[i]).unwrap_or(white)
     }).collect()
 }

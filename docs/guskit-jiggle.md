@@ -13,7 +13,10 @@ It is play. The drawing, its Undo, and what is saved stay as they are, and Pull 
 
 - A piece is all the pixels of one material that touch, and what lies enclosed in it, such as a slime monster's
   eyes, comes along. A press up to 6 pixels beside a piece takes hold of it too.
-- What shows in the place that a piece leaves is the nearest of the colors common round it, taken from beyond an outline.
+- What shows in the place that a piece leaves is the paper under it, with a background's sky or ground, where the paper is
+  most of what lies round the piece. Round a piece that lies on other things, or that was poured on the paper itself, it is
+  the nearest of the colors common there, taken from beyond an outline. Where all colors are rare, as in a sky, the
+  quarter that differs the most from the rest does not count, so the sun beside a piece does not spread into its place.
 - When the drawing changes under a piece that still wobbles, the piece goes on as it is there now, or stops when
   it is gone. What somebody draws away from the piece costs it nothing.
 - Up to eight pieces wobble at once.

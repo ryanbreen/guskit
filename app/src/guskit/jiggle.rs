@@ -8,7 +8,7 @@
 //! none, nothing here has a time at which it is due.
 //!
 //! All of it happens on a part of the drawing round the view (`Scope`), by the texels that the view shows it by.
-use super::{bend::Bend, canvas::{materials::{self, Bubble, LAVA}, Canvas}, cursors::overlap, lattice::{Field, Grid, Lattice, Stir, STEP}, libgfx, living::{Fills, Kind, Living}, piece::Piece, relief::Relief, screen::moving_parts, shapes, union, view::View, Clip, Color, Drawing, Point, Surface};
+use super::{bend::Bend, canvas::{materials::{self, Bubble, LAVA}, Canvas}, cursors::overlap, lattice::{Field, Grid, Lattice, Stir, STEP}, libgfx, living::{Fills, Kind, Living}, piece::{Paper, Piece}, relief::Relief, screen::moving_parts, shapes, union, view::View, Clip, Color, Drawing, Point, Surface};
 use libcollab::wire::Area;
 use std::time::{Duration, Instant};
 
@@ -45,8 +45,8 @@ struct Body {
     sprite: Option<Surface>,
 }
 impl Body {
-    fn new(canvas: &Canvas, at: Point, id: u32) -> Option<Self> {
-        let piece = Piece::at(canvas, at)?;
+    fn new(canvas: &Canvas, at: Point, id: u32, paper: Paper) -> Option<Self> {
+        let piece = Piece::at(canvas, at, paper)?;
         let (area, size) = (piece.area, piece.size() as f32);
         let mut lattice = Lattice::new(piece.material == LAVA, Grid::over(area, size), size, false, |r| piece.count(r) as f32);
         // Where the scope ends the piece goes on.
@@ -61,11 +61,11 @@ impl Body {
         self.piece.count(Clip::new(x as i32 - 1, y as i32 - 1, 3, 3)) > 0
     }
     /// Go on after the drawing changed: with the piece as it is there now, or not at all.
-    fn follow(&mut self, canvas: &Canvas) -> bool {
+    fn follow(&mut self, canvas: &Canvas, paper: Paper) -> bool {
         if self.canvas.is(canvas) { return true; }
         // Finding it takes long where it is large, and somebody may be drawing beside it.
         if self.piece.same_on(&self.canvas, canvas) { self.canvas = canvas.clone(); return true; }
-        let Some(mut new) = self.piece.left_on(canvas).and_then(|at| Self::new(canvas, at, self.id)) else { return false };
+        let Some(mut new) = self.piece.left_on(canvas).and_then(|at| Self::new(canvas, at, self.id, paper)) else { return false };
         if new.piece == self.piece { self.canvas = canvas.clone(); return true; }
         new.lattice.take_over(&mut self.lattice);
         new.stir = std::mem::take(&mut self.stir);
@@ -198,13 +198,14 @@ impl Jiggle {
         let (w, h) = scope.canvas.dimensions();
         let pulls: Vec<Pull> = pulls.into_iter().map(|pull| Pull { press: scope.on(pull.press), at: scope.on(pull.at), ..pull })
             .filter(|Pull { press: (x, y), .. }| *x >= 0 && *y >= 0 && (*x as usize) < w && (*y as usize) < h).collect();
-        self.follow(now, &scope.canvas, pulls.into_iter());
+        let paper = |r: Clip| drawing.paper_from(Area::new(r.x + scope.corner.0, r.y + scope.corner.1, r.w, r.h), scope.level);
+        self.follow(now, &scope.canvas, pulls.into_iter(), &paper);
         self.scope = Some(scope);
     }
     /// The same on a canvas.
-    fn follow(&mut self, now: Instant, canvas: &Canvas, pulls: impl Iterator<Item = Pull>) {
+    fn follow(&mut self, now: Instant, canvas: &Canvas, pulls: impl Iterator<Item = Pull>, paper: Paper) {
         let pulls: Vec<Pull> = pulls.collect();
-        self.bodies.retain_mut(|body| body.follow(canvas));
+        self.bodies.retain_mut(|body| body.follow(canvas, paper));
         let known = std::mem::take(&mut self.known);
         let same = |a: &Pull, b: &Pull| (a.owner, a.press) == (b.owner, b.press);
         for body in &mut self.bodies {
@@ -212,16 +213,16 @@ impl Jiggle {
             body.lattice.hands.retain(|hand| known.iter().any(|k| k.owner == hand.owner && pulls.iter().any(|p| same(k, p))));
         }
         for pull in &pulls {
-            if !known.iter().any(|k| same(k, pull)) { self.press(now, canvas, *pull); }
+            if !known.iter().any(|k| same(k, pull)) { self.press(now, canvas, *pull, paper); }
             for hand in self.bodies.iter_mut().flat_map(|body| &mut body.lattice.hands).filter(|hand| hand.owner == pull.owner) {
                 hand.to = [pull.at.0 as f32 - hand.holds[0], pull.at.1 as f32 - hand.holds[1]];
             }
         }
         self.known = pulls;
     }
-    fn press(&mut self, now: Instant, canvas: &Canvas, pull: Pull) {
+    fn press(&mut self, now: Instant, canvas: &Canvas, pull: Pull, paper: Paper) {
         let at = self.bodies.iter().position(|body| body.shows(pull.press)).or_else(|| {
-            let new = Body::new(canvas, pull.press, self.count)?;
+            let new = Body::new(canvas, pull.press, self.count, paper)?;
             self.count = self.count.wrapping_add(1);
             // The piece may be one that is pulled away from there.
             if let Some(i) = self.bodies.iter().position(|body| body.piece == new.piece) { return Some(i); }
@@ -425,10 +426,34 @@ mod tests {
         canvas.shape(&super::super::canvas::shape::Shape::new(4, super::super::canvas::shape::Style::Filled, 1, &[at, (at.0 + r, at.1)]), paint);
         canvas
     }
+    /// Paper on which there is nothing.
+    fn white(r: Clip) -> Canvas { Canvas::new(r.w as usize, r.h as usize) }
+    /// In the place of a piece beside the sun the sky shows as it is there. Where that is not known, since the piece was poured
+    /// on the paper itself, no white of the sun does.
+    #[test]
+    fn a_piece_beside_the_sun_leaves_the_sky() {
+        let (w, h) = (300usize, 200usize);
+        let far = |x: usize, y: usize| (x as f32 - 60.0).hypot(y as f32 - 80.0);
+        let sky = |x: usize, y: usize| -> [u8; 3] { let near = 1.0 - (far(x, y) / 90.0).min(1.0); [200.0 + near * 50.0, 150.0 + near * 100.0 - y as f32 / 9.0, 80.0 + near * 170.0 + x as f32 / 20.0].map(|v: f32| if far(x, y) < 14.0 { 255 } else { v as u8 }) };
+        let pixels: Vec<u8> = (0..w * h).flat_map(|i| sky(i % w, i / w)).collect();
+        let bare = Canvas::from_pixels(w, h, &pixels).unwrap();
+        let mut canvas = bare.clone();
+        canvas.shape(&super::super::canvas::shape::Shape::new(3, super::super::canvas::shape::Style::Filled, 1, &[(90, 50), (180, 130)]), SLIME);
+        let part = |of: &Canvas, r: Clip| { let mut part = Canvas::new(r.w as usize, r.h as usize); part.copy(of, (-r.x, -r.y), &(0..r.w, 0..r.h)); part };
+        for (paper, known) in [(&bare, true), (&canvas, false)] {
+            let piece = Piece::at(&canvas, (120, 90), &|r| part(paper, r)).unwrap();
+            let mut seen = 0;
+            for ((material, color, _), parts) in &piece.under { for r in parts { for (x, y) in (r.y..r.y + r.h).flat_map(|y| (r.x..r.x + r.w).map(move |x| (x as usize, y as usize))) {
+                seen += 1;
+                assert!(*material == 0 && if known { *color == sky(x, y) } else { color[2] < 170 }, "{color:?} at {x}, {y}, known {known}");
+            } } }
+            assert_eq!(seen, 91 * 81);
+        }
+    }
     /// Let everything go on by `ms`, and return the time then.
     fn go(jiggle: &mut Jiggle, canvas: &Canvas, now: Instant, ms: u64, pulls: &[Pull]) -> Instant {
         let now = now + Duration::from_millis(ms);
-        jiggle.follow(now, canvas, pulls.iter().copied());
+        jiggle.follow(now, canvas, pulls.iter().copied(), &white);
         jiggle.advance(now, canvas.dimensions());
         now
     }
@@ -507,7 +532,7 @@ mod tests {
     #[test]
     fn a_piece_at_rest_looks_as_drawn_and_a_bent_one_draws_no_pixel_twice() {
         let (w, h) = (400, 300);
-        let mut body = Body::new(&piece(SLIME, (w, h), (200, 150), 70), (200, 150), 0).unwrap();
+        let mut body = Body::new(&piece(SLIME, (w, h), (200, 150), 70), (200, 150), 0, &white).unwrap();
         let region = Clip::new(0, 0, w as i32, h as i32);
         let drawn = |body: &Body| {
             let mut drawn: Vec<Option<Point>> = vec![None; w * h];
