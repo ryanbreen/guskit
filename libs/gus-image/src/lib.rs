@@ -1,6 +1,5 @@
 //! What Gus Kit's files are made of: PNG and BMP, Deflate, CRC-32, and SHA-256. It needs no system.
 #![no_std]
-#[macro_use]
 extern crate alloc;
 
 pub mod bmp;

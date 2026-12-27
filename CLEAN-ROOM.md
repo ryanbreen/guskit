@@ -38,9 +38,12 @@ text or its history, wrote them from that list, our documents, and the tests:
   that the three make (`hsv_to_rgb`), whose rounding follows the formula in the picker's test,
   in `app/tests/guskit_paint.rs`;
 - the line one pixel wide, in `app/src/guskit/shape.rs` (`trace`): at each step, the pixel
-  nearest to the true line, by a division; and
+  nearest to the true line, by a division;
 - the circle one pixel wide, in the same file (`round`): at each column of an eighth of it, the
-  row nearest to the true circle, by a square root.
+  row nearest to the true circle, by a square root; and
+- the reading and the writing of BMP files, in `libs/gus-image/src/bmp.rs` (`decode_bmp` and
+  `encode_bmp_24`), from Microsoft's description of the format. A second reader,
+  `decode_bmp_24`, had no caller, and did not come back.
 
 The tests that were there still pass, and the saved pictures among them still match. The first
 new circle followed the edge of the filled disc, which put some pixels one farther out, so an
@@ -49,6 +52,12 @@ of the other. It was written once more, again without a look at the old text. Th
 then run beside the new one: every circle with a radius up to 4,096 pixels, and a few up to 20
 million, has the same pixels, and so does every line to a point at most 62 pixels away on each
 axis. A test holds two small circles to the pixels that they always had.
+
+The old BMP reader was run beside the new one too, over 924 good files and 4,000 damaged ones: each
+gives the same pixels, or the same error. Of the good ones, the reader opens those with 24 bits
+for each pixel and no compression, as before, and refuses the other depths.
+
+With that, no piece is left that waits to be written again.
 
 From February, these stay: a crate's name, the bones of its manifest, some braces, the byte
 that begins each message between the members of a session (0xBC), and the numbers of the first
