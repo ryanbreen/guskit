@@ -670,6 +670,58 @@ fn canvas_redraw_keeps_primitive_and_copy_bounds() {
     assert_canvas(&surface, &app, &part(&app.image));
 }
 
+/// The least and the greatest that each channel of this hue, saturation, and value may be, from what the three words mean:
+/// the value is the brightest channel, the saturation is the part of it that the darkest one lacks, and the hue is where
+/// the middle one lies between those two, all the way from one to the other in each 60 degrees. That gives each channel as
+/// an exact fraction. The brightest is whole, and the darkest is rounded down. The middle one is less than 1 from its
+/// fraction, on either side, as the program rounds twice on the way to it: first the part of 255 that it lacks, down, and
+/// then what is left of the value, down. At full value only the first of these rounds, so there it is rounded up.
+fn channels(hue: u16, saturation: u32, value: u32) -> [(u32, u32); 3] {
+    // In each sixth of the circle: which channel is brightest, which is in the middle, and which is darkest.
+    const ORDER: [[usize; 3]; 6] = [[0, 1, 2], [1, 0, 2], [1, 2, 0], [2, 1, 0], [2, 0, 1], [0, 2, 1]];
+    const WHOLE: u32 = 255 * 60;
+    let (sixth, past) = (hue as usize / 60, hue as u32 % 60);
+    // The middle one leaves the darkest in the first sixth, comes down to it in the second, and so on in turn.
+    let climbed = if sixth % 2 == 0 { past } else { 60 - past };
+    let darkest = value * (255 - saturation) * 60;
+    let middle = darkest + value * saturation * climbed;
+    let (down, up) = (middle / WHOLE, middle.div_ceil(WHOLE));
+    let mut all = [(value, value); 3];
+    all[ORDER[sixth][1]] = (if value == 255 { up } else { down }, up);
+    all[ORDER[sixth][2]] = (darkest / WHOLE, darkest / WHOLE);
+    all
+}
+
+fn has_color(color: [u8; 3], hue: u16, saturation: u32, value: u32) -> bool {
+    channels(hue, saturation, value).iter().zip(color).all(|(&(least, most), c)| (least..=most).contains(&(c as u32)))
+}
+
+/// Colors worked out by hand, which fix the rounding. Beside each is the exact fraction of a channel that isn't whole.
+#[test]
+fn picker_colors_are_rounded_as_in_the_table() {
+    for (hue, saturation, value, color) in [
+        (0, 255, 255, [255, 0, 0]),
+        (60, 255, 255, [255, 255, 0]),
+        (180, 255, 255, [0, 255, 255]),
+        (300, 255, 255, [255, 0, 255]),
+        (1, 255, 255, [255, 5, 0]), // 4.25
+        (30, 255, 255, [255, 128, 0]), // 127.5
+        (119, 255, 255, [5, 255, 0]), // 4.25
+        (200, 255, 255, [0, 170, 255]),
+        (359, 255, 255, [255, 0, 5]), // 4.25
+        (45, 0, 42, [42, 42, 42]),
+        (120, 128, 200, [99, 200, 99]), // 99.61
+        // Red lacks 125.87 of 255, so 125, and has 130 / 255 of the value: 101.96 of 200, and 128.98 of 253.
+        (241, 128, 200, [101, 99, 200]), // 101.28 and 99.61
+        (241, 128, 253, [128, 126, 253]), // 128.12 and 126.004
+        // It lacks 124.88, so 124, and has 131 / 255 of the value: 129.97.
+        (241, 127, 253, [129, 126, 253]), // 129.10 and 126.996
+    ] {
+        assert!(has_color(color, hue, saturation, value), "the table: {hue}, {saturation}, {value}");
+        assert_eq!(node::hsv_to_rgb(hue, saturation as u8, value as u8), color, "{hue}, {saturation}, {value}");
+    }
+}
+
 #[test]
 fn picker_pixels_and_reuse_cover_every_bar_and_square_pixel() {
     let mut app = App::new(Drawing::default());
@@ -692,18 +744,17 @@ fn picker_pixels_and_reuse_cover_every_bar_and_square_pixel() {
         let (w, h, side) = (bar.w as usize, bar.h as usize, sv.w as usize);
         for y in 0..h {
             for x in (0..w).filter(|x| bare(bar.x as usize + x, bar.y as usize + y)) {
-                assert_eq!(
-                    surface.pixels[(bar.y as usize + y) * surface.width + bar.x as usize + x],
-                    rgb((x * 360 / w) as u16, 255, 255)
-                );
+                let pixel = surface.pixels[(bar.y as usize + y) * surface.width + bar.x as usize + x];
+                let at = (x * 360 / w) as u16;
+                assert!(has_color([pixel.r, pixel.g, pixel.b], at, 255, 255), "the bar at ({x}, {y}), hue {at}: {pixel:?}");
             }
         }
         for y in 0..side {
             for x in (0..side).filter(|x| bare(sv.x as usize + x, sv.y as usize + y)) {
-                assert_eq!(
-                    surface.pixels[(sv.y as usize + y) * surface.width + sv.x as usize + x],
-                    rgb(hue, (x * 255 / side) as u32, ((side - 1 - y) * 255 / side) as u32)
-                );
+                let pixel = surface.pixels[(sv.y as usize + y) * surface.width + sv.x as usize + x];
+                let (saturation, value) = ((x * 255 / side) as u32, ((side - 1 - y) * 255 / side) as u32);
+                assert!(has_color([pixel.r, pixel.g, pixel.b], hue, saturation, value),
+                    "the square at ({x}, {y}), hue {hue}, saturation {saturation}, value {value}: {pixel:?}");
             }
         }
         let saved = surface.pixels.clone();
