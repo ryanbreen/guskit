@@ -57,3 +57,13 @@ opt-level = 3
 
 [profile.release.package.libbreenix]
 opt-level = 3
+
+# A frame of a large piece that is pulled bends tens of thousands of blocks of pixels, and sends thousands of copies.
+[profile.release.package.guskit]
+opt-level = 3
+
+[profile.release.package.libgfx]
+opt-level = 3
+
+[profile.release.package.bgl]
+opt-level = 3

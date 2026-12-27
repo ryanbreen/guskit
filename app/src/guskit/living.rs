@@ -34,7 +34,7 @@ const KEPT: usize = 20 << 20;
 const ROUGH: usize = 4 << 20;
 /// The blocks that a frame draws for a tile. Until a whole loop is there, a part of the canvas can show the picture of
 /// up to `LATE` moments ago, and the tile first gets the pictures of the larger steps, up to `AHEAD` moments early.
-const EACH: u32 = 12;
+const EACH: u32 = 9;
 const LATE: usize = 24;
 const AHEAD: u32 = 24;
 /// Whether so many pixels take at most half of the memory that the machine has left: what another program
