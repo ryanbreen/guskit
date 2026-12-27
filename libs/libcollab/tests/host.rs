@@ -1,4 +1,4 @@
-use libcollab::host::{Event, HostCore, Output, VERSION};
+use libcollab::host::{Event, HostCore, Output, NO_ROOM, VERSION};
 use libcollab::wire::{decode, encode, Area, Change, DrawOp, Id, Look, Message, Paint, Point, Presence, FAR, MAX_POINTS};
 
 const PLAIN: Paint = Paint { texture: 0, color: [1, 2, 3] };
@@ -158,6 +158,17 @@ fn admitted_operations_reach_all_peers_in_order() {
     assert!(out.contains(&Output::Event(Event::Apply(apply))));
 }
 
+#[test]
+fn what_has_no_room_is_in_no_log_and_the_next_one_goes_on() {
+    let mut h = small();
+    join(&mut h, 1);
+    h.take(1, &[encode(&op(1, 5)).unwrap(), encode(&op(2, 6)).unwrap()].concat());
+    let refused = h.next(1, |id, _| { assert_eq!(id, Id { peer: 1, local: 1 }); false }).unwrap();
+    assert_eq!(refused, [frame(1, Message::Refused { local: 1, reason: NO_ROOM.to_vec() })]);
+    assert!(h.log().is_empty() && h.next(1, |_, _| true).is_some() && h.next(1, |_, _| true).is_none());
+    assert_eq!(h.submit_if(fill(7), |_, _| false), [Output::Event(Event::Refused { local: 1, reason: NO_ROOM.to_vec() })]);
+    assert!(matches!(h.log(), [Message::Apply { peer: 1, local: 2, .. }]));
+}
 #[test]
 fn sequence_gap_or_repeat_closes_only_offender() {
     for local in [1, 3] {

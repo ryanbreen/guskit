@@ -252,6 +252,9 @@ struct App {
     /// The text that is being written, the fonts, and the one and the size chosen, by their places in
     /// the popover.
     text: Option<Text>, faces: Faces, font: usize, letters: usize,
+    /// The text that this user, a guest, placed last, until the host has it: the number of the drawing's tab, and of the
+    /// last operation.
+    sent: Option<(u32, u32, Text)>,
     /// The stroke between a press and its release: a path, or the two points of a line or a shape,
     /// whose second one Shift may keep away from `aim`, where the pointer is.
     stroke: Option<Vec<Point>>, aim: Point,
@@ -314,7 +317,7 @@ impl App {
         Self {
             layout, window, view: View::new(part_of(layout.view), layout.scale), screen: Screen::default(), travel: Travel::default(), pointed: (-1, -1), stage: None, damage: None,
             clean: drawing.state(), history: History::new(drawing), tool: 0, hue: 0, sat: 0, val: 0, widths: FIRST_WIDTHS, styles: Default::default(), texture: 0,
-            text: None, faces: Faces::default(), font: 0, letters: 3, stroke: None, aim: (0, 0), polygon: None,
+            text: None, sent: None, faces: Faces::default(), font: 0, letters: 3, stroke: None, aim: (0, 0), polygon: None,
             selected_color: None, recent: [[0, 0, 0], [255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0], [255, 0, 255], [0, 255, 255], [128, 128, 128]], quit: false,
             sheet: None, pictures: sheet::Pictures::default(), confirm: None, panel: Panel::new(&layout), file: None, known: None,
             message: String::new(), said: String::new(), picker: None, picking: Picking::default(), file_io: file_io::State::default(), asking: None, picked: false, seen: None, keeper: Keeper::default(), book: None, tabs: Tabs::default(), hidden: false, looked: None,
@@ -354,6 +357,11 @@ impl App {
     /// The drawing as the window shows it, but for what is in hand: with the text that is being written.
     fn picture(&mut self) -> Drawing {
         let paint = self.paint();
+        if let Some(mut pack) = self.select.pack.take() {
+            let shown = pack.on(self.whole());
+            self.select.pack = Some(pack);
+            return self.seen(&shown).into_owned();
+        }
         let Some(mut text) = self.text.take() else { return self.seen(self.canvas()).into_owned() };
         let mut drawing = self.canvas().clone();
         drawing.sign(self.me());
@@ -409,6 +417,7 @@ impl App {
         if let Some(sent) = self.select.hold.as_ref().and_then(|hold| hold.sent) {
             if self.session.as_ref().is_none_or(|s| !s.core.model.is_waiting(sent)) { self.select.hold = None; }
         }
+        self.select.pack.take_if(|pack| pack.sent.is_some_and(|sent| self.session.as_ref().is_none_or(|s| !s.core.model.is_waiting(sent))));
         let Some(id) = self.select.id else { return };
         // What is gone, hidden, or locked by now is not in anybody's hand.
         let paint = Some(self.seen(self.whole())).filter(|whole| whole.is_free(id)).and_then(|whole| whole.thing(id).map(|thing| thing.paint()));
@@ -440,6 +449,7 @@ impl App {
     /// Take what the hand made of the selected thing out of it, as what does that to the drawing: nothing, if the thing
     /// is as it was on `drawing`.
     fn take_change(&mut self, drawing: &Drawing) -> Vec<DrawOp> {
+        if let Some(pack) = self.select.pack.take_if(|pack| pack.sent.is_none()) { return pack.ops(); }
         let Some((id, change)) = self.select.changes().map(|(id, change)| (id, change.clone())) else { return Vec::new() };
         self.select.hold = None;
         let Some(thing) = drawing.thing(id) else { return Vec::new() };
@@ -449,14 +459,15 @@ impl App {
     /// The drawing takes what the hand made of the selected thing: one step of undo. In a session it stays in hand
     /// until the host has it, so that the thing does not jump back meanwhile.
     fn commit(&mut self) {
-        let hold = self.select.hold.clone();
+        let (hold, pack) = (self.select.hold.clone(), self.select.pack.clone().filter(|pack| pack.sent.is_none()));
         let ops = self.take_change(&self.whole().clone());
         if ops.is_empty() {
             if hold.as_ref().is_some_and(|hold| hold.sent.is_some()) { self.select.hold = hold; }
             return;
         }
-        self.put(ops);
+        if !self.put(ops) { return; }
         let sent = self.session.as_ref().and_then(|s| s.core.model.submitted.last().copied().filter(|&n| s.core.model.is_waiting(n)));
+        if let Some(mut pack) = pack { pack.sent = sent; self.select.pack = Some(pack).filter(|_| sent.is_some()); return; }
         self.select.hold = hold.zip(sent).map(|(hold, sent)| select::Hold { sent: Some(sent), ..hold });
     }
     /// Take the selected thing off the drawing.
@@ -477,6 +488,13 @@ impl App {
             self.bring_up();
             let taken = ready.then(|| self.select.take(&self.seen(self.whole()), self.select.id.and_then(|id| self.shown(id)), &self.view, there)).flatten();
             let Some((id, grip)) = taken else { return self.deselect() };
+            // Something in the group that is chosen in the panel is a handle for all of that.
+            if let Some(rows) = self.pack_of(id) {
+                self.deselect();
+                self.aim = at;
+                self.select.pack = Some(select::Pack::new(rows, id, at));
+                return libbui::pointer::want(libbui::pointer::Shape::Hand);
+            }
             if self.select.id != Some(id) { self.select_thing(id); }
             let Some(start) = self.shown(id).cloned() else { return };
             self.aim = at;
@@ -496,6 +514,7 @@ impl App {
     /// A key for the selected thing; returns whether it took it.
     fn select_key(&mut self, input: &libbui::KeyInput<'_>) -> bool {
         use libbui::Key;
+        if input.key == Key::Escape && self.select.pack.is_some() && self.select.put_back() { return true; }
         if self.selected().is_none() || input.primary() { return false; }
         let by = match input.key {
             // What the hand did goes back first, and then the thing is let go.
@@ -536,7 +555,7 @@ impl App {
     fn canvas(&self) -> &Drawing { self.session.as_ref().map_or_else(|| self.history.canvas(), |s| &s.core.model.canvas) }
     fn undo_depth(&self) -> usize { self.session.as_ref().map_or_else(||self.history.undo_depth(),|s|s.core.model.undo_depth()) }
     /// Undo takes back a polygon's corner before anything on the drawing.
-    fn can_undo(&self) -> bool { self.select.changes().is_some() || self.live().is_some() || self.polygon.is_some() || self.undo_depth() > 0 }
+    fn can_undo(&self) -> bool { self.select.has_changes() || self.live().is_some() || self.polygon.is_some() || self.undo_depth() > 0 }
     fn redo_depth(&self) -> usize { if self.session.is_some() {0} else {self.history.redo_depth()} }
     fn status(&self) -> &str {
         let holds = match self.message.as_str() { "" => false, saved if asking::is_saved(saved) => !self.dirty(), shelf::SAVED => self.whole().state() == self.pictures.own.saved, _ => true };
@@ -673,9 +692,10 @@ impl App {
     }
     /// A new drawing in a tab: bare paper, and what `ops` draw on it.
     fn begin(&mut self, ops: &[DrawOp]) {
-        // Who begins with a template made what is on it, as with a paste.
+        // Who begins with a template made what is on it, as with a paste: in a drawing of one's own, under the name for these,
+        // whatever this user is called in a session that is in front now.
         let mut drawing = Drawing::default();
-        drawing.sign(self.me());
+        drawing.sign(self.layers.own.clone().map(|name| scene::tree::Who { name, time: collab::seconds() }));
         for op in ops { drawing.act_alone(op); }
         self.begin_with(drawing);
     }
@@ -1215,9 +1235,9 @@ impl App {
         if self.stroke.as_ref().is_some_and(|points| self.stroke_of(points).is_shape()) { self.reach(self.aim); }
         let shift = self.picking.regular;
         if let Some(polygon) = &mut self.polygon { polygon.turn(shift); }
-        let hand = self.select.hold.clone();
+        let hand = self.select.hand();
         if self.select.drags() { self.select.go(self.aim, shift, &self.view); }
-        before.as_deref() != self.drawing() || hand != self.select.hold
+        before.as_deref() != self.drawing() || hand != self.select.hand()
     }
     /// What the tool draws with those points.
     fn ops(&self, points: &[Point]) -> Vec<DrawOp> {
@@ -1239,33 +1259,33 @@ impl App {
         self.commit();
     }
     fn place_polygon(&mut self) { let ops = self.take_polygon(); self.put(ops); }
-    /// Draw those on the drawing: one step of undo.
-    fn put(&mut self, ops: Vec<DrawOp>) {
-        if ops.is_empty() { return; }
+    /// Draw those on the drawing: one step of undo. Returns false if there is no room for all of it, and nothing of it is
+    /// drawn then.
+    fn put(&mut self, ops: Vec<DrawOp>) -> bool {
+        if ops.is_empty() { return true; }
         if !matches!(ops[0], DrawOp::Rows { .. }) { self.hear_put(); }
         self.own_again();
+        // What was said about the last thing holds no longer.
+        if self.message == layers::FULL { self.message.clear(); }
         let ops = self.with_layers(ops);
-        let refused = self.whole().refused();
         if let Some(session) = &mut self.session {
             session.core.clock(collab::seconds());
-            session.core.submit_stroke(ops);
-            if self.whole().refused() != refused { self.message = layers::FULL.into(); }
-            return;
+            let room = session.core.submit_stroke(ops);
+            if !room { self.message = layers::FULL.into(); }
+            return room;
         }
         let mut image = self.canvas().clone();
         image.sign(self.me());
         let gesture = image.next_alone().local;
         for op in &ops { image.act_alone(&op.clone().of(gesture)); }
-        if image.refused() != refused {
-            self.message = layers::FULL.into();
-            if image.state() == self.canvas().state() { return; }
-        }
+        if image.outgrows(self.canvas(), scene::BEGINS) { self.message = layers::FULL.into(); return false; }
         if let [DrawOp::Rows { .. }, ..] = &ops[..] { if image.state() != self.canvas().state() { self.history.push(image); } }
         // A thing can have moved without a trace, as white on white, and Undo takes that back too.
         else if let [DrawOp::Change { change, .. }] = &ops[..] {
             self.history.push(image);
             if matches!(change, Change::Look(_)) { self.remember_color(); }
         } else { self.drew(image); }
+        true
     }
     /// The polygon's last corner goes, and with the first one the polygon.
     fn take_back(&mut self) {
@@ -1273,23 +1293,36 @@ impl App {
         self.polygon = None;
         if self.message == CORNERS { self.message.clear(); }
     }
-    /// Take what is in hand out of it, each thing as what draws it: a stroke whose button is still down, a
-    /// polygon that is not closed, a change of a thing on `drawing`, and a text. Returns with them whether that is
-    /// all: a text of more bytes than a session takes stays in hand, and the status line says why.
-    fn let_go(&mut self, drawing: &Drawing) -> (Vec<Vec<DrawOp>>, bool) {
-        let mut hand = vec![self.take_stroke(), self.take_polygon(), self.take_change(drawing)];
-        let text = self.text.as_ref().map_or(Ok(Vec::new()), |text| text.ops(self.paint(), text::SENT));
-        match text {
-            Ok(ops) => { self.text = None; hand.push(ops); (hand, true) }
-            Err(why) => { self.message = why.into(); (hand, false) }
-        }
-    }
-    /// What is in hand becomes a part of the drawing. Returns false if a text cannot; what was asked for
-    /// must not go on without it.
+    /// What is in hand becomes a part of the drawing: a stroke whose button is still down, a polygon that is not closed, a
+    /// change of a thing, and a text. Returns false if not all of it can; what was asked for must not go on without it. A
+    /// text of more bytes than a session takes, or for which there is no room, stays in hand, and the status line says why.
     fn place_all(&mut self) -> bool {
-        let (hand, all) = self.let_go(&self.whole().clone());
-        for ops in hand { self.put(ops); }
+        let hand = [self.take_stroke(), self.take_polygon(), self.take_change(&self.whole().clone())];
+        let mut all = true;
+        for ops in hand { all &= self.put(ops); }
+        let Some(text) = self.text.take() else { return all };
+        let ops = match text.ops(self.paint(), text::SENT) { Ok(ops) => ops, Err(why) => { self.message = why.into(); self.text = Some(text); return false } };
+        if !self.put(ops) { self.text = Some(text); return false; }
+        // A guest's one comes back if somebody else took the last room.
+        let last = self.session.as_ref().and_then(|s| s.core.model.submitted.last().copied().filter(|&n| s.core.model.is_waiting(n)));
+        if let Some(last) = last { self.sent = Some((self.page().id, last, text)); }
         all
+    }
+    /// What the host of a session had no room for: the status line says so, and a text is in hand again. Returns whether
+    /// there was such a text.
+    fn take_refused(&mut self) -> bool {
+        let (page, idle) = (self.page().id, self.text.is_none() && !self.hand_is_down());
+        let Some(model) = self.session.as_mut().map(|s| &mut s.core.model) else { self.sent.take_if(|sent| sent.0 == page); return false };
+        if std::mem::take(&mut model.full) { self.message = layers::FULL.into(); }
+        let Some(last) = self.sent.as_ref().filter(|sent| sent.0 == page).map(|sent| sent.1) else { return false };
+        if model.is_waiting(last) { return false; }
+        if !model.lacks_room(last) { self.sent = None; return false; }
+        // Another text, or a stroke, that is under way ends first.
+        if !idle { return false; }
+        if self.tool != TEXT { self.choose(Choice::Tool(TEXT)); }
+        if self.tool != TEXT { return false; }
+        self.text = self.sent.take().map(|sent| sent.2);
+        true
     }
     /// The left button and the pointer over the drawing while the Polygon tool is chosen.
     fn corner_at(&mut self, input: &InputState, x: i32, y: i32) {
@@ -1423,7 +1456,7 @@ impl App {
         if !input.mouse_pressed || !self.takes_strokes() { return; }
         let Some(point) = self.point(x, y) else { return };
         // A fill is at its press alone, and done then.
-        if self.tool == FILL { let ops = self.ops(&[point]); return self.put(ops); }
+        if self.tool == FILL { let ops = self.ops(&[point]); self.put(ops); return; }
         if self.tool != ERASER { self.see_own(); }
         (self.stroke, self.aim) = (Some(vec![point]), point);
     }
@@ -1552,7 +1585,12 @@ fn handle(app: &mut App, menu: &mut MenuBar, delivered: &breengel::Delivered) ->
         Event::KeyPress { keycode, modifiers, .. } => app.hold(Held {
             shift: modifiers.shift || matches!(keycode, 42 | 54), primary: modifiers.ctrl || modifiers.logo || matches!(keycode, 29 | 97 | 125 | 126),
         }),
-        Event::KeyRelease { modifiers, .. } => app.hold(Held { shift: modifiers.shift, primary: modifiers.ctrl || modifiers.logo }),
+        Event::KeyRelease { modifiers, .. } => {
+            let turned = app.hold(Held { shift: modifiers.shift, primary: modifiers.ctrl || modifiers.logo });
+            // The window system keeps Command itself, so nobody says when it goes up. It ends with the key that it came with.
+            app.picking.held.primary = modifiers.ctrl;
+            turned
+        }
         _ => false,
     };
     if app.file_busy() {
@@ -1717,11 +1755,11 @@ fn handle(app: &mut App, menu: &mut MenuBar, delivered: &breengel::Delivered) ->
             else {
                 let (before, down) = (app.look(), app.panel.down);
                 let (text, corner) = (app.text.as_ref().map(Text::place), app.polygon.as_ref().map(Polygon::mark));
-                let hand = app.select.hold.clone();
+                let hand = app.select.hand();
                 app.pointer(&InputState { mouse_down: down, ..input }, x, y);
                 let drawn = app.stroke.is_some();
                 if drawn { app.reach(app.nearest_place((x, y))); }
-                let same = text == app.text.as_ref().map(Text::place) && corner == app.polygon.as_ref().map(Polygon::mark) && hand == app.select.hold;
+                let same = text == app.text.as_ref().map(Text::place) && corner == app.polygon.as_ref().map(Polygon::mark) && hand == app.select.hand();
                 if !drawn && same && before == app.look() { return Handled::NoChange; }
             }
         },
@@ -1733,7 +1771,7 @@ fn handle(app: &mut App, menu: &mut MenuBar, delivered: &breengel::Delivered) ->
         // A drag goes on outside the window until its release.
         Event::PointerLeave { .. } if app.panel.down => return Handled::NoChange,
         Event::PointerLeave { .. } | Event::PointerCancel => {
-            let (before, drawn) = (app.look(), app.stroke.is_some() || app.select.drags() || app.select.changes().is_some());
+            let (before, drawn) = (app.look(), app.stroke.is_some() || app.select.drags() || app.select.has_changes());
             app.panel.leave();
             app.jiggle.held = None;
             if let Some(text) = &mut app.text { text.release(); }
@@ -2040,6 +2078,7 @@ fn main() {
             ended = session_changed && session.core.model.state == "disconnected";
             if said.is_some_and(|said| said != session.core.model.status) { app.message.clear(); }
         }
+        session_changed |= app.take_refused();
         // The last state of a drawing that somebody else hosted.
         if ended { app.keep(); }
         if session_changed {
@@ -2455,6 +2494,60 @@ mod tests {
         app.request_quit();
         app.choose(Choice::Tool(1));
         assert!(app.text.is_some() && !app.quit && app.tool == TEXT);
+    }
+    /// A long text goes to a drawing in parts. With room for the first ones alone it stays in hand, and what was asked for
+    /// waits. A guest whose host has no room any more has it in hand again.
+    #[test]
+    fn a_text_has_room_for_all_of_it_or_stays_in_hand() {
+        let (mut app, _) = writing_app();
+        (app.font, app.letters) = (6, 7);
+        let mut text = Text::new((0, 0), 3000, &app.faces, app.font, app.letters).unwrap();
+        text.type_in(&"MW@g&".repeat(20), &app.faces);
+        let parts = text.ops(app.paint(), text::SENT).unwrap();
+        assert!(parts.len() > 2);
+        let mut start = Drawing::default();
+        start.act_alone(&figure(3, 1, Style::Filled, [200, 0, 0], &[(-900, -900), (4000, 4000)]));
+        let hide = |on| DrawOp::Rows { gesture: 1, rows: [libcollab::wire::Id { peer: libcollab::wire::BEFORE, local: 1 }].into(), row: libcollab::wire::Row::Hide(on) };
+        start.act_alone(&hide(true));
+        // Strokes that take 48 MiB, but for so much as the first part does.
+        let long = |points: usize| DrawOp::Stroke { gesture: 1, part: 0, tool: 0, look: collab::look(1, Style::Outline, canvas::textures::Paint::plain([0; 3])), points: (0..points as i32).map(|i| (i % 2, 5)).collect() };
+        let room = letters::sent(&parts[..1]) + 4000;
+        let left = (48 << 20) - room;
+        for _ in 0..left / 800_160 { start.act_alone(&long(100_000)); }
+        start.act_alone(&long(left % 800_160 / 8));
+        let after = |ops: &[DrawOp]| { let mut new = start.clone(); for op in ops { new.act_alone(op); } new };
+        assert!(!after(&parts[..1]).outgrows(&start, scene::BEGINS) && after(&parts).outgrows(&start, scene::BEGINS));
+
+        app.history = History::new(start.clone());
+        app.text = Some(text);
+        for action in [SAVE, QUIT, NEW] {
+            app.message.clear();
+            app.action(action);
+            assert!(app.text.is_some() && !app.quit && app.picker.is_none() && app.status() == layers::FULL && app.whole().state() == start.state(), "{action}: {}", app.status());
+        }
+        // A guest hears the same at once, and after somebody else was faster gets it back.
+        let mut host = collab::Core::host("Father", after(&[DrawOp::Change { thing: libcollab::wire::Id { peer: libcollab::wire::BEFORE, local: 3 }, change: Change::Remove }]));
+        host.connect(7);
+        app.session = Some(collab::session_fixture(collab::Core::join("Child")));
+        let sync = |app: &mut App, host: &mut collab::Core| for _ in 0..3 {
+            let core = &mut app.session.as_mut().unwrap().core;
+            carry(core, 1, host, 7);
+            carry(host, 7, core, 1);
+        };
+        sync(&mut app, &mut host);
+        let before = host.model.canvas.state();
+        let DrawOp::Stroke { points, .. } = long((800_160 + room / 2) / 8) else { unreachable!() };
+        assert!(host.submit_stroke(collab::stroke(0, 1, Style::Outline, canvas::textures::Paint::plain([0; 3]), &points)));
+        assert!(app.place_all() && app.text.is_none());
+        sync(&mut app, &mut host);
+        assert!(app.take_refused() && app.text.is_some() && app.status() == layers::FULL && app.tool == TEXT);
+        assert!(!app.place_all() && app.text.is_some());
+        host.submit(DrawOp::Undo);
+        sync(&mut app, &mut host);
+        assert!(host.model.canvas.state() == before && app.place_all() && app.status() != layers::FULL);
+        sync(&mut app, &mut host);
+        assert!(!app.take_refused() && app.text.is_none() && app.sent.is_none());
+        assert!(host.model.canvas.count() == app.canvas().count() && host.model.canvas.state() == app.canvas().state() && host.model.canvas.state() != before);
     }
     /// An app with the Polygon tool in a red pen five pixels wide, and three corners clicked, the pointer
     /// at a fourth place.

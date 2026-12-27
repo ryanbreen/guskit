@@ -88,6 +88,9 @@ pub enum Row {
     Name(Arc<[u8]>),
     /// They are gone. What is left of a group that goes lies where the group was.
     Remove,
+    /// They lie so far from where they were on the drawing, each group with all that is in it, and what they are painted with
+    /// goes along.
+    Move(Point),
 }
 /// Where rows go in the tree, by a row that is there: on top in that group, or just over or under that row, in its group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -233,7 +236,7 @@ impl DrawOp {
             // What the bytes say is looked at once all of them are there.
             Self::Put { gesture, bytes, .. } => *gesture != 0 && (1..=MAX_PART).contains(&bytes.len()),
             Self::Undo => true,
-            Self::Rows { gesture, rows, row } => *gesture != 0 && rows.len() <= MAX_ROWS && match row { Row::Group(name) | Row::Name(name) => name.len() <= MAX_NAME, _ => true },
+            Self::Rows { gesture, rows, row } => *gesture != 0 && rows.len() <= MAX_ROWS && match row { Row::Group(name) | Row::Name(name) => name.len() <= MAX_NAME, Row::Move(by) => near(&[*by]), _ => true },
             Self::Veil { gesture, names, .. } => *gesture != 0 && names.len() <= MAX_VEIL && names.iter().all(|name| name.len() <= MAX_NAME),
             // Nobody signs for somebody else, or in another time than the host's.
             Self::Sign { .. } => false,
@@ -437,6 +440,7 @@ fn put_drawop(v: &DrawOp, b: &mut Vec<u8>) {
                 Row::Lock(on) => b.extend_from_slice(&[6, u8::from(*on)]),
                 Row::Name(name) => { b.push(7); put_name(name, b); }
                 Row::Remove => b.push(8),
+                Row::Move(by) => { b.push(9); put_point(*by, b); }
             }
         }
         DrawOp::Veil { gesture, by, names } => {
@@ -689,6 +693,7 @@ fn get_drawop(r: &mut Reader<'_>) -> Result<DrawOp, DecodeError> {
             6 => Row::Lock(r.flag()?),
             7 => Row::Name(get_name(r)?.into()),
             8 => Row::Remove,
+            9 => Row::Move(r.point()?),
             tag => return Err(DecodeError::UnknownType(tag)),
         } },
         11 => {

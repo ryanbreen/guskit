@@ -86,8 +86,8 @@ impl Scene {
         for _ in 0..r.count().ok()? {
             self.last += 1;
             self.push(Id { peer: BEFORE, local: self.last }, Thing::take(r, shown, room)?);
-            // With something hidden there can be more than `MOST` (`Scene::fits`), but `Drawing::act` leaves none with this.
-            if self.count > 2 * MOST || self.weight > 2 * ROOM && self.count > 1 { *room = -1; return None; }
+            // With something hidden there can be more than `MOST` (`Scene::fits`), but not so much.
+            if self.is_over(ENDS * MOST, ENDS * ROOM) { *room = -1; return None; }
         }
         Some(())
     }

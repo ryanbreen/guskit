@@ -173,6 +173,7 @@ impl Scene {
             Change::Lay(place) => { self.lay_rows(rows, *place, hand.as_ref().map(|who| (who, id))); }
             Change::Group(text) => self.gather(id, rows, name(text), hand),
             Change::Remove => self.take_away(rows),
+            Change::Move(by) => self.carry(rows, *by, hand),
             Change::Hide(on) => self.say(rows, hand.as_ref(), |note| std::mem::replace(&mut note.hidden, *on) != *on),
             Change::Lock(on) => self.say(rows, hand.as_ref(), |note| std::mem::replace(&mut note.locked, *on) != *on),
             Change::Name(text) => { let new = name(text); self.say(&rows[..rows.len().min(1)], hand.as_ref(), |note| std::mem::replace(&mut note.name, new.clone()) != new); }
@@ -187,6 +188,23 @@ impl Scene {
             self.noted(spot, |old| *old = note);
         }
         self.refresh();
+    }
+    /// Move some rows on the drawing, each group with all that is in it, but for what is locked. If any of that would go too
+    /// far, nothing moves.
+    fn carry(&mut self, rows: &[Id], by: Point, hand: Option<Who>) {
+        let named: BTreeSet<Id> = rows.iter().copied().collect();
+        let mut inside: BTreeSet<Id> = BTreeSet::new();
+        let mut goes = Vec::new();
+        for (c, chunk) in self.chunks.iter().enumerate().rev() {
+            for (i, (id, _, thing)) in chunk.things.iter().enumerate().rev() {
+                if !named.contains(id) && !thing.note.group.is_some_and(|group| inside.contains(&group)) { continue; }
+                if thing.is_group() { inside.insert(*id); } else if !thing.note.fast { goes.push(((c, i), thing.moved(by))); }
+            }
+        }
+        let near = |(x, y): Point| x.abs().max(y.abs()) <= wire::FAR;
+        if by == (0, 0) || goes.iter().any(|(_, thing)| !fits(thing.to) || !near(thing.shift)) { return; }
+        self.hand = hand;
+        for (spot, thing) in goes { self.set(spot, thing); }
     }
     /// Where those of some rows are that are there.
     fn spots(&self, rows: &[Id]) -> Vec<Spot> {
