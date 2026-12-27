@@ -126,7 +126,7 @@ fn put_piece(piece: &Piece, b: &mut Vec<u8>) {
 /// adds zeros.
 pub fn room(length: usize) -> i64 { length as i64 * 64 + (1 << 25) }
 /// Take pixels from what there is room for.
-fn spend(room: &mut i64, pixels: i64) -> Option<()> { *room -= pixels; (*room >= 0).then_some(()) }
+pub(super) fn spend(room: &mut i64, pixels: i64) -> Option<()> { *room -= pixels; (*room >= 0).then_some(()) }
 
 impl Drawing {
     /// All of it, as long as its memory asks for (`room`).
@@ -224,15 +224,15 @@ impl Drawing {
         (zeros == 0 || room(bytes.len()) - all.room > room(bytes.len() - zeros)).then(|| all.drawing())
     }
     /// The drawing in a PNG of before, in that layout, and where the picture lies on it. `shown` are the width, the height, and the
-    /// pixels of that, if it shows any of the drawing.
-    pub fn of_before(layout: u8, bytes: &[u8], shown: Option<(Point, &[u8])>) -> Option<(Self, Point)> {
+    /// pixels of that, if it shows any of the drawing. `room` is how many pixels it can have, and below 0 once it has more.
+    pub fn of_before(layout: u8, bytes: &[u8], shown: Option<(Point, &[u8])>, room: &mut i64) -> Option<(Self, Point)> {
         let mut r = Reader::new(bytes);
         let corner = r.point().ok()?;
         let shown = match shown { Some(((w, h), rgb)) => Some(Shown { area: Area::new(corner.0, corner.1, w, h), rgb }).filter(|_| rgb.len() as i64 == 3 * i64::from(w) * i64::from(h)), None => None };
-        let mut all = Gathered::new(i64::MAX);
-        all.scene.take_paper(layout, &mut r, shown, &mut all.room)?;
-        all.scene.take_things(&mut r, shown, &mut all.room)?;
-        r.is_done().then(|| (all.drawing(), corner))
+        let mut scene = Scene::default();
+        scene.take_paper(layout, &mut r, shown, room)?;
+        scene.take_things(&mut r, shown, room)?;
+        r.is_done().then(|| (Self { scene, ..Self::default() }, corner))
     }
     /// What a picture of before shows as the paper itself, white where nothing was.
     pub fn on_paper(picture: &Canvas) -> Self {

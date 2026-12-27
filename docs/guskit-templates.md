@@ -82,7 +82,8 @@ On the picture Fill colors all that belongs together: it goes
 on from pixel to pixel as long as no part of their colors, red, green, or blue, differs by more than 8 of 255, and it takes
 stars of up to 24 pixels along. So one press colors the whole sky of Mars and leaves its sun, its moons, and the land, and one press on
 the light over the horizon of Saturn Night colors that and the faint band, and leaves Saturn, the brightest stars, and the hills. On
-the ground of Mars it leaves the ripples, the stones, and the craters. It ends where the picture goes over into the paper's color. What is
+the ground of Mars it leaves the ripples, the stones, and the craters. It ends where the picture goes over into the paper's color, and the same
+color farther in is no edge. What is
 poured inside a loop of the pen or a letter on the picture goes along when you move that, as on bare paper.
 
 ## In a session

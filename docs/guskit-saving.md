@@ -100,7 +100,7 @@ closing the tab or the window each leave the last state there. An empty canvas
 leaves nothing, but white slime or a white shape on it is a drawing. The copies are written on a thread of their own, and a
 copy that fails is reported once in the status line. When the drawing is closed by then, as with a full disk, Gus Kit keeps it in
 memory and tries again every 10 seconds. Quit writes all copies first. As long as one cannot be written, Gus Kit stays open and says why,
-and a second Quit ends it only if nothing was drawn since. The same holds when the last tab closes, and for what you drew on another
+and a second Quit ends it only once that has been on the screen, and if nothing was drawn since. The same holds when the last tab closes, and for what you drew on another
 member's drawing that its owner has not answered.
 
 A copy that you open and save is yours from then on: Gus Kit writes no more to it, and makes a new copy of the unsaved drawing.

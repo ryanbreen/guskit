@@ -386,6 +386,12 @@ fn a_damaged_or_foreign_chunk_leaves_the_picture() {
     // The chunk of one picture in another, as a program leaves it there that knows no better.
     let mixed = with(include_bytes!("fixtures/guskit_everything.png"), b"gkOB", &body);
     assert!(!decode(&mixed).moves() && seen(&mixed) == seen(include_bytes!("fixtures/guskit_everything.png")));
+    // A few bytes that say many pieces with a color for each pixel take no large memory.
+    let mut paper = [&body[..18], &[0, 0, 0, 255, 255, 255]].concat();
+    libcollab::wire::put_count(40_000, &mut paper);
+    for i in 0..40_000 { for n in [i % 200, i / 200] { libcollab::wire::put_int(n, &mut paper); } libcollab::wire::put_count(4096 << 3 | 2, &mut paper); paper.extend_from_slice(&[9, 9, 9]); }
+    paper.push(0);
+    assert!(files::decode(&with(png, b"gkOB", &paper)).is_err_and(|why| why.to_string() == Trouble::TooLarge.to_string()));
     // Whatever is in it, some drawing opens.
     for at in 18..body.len() { for flip in [1, 0x80, 0xff] {
         let mut body = body.clone();

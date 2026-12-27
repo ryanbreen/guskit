@@ -315,7 +315,7 @@ impl Drawing {
         for (spot, rows) in mine { self.pour_on(spot, &shape::joined(rows), paint); }
         self.pour_open(rest, paint);
     }
-    /// Fill rows that show the paper: the inside of the smallest shape that goes round all of them, or the paper itself.
+    /// Fill rows that show the paper: the inside of the smallest shape or loop that goes round all of them, or the paper itself.
     pub(super) fn pour_open(&mut self, rest: Vec<Row>, paint: Paint) {
         let Some(part) = extent(&rest) else { return };
         if self.pour_closed(&rest, part, paint) { return; }
@@ -326,11 +326,12 @@ impl Drawing {
         let under = nearer(&rest, &other, without(&things, &rest), NEAR);
         self.scene.paper(&all_of(rest, under), paint);
     }
-    /// Pour rows of the paper, in an area, inside the smallest shape that goes round all of them. Returns whether one does.
+    /// Pour rows of the paper, in an area, inside the smallest shape or loop of the pen, however large, that goes round all of
+    /// them. Returns whether one does.
     fn pour_closed(&mut self, rows: &[Row], part: Area, paint: Paint) -> bool {
-        let mut round: Vec<_> = self.scene.each_free(part).filter(|(_, (_, area, thing))| thing.is_closed() && area.shared(part) == part).map(|(spot, (_, area, thing))| (pixels(*area), spot, thing)).collect();
+        let mut round: Vec<_> = self.scene.each_free(part).filter(|(_, (_, area, _))| area.shared(part) == part).map(|(spot, (_, area, thing))| (pixels(*area), spot, thing)).collect();
         round.sort_by_key(|(size, spot, _)| (*size, std::cmp::Reverse(*spot)));
-        let round = round.into_iter().find(|(.., thing)| thing.path((0, 0)).is_some_and(|path| without(rows, &path.inside(&within(part))).is_empty()));
+        let round = round.into_iter().find(|(.., thing)| thing.round(&within(part)).is_some_and(|inside| without(rows, &inside).is_empty()));
         let Some((_, spot, thing)) = round else { return false };
         let new = thing.filled(paint, |area| self.over(spot, area), rows);
         self.scene.set(spot, new);
@@ -558,22 +559,47 @@ impl Thing {
         }
         new
     }
-    /// The same shape with paint on rows of the paper inside it. All of its inside gets it only if nothing else of that is
+    /// The rows in a window that lie inside it: those of a closed shape, with its line, or those that a loop of the pen keeps
+    /// from what is outside. `None` for what goes round nothing.
+    fn round(&self, window: &Within) -> Option<Vec<Row>> {
+        if self.is_closed() { return self.path((0, 0)).map(|path| path.inside(window)); }
+        // One pixel more, so that all of the outside is one.
+        let all = self.bounds().wider(1);
+        if !matches!(self.form, Form::Stroke(_)) || self.is_dot() || pixels(all) > SEARCHED { return None; }
+        let mut line = shape::joined([self.line, self.edge.map(|e| e.1)].into_iter().zip([LINE, EDGE]).filter_map(|(ink, slot)| Some(self.rows(Ink { paint: Paint::plain([0; 3]), ..ink? }, slot, &within(all)))).flatten().collect());
+        for mark in &self.marks {
+            if let What::Cut { points, width } = &mark.what { line = without(&line, &shape::joined(self.cut_by(mark.base, points, *width, &within(all)))); }
+        }
+        let open = without(&all_rows(all), &line);
+        let (mut outside, mut next) = (vec![false; open.len()], vec![0]);
+        outside[0] = true;
+        while let Some(i) = next.pop() {
+            let (y, x) = &open[i];
+            for y in [y - 1, y + 1] {
+                let from = open.partition_point(|(row, other)| (*row, other.end) <= (y, x.start));
+                for j in (from..open.len()).take_while(|&j| open[j].0 == y && open[j].1.start < x.end) { if !std::mem::replace(&mut outside[j], true) { next.push(j); } }
+            }
+        }
+        Some(cut(&open.into_iter().zip(outside).filter(|(_, outside)| !outside).map(|(row, _)| row).collect::<Vec<_>>(), window))
+    }
+    /// The same shape, or loop, with paint on rows of the paper inside it. All of its inside gets it only if nothing else of that is
     /// to be seen: a line across it closes a part off, and what is older than the shape shows through.
     fn filled(&self, paint: Paint, covered: impl Fn(Area) -> Vec<Row>, rows: &[Row]) -> Self {
         let ink = Ink { paint, since: self.shift };
         let bounds = self.bounds();
-        let (Some(path), Some(near)) = (self.path((0, 0)), extent(rows).map(|area| area.wider(NEAR).shared(bounds))) else { return self.clone() };
+        let Some(near) = extent(rows).map(|area| area.wider(NEAR).shared(bounds)) else { return self.clone() };
         let window = within(near);
         // With the specks that it leaves bare.
         let line = shape::joined([(EDGE, self.edge.map(|e| e.1)), (LINE, self.line)].into_iter().filter_map(|(slot, ink)| Some((slot, ink?)))
             .flat_map(|(slot, ink)| [ink.paint, Paint::plain([0; 3])].into_iter().flat_map(move |paint| self.rows(Ink { paint, ..ink }, slot, &within(near)))).collect());
-        let inside = without(&path.inside_of(if self.line.is_some() { self.width.into() } else { 1 }, &window), &line);
+        let closed = self.path((0, 0)).filter(|_| self.is_closed());
+        let inside = closed.map(|path| path.inside_of(if self.line.is_some() { self.width.into() } else { 1 }, &window)).or_else(|| self.round(&window)).unwrap_or_default();
+        let inside = without(&inside, &line);
         let hidden = both(&inside, &covered(near));
         let other = without(&without(&inside, &hidden), rows);
         let mut new = self.clone().renewed();
         let cut = self.marks.iter().any(|mark| matches!(mark.what, What::Cut { .. } | What::Pour { over: false, .. }));
-        if other.is_empty() && near == bounds && !cut && self.inside.is_none() { new.inside = Some(ink); return new; }
+        if self.is_closed() && other.is_empty() && near == bounds && !cut && self.inside.is_none() { new.inside = Some(ink); return new; }
         let all = all_of(rows.to_vec(), nearer(rows, &other, without(&hidden, rows), NEAR));
         // It goes on to the middle of the line round it, which stays as wide when the thing grows.
         let under = nearer(&all, &[], line, self.reach());

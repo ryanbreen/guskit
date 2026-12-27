@@ -268,7 +268,8 @@ struct App {
     /// What `file` held when this window last opened or saved it: Save over that asks nothing. A
     /// session that ends leaves the drawing and its file as they are, so this stays too.
     known: Option<file_io::Known>,
-    message: String, picker: Option<FilePicker>, picking: Picking,
+    /// What the status line has to say, and what it said on the screen last.
+    message: String, said: String, picker: Option<FilePicker>, picking: Picking,
     file_io: file_io::State,
     /// The question that work with a file ended in.
     asking: Option<Asking>,
@@ -316,7 +317,7 @@ impl App {
             text: None, faces: Faces::default(), font: 0, letters: 3, stroke: None, aim: (0, 0), polygon: None,
             selected_color: None, recent: [[0, 0, 0], [255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0], [255, 0, 255], [0, 255, 255], [128, 128, 128]], quit: false,
             sheet: None, pictures: sheet::Pictures::default(), confirm: None, panel: Panel::new(&layout), file: None, known: None,
-            message: String::new(), picker: None, picking: Picking::default(), file_io: file_io::State::default(), asking: None, picked: false, seen: None, keeper: Keeper::default(), book: None, tabs: Tabs::default(), hidden: false, looked: None,
+            message: String::new(), said: String::new(), picker: None, picking: Picking::default(), file_io: file_io::State::default(), asking: None, picked: false, seen: None, keeper: Keeper::default(), book: None, tabs: Tabs::default(), hidden: false, looked: None,
             palette: None, controls: None, living: Living::default(), progress: Progress::default(), jiggle: Jiggle::default(), slosh: slosh::Slosh::default(), sounds: Sounds::default(),
             select: Select::default(), hands: Vec::new(), session: None, joining: None, cursors: Cursors::default(), tree_stale: true, session_dialog: None, group: None, layers: Layers::default(),
         }
@@ -598,14 +599,15 @@ impl App {
     }
     /// Whether every drawing's last state is written, which the end of the program waits for: this user's own, and what the
     /// owner of another's has not answered, all of which its page gets once it closes (`leave_page`). While one cannot be
-    /// written, the window stays and says so, for that state is nowhere else. It ends without it only if nothing was drawn
-    /// since it said that.
+    /// written, the window stays and says so, for that state is nowhere else. It ends without it only if that was on the screen,
+    /// and nothing was drawn since.
     pub(crate) fn all_kept(&mut self) -> bool {
         for i in 0..self.tabs.pages.len() { if self.unanswered_at(i) { self.copy_at(i); } else { self.keep_at(i); } }
         let Err(keeper::Lost { why, known }) = self.keeper.finish() else { return true };
         let text = format!("Not everything here could be kept, so Gus Kit is still open. Quit again to lose it: {why}");
-        let told = known && self.message == text;
+        let told = known && self.message == text && self.said == text;
         self.message = text;
+        if !told { self.said.clear(); }
         told
     }
     fn request_quit(&mut self) {
@@ -1557,7 +1559,7 @@ fn handle(app: &mut App, menu: &mut MenuBar, delivered: &breengel::Delivered) ->
     }
     match delivered.event {
         Event::CloseRequested => app.request_quit(),
-        Event::KeyPress { ascii, keycode, modifiers, .. } => {
+        Event::KeyPress { ascii, keycode, modifiers, repeat, .. } => {
             app.picking.chord = None;
             if is_modifier(keycode) { return if turned { Handled::Redraw } else { Handled::NoChange }; }
             if let Some(dialog) = app.dialog_mut() {
@@ -1602,6 +1604,8 @@ fn handle(app: &mut App, menu: &mut MenuBar, delivered: &breengel::Delivered) ->
             else if let Some(action) = delivered.event.key_input().and_then(|input| menu.match_key(&input)) {
                 // A zoom by a key goes toward the pointer.
                 if app.look_about(action, app.pointed) { return if turned { Handled::Redraw } else { Handled::NoChange }; }
+                // Keys that are held say nothing a second time.
+                if repeat && matches!(action, QUIT | CLOSE) { return Handled::NoChange; }
                 app.command(action);
             }
             else if app.text.is_some() { return Handled::NoChange; }
@@ -1924,6 +1928,7 @@ fn main() {
         } else { false };
         // After the frame, which so waits for no sound.
         app.hear();
+        if redraw && !presentation_failed { app.said.clone_from(&app.message); }
         redraw = presentation_failed;
         app.damage = None;
         let mut pointer_motion = false;
@@ -4710,8 +4715,17 @@ mod tests {
         settled(&mut app, "waits here");
         app.request_quit();
         assert!(!app.quit && app.status().contains("Quit again") && app.status_kind() == StatusKind::Error, "{}", app.status());
+        // Another one that came before that was on the screen is no answer to it.
+        app.request_quit();
+        assert!(!app.quit);
         // What is drawn after that is nowhere either, and Gus Kit has not said so yet.
+        app.said.clone_from(&app.message);
         app.put(pen(&[(2, 5)], [0; 3]));
+        for _ in 0..2 {
+            app.request_quit();
+            app.answer(DialogEvent::Chose(libbui::widget::dialog::unsaved::DONT_SAVE));
+            assert!(!app.quit);
+        }
         for way in [NEW, CLOSE] {
             if way == NEW { app.request_quit(); } else { app.put(pen(&[(5, 2)], [0; 3])); app.action(CLOSE); }
             app.answer(DialogEvent::Chose(libbui::widget::dialog::unsaved::DONT_SAVE));

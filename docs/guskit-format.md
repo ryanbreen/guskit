@@ -153,5 +153,6 @@ time that the part has. A thing of which nobody knows who made it has no bit 0, 
 ## Pictures of before
 
 Before it had files of its own, Gus Kit saved PNGs, with the drawing beside the picture in a chunk `gkOB`. The oldest have only
-what moves, in one called `gkMT`. Every one of them still opens as the drawing that it is, and `guskit/files.rs` has their
-bytes. Gus Kit writes neither any more.
+what moves, in one called `gkMT`. Each still opens as the drawing that it is, and `guskit/files.rs` has their
+bytes. One of *n* bytes may have at most 64 *n* + 33,554,432 pixels with a color for each beside those of its picture, and one
+that has more is refused as too large. Gus Kit writes neither any more.

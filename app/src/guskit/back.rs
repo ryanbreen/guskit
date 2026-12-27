@@ -3,10 +3,11 @@
 //! The drawing keeps such a picture a second time (`Scene::back`), and as long as nobody drew on a piece of it both are the
 //! same piece. So the eraser takes off what was drawn on it and shows the picture again. A fill goes over all the colors that
 //! change little by little from pixel to pixel there, as a sky does (`GENTLE`), and over the few stars in it, and ends where
-//! the color changes at once, where something is drawn, and where the picture goes over into the paper.
+//! the color changes at once, where something is drawn, and where the picture goes over into the paper (`Scene::verge`).
 //!
 //! A search over a background keeps two bits for each pixel that it looks at, and nothing for those of a piece in one color
-//! (`Part`), for a few bytes can say a background of any size.
+//! (`Part`), for a few bytes can say a background of any size. Where it goes on takes as little: a side of such a piece is one
+//! number (`Starts`), and the pieces that it begins in come one at a time.
 use super::*;
 
 /// How much the color of two pixels side by side can differ, of 255, in each of its parts, for a fill to go on from one to
@@ -55,8 +56,18 @@ impl Part {
     fn here(&self) -> Bits { match self { Self::Out | Self::One(_, false) => [0; SIDE], Self::One(_, true) => [!0; SIDE], Self::Each(of) => of[1] } }
 }
 type Parts = BTreeMap<Point, Part>;
-/// Where a search goes on: in which piece, at which pixels, and from which color it comes to each.
-type Starts = BTreeMap<Point, Vec<(usize, Color)>>;
+/// Where a search goes on: in which piece, at which pixels, and from which color it comes to each. A number from `LEFT` on is
+/// all of a side.
+type Starts = Vec<(u16, Color)>;
+const LEFT: u16 = (SIDE * SIDE) as u16;
+const RIGHT: u16 = LEFT + 1;
+const TOP: u16 = LEFT + 2;
+const FOOT: u16 = LEFT + 3;
+/// The pixels that such a number stands for.
+fn cells(at: u16) -> impl Iterator<Item = usize> {
+    let (from, step, many) = match at { LEFT => (0, SIDE, SIDE), RIGHT => (SIDE - 1, SIDE, SIDE), TOP => (0, 1, SIDE), FOOT => (SIDE * (SIDE - 1), 1, SIDE), i => (usize::from(i), 1, 1) };
+    (0..many).map(move |n| from + n * step)
+}
 
 /// Whether no part of two colors differs by more than `by`.
 fn near(a: Color, b: Color, by: u8) -> bool { a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= by) }
@@ -99,9 +110,9 @@ impl Scene {
     }
     /// Go over a background from pixel to pixel, to those that `look` opens and whose color differs by no more than `by` from
     /// the last one's. `None` if there are too many pieces to remember.
-    fn search(&self, mut starts: Starts, by: u8, look: impl Fn(Point) -> Part) -> Option<Parts> {
-        let (mut parts, mut kept) = (Parts::new(), 0);
-        while let Some((here, mut stack)) = starts.pop_first() {
+    fn search(&self, mut from: impl Iterator<Item = (Point, Starts)>, by: u8, look: impl Fn(Point) -> Part) -> Option<Parts> {
+        let (mut parts, mut starts, mut kept) = (Parts::new(), BTreeMap::<Point, Starts>::new(), 0);
+        while let Some((here, stack)) = starts.pop_first().or_else(|| from.next()) {
             let part = parts.entry(here).or_insert_with(|| { let part = look(here); kept += usize::from(matches!(part, Part::Each(_))); part });
             if kept > most() { return None; }
             let [open, seen] = match part {
@@ -109,20 +120,15 @@ impl Scene {
                 Part::One(all, seen) => {
                     if !stack.iter().any(|(_, from)| near(*all, *from, by)) { continue; }
                     *seen = true;
-                    let all = *all;
-                    let mut side = |i: i32, j: i32, cell: fn(usize) -> usize| starts.entry((here.0 + i, here.1 + j)).or_default().extend((0..SIDE).map(|n| (cell(n), all)));
-                    side(-1, 0, |n| n * SIDE + SIDE - 1);
-                    side(1, 0, |n| n * SIDE);
-                    side(0, -1, |n| SIDE * (SIDE - 1) + n);
-                    side(0, 1, |n| n);
+                    for (at, side) in beside(here).into_iter().zip([RIGHT, LEFT, FOOT, TOP]) { starts.entry(at).or_default().push((side, *all)); }
                     continue;
                 }
                 Part::Each(of) => &mut **of,
             };
-            stack.retain(|(i, _)| has(open, *i) && !has(seen, *i));
+            let mut stack: Vec<(usize, Color)> = stack.into_iter().flat_map(|(at, from)| cells(at).map(move |i| (i, from))).filter(|(i, _)| has(open, *i) && !has(seen, *i)).collect();
             let (Some(back), false) = (self.back.get(&here), stack.is_empty()) else { continue };
             let canvas = back.canvas(here);
-            let mut to = |i: i32, j: i32, cell: usize, from: Color| starts.entry((here.0 + i, here.1 + j)).or_default().push((cell, from));
+            let mut to = |i: i32, j: i32, cell: usize, from: Color| starts.entry((here.0 + i, here.1 + j)).or_default().push((cell as u16, from));
             while let Some((i, from)) = stack.pop() {
                 if !has(open, i) || has(seen, i) { continue; }
                 let now = color(&canvas, i);
@@ -138,33 +144,44 @@ impl Scene {
         Some(parts)
     }
 
-    /// Give the paper another paint. Where a background goes over into the old one, no edge of that can stay: what looks like
-    /// the old paper there goes with it, from the bare paper on. The same color farther in is the picture's own.
-    pub(super) fn repaint(&mut self, paint: Paint) {
-        let old = std::mem::replace(&mut self.base, paint);
+    /// Where a background goes over into a paper of that color: what looks like it, from the bare paper on. The same color
+    /// farther in is the picture's own. `None` if that is too large to look through.
+    fn verge(&self, paper: Color) -> Option<Parts> {
         let look = |at: Point| {
             let Some(back) = self.back.get(&at) else { return Part::Out };
-            if let Some(all) = back.color() { return if near(all, old.color, GENTLE) { Part::One(all, false) } else { Part::Out }; }
+            if let Some(all) = back.color() { return if near(all, paper, GENTLE) { Part::One(all, false) } else { Part::Out }; }
             let canvas = back.canvas(at);
-            Part::of(bits(|i| canvas.cell(i).0 == 0 && near(color(&canvas, i), old.color, GENTLE)))
+            Part::of(bits(|i| canvas.cell(i).0 == 0 && near(color(&canvas, i), paper, GENTLE)))
         };
         let bare = |at: Point| { let (at, i) = split(at); self.back.get(&at).is_none_or(|back| back.is_bare_at(i)) };
-        let mut starts = Starts::new();
-        for (at, back) in self.back.iter() {
+        let rims = self.back.iter().filter_map(|(at, back)| {
             let part = look(*at);
             let edge = |i: usize| i < SIDE || i >= SIDE * (SIDE - 1) || i % SIDE == 0 || i % SIDE == SIDE - 1;
-            let rim: Vec<(usize, Color)> = (0..SIDE * SIDE).filter(|&i| match &part {
+            // One pixel of a piece in one color stands for all of it.
+            let most = if matches!(part, Part::One(..)) { 1 } else { SIDE * SIDE };
+            let rim: Starts = (0..SIDE * SIDE).filter(|&i| match &part {
                 Part::Out => false,
                 Part::One(..) => edge(i) && beside(place(*at, i)).into_iter().any(bare),
                 Part::Each(of) => has(&of[0], i) && if edge(i) { beside(place(*at, i)).into_iter().any(bare) } else { [i - 1, i + 1, i - SIDE, i + SIDE].into_iter().any(|j| back.is_bare_at(j)) },
-            }).map(|i| (i, old.color)).collect();
-            if !rim.is_empty() { starts.insert(*at, rim); }
-        }
+            }).take(most).map(|i| (i as u16, paper)).collect();
+            (!rim.is_empty()).then_some((*at, rim))
+        });
+        self.search(rims, u8::MAX, look)
+    }
+    /// Give the paper another paint. Where a background goes over into the old one, no edge of that can stay, so what looks
+    /// like the old paper there goes with it.
+    pub(super) fn repaint(&mut self, paint: Paint) {
+        let old = std::mem::replace(&mut self.base, paint);
         // One that is too large to look through stays as it is.
-        let Some(parts) = self.search(starts, u8::MAX, look) else { return };
+        let Some(parts) = self.verge(old.color) else { return };
         for (at, part) in parts {
             let mut gone = part.here();
             if gone == [0; SIDE] { continue; }
+            // All of a piece on which nobody drew.
+            if gone == [!0; SIDE] && self.paper.get(&at).is_some_and(|piece| Arc::ptr_eq(piece, &self.back[&at])) {
+                for of in [&mut self.paper, &mut self.back] { Paper::change(of).remove(&at); }
+                continue;
+            }
             let (area, back) = (Piece::area(at), self.back[&at].canvas(at));
             if !old.is_plain() {
                 // With the old paper's stars there.
@@ -191,27 +208,29 @@ impl Scene {
         }
     }
 
-    /// What of a piece of the background shows, but for the paper's own color, which goes with the paper.
-    fn shown(&self, at: Point) -> Part {
+    /// What of a piece of the background shows, but for what goes over into the paper there, `verge`, which goes with the paper.
+    fn shown(&self, at: Point, verge: &Bits) -> Part {
         let (Some(back), Some(paper)) = (self.back.get(&at), self.paper.get(&at)) else { return Part::Out };
         let area = Piece::area(at);
         let over: Vec<Row> = self.each(area).flat_map(|(_, (.., thing))| thing.painted(area)).collect();
         let same = Arc::ptr_eq(back, paper);
         if let (Some(all), true) = (back.color(), same || back.color() == paper.color()) {
-            if near(all, self.base.color, GENTLE) { return Part::Out; }
+            if *verge == [!0; SIDE] { return Part::Out; }
             if over.is_empty() { return Part::One(all, false); }
         }
         let canvas = back.canvas(at);
         let same = if same { alike(&canvas, &canvas) } else { alike(&canvas, &paper.canvas(at)) };
         let mut free = [true; SIDE * SIDE];
         each_part(area, &over, |part| free[part].fill(false));
-        Part::of(bits(|i| free[i] && has(&same, i) && !near(color(&canvas, i), self.base.color, GENTLE)))
+        Part::of(bits(|i| free[i] && has(&same, i) && !has(verge, i)))
     }
     /// The rows of the region of a background round a place, if that shows one: none if it is too large to look through.
     fn region(&self, at: Point) -> Option<Vec<Row>> {
         let (first, i) = split(at);
         let from = color(&self.back.get(&first)?.canvas(first), i);
-        let Some(mut parts) = self.search(Starts::from([(first, vec![(i, from)])]), GENTLE, |at| self.shown(at)) else { return Some(Vec::new()) };
+        let Some(verge) = self.verge(self.base.color) else { return Some(Vec::new()) };
+        let look = |at: Point| self.shown(at, &verge.get(&at).map_or([0; SIDE], Part::here));
+        let Some(mut parts) = self.search(std::iter::once((first, vec![(i as u16, from)])), GENTLE, look) else { return Some(Vec::new()) };
         if parts.get(&first)?.cell(i) & HERE == 0 { return None; }
         Self::take_stars(&mut parts);
         // The pieces lie column by column, and all of their rows at once would be many times those of the whole.

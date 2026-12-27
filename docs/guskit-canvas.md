@@ -67,7 +67,8 @@ Slime and lava as paper move, and only what shows of them is drawn.
 
 The search for an edge goes by pieces of 128 by 128 pixels. A piece with nothing in it is one step, and beyond the last thing
 drawn there is only paper, so where the view is makes no difference. A region of more than 8 million pixels goes on by its
-rows in place of its pixels.
+rows in place of its pixels. What is poured in a shape or a loop of the pen goes along with that at any size, and in a letter
+up to those 8 million pixels.
 
 ## The picture that is exported
 
