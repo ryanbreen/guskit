@@ -357,22 +357,20 @@ fn trace(a: Point, b: Point, mut put: impl FnMut(i64, i64)) {
     };
     for step in 0..=steps { put(ax + part(dx, step), ay + part(dy, step)); }
 }
-/// The outline of the disc that `Path::area` fills: of each of its rows, the pixels that the next row outward does not
-/// have, and the last one in any case.
+/// The pixels of a circle one pixel wide: at each column up to where it is as far across as down, the row nearest to it,
+/// and the same in the other seven parts of it. They are a part of what a file and a session mean by a circle: an
+/// eraser's stroke that took this one away has to take all of it on every copy.
 fn round(middle: Point, r: i64, mut put: impl FnMut(i64, i64)) {
     let (x, y) = (i64::from(middle.0), i64::from(middle.1));
-    // The last column of a row of the disc. The squares of the longest radius need more than 64 bits.
-    let last = |down: i64| {
-        let left = i128::from(r) * i128::from(r + 1) - i128::from(down).pow(2);
-        i64::try_from(left).map_or_else(|_| left.isqrt() as i64, floor_sqrt)
-    };
-    let mut outward = -1;
-    for down in (0..=r).rev() {
-        let end = last(down);
-        for across in end.min(outward + 1)..=end {
-            for (px, py) in [(x - across, y - down), (x + across, y - down), (x - across, y + down), (x + across, y + down)] { put(px, py); }
+    for across in 0..=r {
+        // Twice the root of what is left, rounded down, and then halved and rounded up. No row is as near as the next one: four
+        // times a whole number is no odd square. The squares of the longest radius need more than 64 bits.
+        let left = 4 * (i128::from(r) * i128::from(r) - i128::from(across) * i128::from(across));
+        let down = (i64::try_from(left).map_or_else(|_| left.isqrt() as i64, floor_sqrt) + 1) / 2;
+        if across > down { break; }
+        for (a, d) in [(across, down), (down, across)] {
+            for (px, py) in [(x - a, y - d), (x + a, y - d), (x - a, y + d), (x + a, y + d)] { put(px, py); }
         }
-        outward = end;
     }
 }
 /// The whole part of the distance between two points.

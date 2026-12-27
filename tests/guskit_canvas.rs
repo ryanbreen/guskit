@@ -5,7 +5,7 @@ mod canvas;
 use canvas::{shape::{self, Shape, Style}, textures::Paint, Canvas};
 const K: [u8; 3] = [1, 2, 3];
 const W: [u8; 3] = [255; 3];
-fn check(c: &Canvas, rows: [&str; 8]) {
+fn check<const N: usize>(c: &Canvas, rows: [&str; N]) {
     let expected: Vec<u8> = rows.iter().flat_map(|r| r.bytes()).flat_map(|p| if p == b'#' { K } else { W }).collect();
     assert_eq!(c.pixels(), expected);
 }
@@ -134,6 +134,19 @@ fn circle_is_an_outline_with_integer_radius() {
     let mut c = Canvas::new(8, 8);
     c.circle((3, 3), (5, 4), K);
     check(&c, ["........", "..###...", ".#...#..", ".#...#..", ".#...#..", "..###...", "........", "........"]);
+}
+/// Saved erasers and other copies of Gus Kit count on exactly these.
+#[test]
+fn a_thin_circle_has_the_pixels_that_older_drawings_have() {
+    let mut c = Canvas::new(3, 3);
+    c.circle((1, 1), (2, 1), K);
+    check(&c, [".#.", "#.#", ".#."]);
+    let mut c = Canvas::new(9, 9);
+    c.circle((4, 4), (8, 4), K);
+    check(&c, ["...###...", ".##...##.", ".#.....#.", "#.......#", "#.......#", "#.......#", ".#.....#.", ".##...##.", "...###..."]);
+    // An eraser that goes round it from corner to corner leaves two pixels at each slanted side.
+    c.erase(&[(2, 0), (6, 0), (8, 2), (8, 6), (6, 8), (2, 8), (0, 6), (0, 2), (2, 0)], 1);
+    check(&c, [".........", "..#...#..", ".#.....#.", ".........", ".........", ".........", ".#.....#.", "..#...#..", "........."]);
 }
 #[test]
 fn digest_covers_row_major_rgb_bytes() {

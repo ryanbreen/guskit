@@ -39,14 +39,16 @@ text or its history, wrote them from that list, our documents, and the tests:
   in `app/tests/guskit_paint.rs`;
 - the line one pixel wide, in `app/src/guskit/shape.rs` (`trace`): at each step, the pixel
   nearest to the true line, by a division; and
-- the circle one pixel wide, in the same file (`round`): the edge of the disc that the fill
-  makes, row by row, by a square root.
+- the circle one pixel wide, in the same file (`round`): at each column of an eighth of it, the
+  row nearest to the true circle, by a square root.
 
-The tests are the same as before, and the saved pictures among them still match. Side by side
-with the program from before, on one shared drawing, the lines are the same, pixel for pixel. A
-circle one pixel wide is not always: some of its pixels are one farther out, because it now
-follows the edge of the filled disc everywhere. Older drawings and older copies work with it
-as they did.
+The tests that were there still pass, and the saved pictures among them still match. The first
+new circle followed the edge of the filled disc, which put some pixels one farther out, so an
+eraser saved in an older drawing, or sent by an older copy, could take all of one circle and not
+of the other. It was written once more, again without a look at the old text. The old program was
+then run beside the new one: every circle with a radius up to 4,096 pixels, and a few up to 20
+million, has the same pixels, and so does every line to a point at most 62 pixels away on each
+axis. A test holds two small circles to the pixels that they always had.
 
 From February, these stay: a crate's name, the bones of its manifest, some braces, the byte
 that begins each message between the members of a session (0xBC), and the numbers of the first
