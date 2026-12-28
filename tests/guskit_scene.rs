@@ -476,6 +476,27 @@ fn a_fill_in_a_letter_leaves_no_specks_at_its_soft_edge() {
         check(&drawing, blue, "the letter");
     }
 }
+/// What is poured into the opening of a letter goes along with the text, also with one that is larger than a fill goes over pixel
+/// by pixel.
+#[test]
+fn a_fill_in_a_letter_of_a_large_text_goes_along() {
+    // Openings of 30 by 20 in a page of rings.
+    let (side, by) = (3000, (700, 250));
+    let levels: Vec<u8> = (0..side * side).map(|i| (i % side % 60, i / side % 60)).map(|(x, y)| if (5..45).contains(&x) && (10..40).contains(&y) && !((10..40).contains(&x) && (15..35).contains(&y)) { 15 } else { 0 }).collect();
+    let red = Paint::plain([200, 0, 0]);
+    let mut drawing = Drawing::default();
+    // Something older, which the text does not lie on there.
+    drawing.act_alone(&stroke(5, Paint::plain([0, 0, 200]), &[(2000, 2000), (2400, 2500)]));
+    drawing.act_alone(&DrawOp::Letters { gesture: 1, part: 0, paint: Paint::plain([0; 3]).into(), area: Area::new(0, 0, side, side), coverage: libcollab::coverage::pack(&levels).into() });
+    let letter = (60 * 20 + 25, 60 * 30 + 25);
+    drawing.act_alone(&ops::fill(letter, red));
+    let id = drawing.shows(letter, 0).expect("the fill is the letter's");
+    let at = drawing.thing(id).unwrap().place();
+    drawing.act_alone(&ops::place(id, at.moved(by), by));
+    let color = |(x, y): Point| drawing.part(Area::new(x, y, 1, 1)).color(0, 0);
+    assert_eq!([(letter.0 + by.0, letter.1 + by.1), (letter.0 + by.0 + 60, letter.1 + by.1)].map(color), [red.color, [255; 3]]);
+    assert!(drawing.part(Area::new(1100, 1700, 200, 200)).pixels().chunks_exact(3).all(|c| c != red.color));
+}
 /// From far off a line one pixel wide stays a line without a gap that shows clearly, wherever it runs, and a pattern is
 /// calm: its mean color.
 #[test]

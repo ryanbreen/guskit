@@ -7,9 +7,10 @@
 use super::super::{canvas::textures::NIGHT, easel::{of, plain, Easel, Spot}};
 
 /// The sky far from the horizon, and what it goes through down to there, each with how far down that is, of 1000.
-const SKY: [(i32, u32); 5] = [(0, 0x05060E), (350, 0x080D26), (650, 0x131E54), (850, 0x2C2C72), (1000, 0x553C80)];
-/// The light over the horizon: its middle, and how far it reaches across and up.
-const GLOW: (Spot, Spot) = ((500, 640), (1150, 640));
+const SKY: [(i32, u32); 5] = [(0, 0x05060E), (480, 0x080D26), (720, 0x131E54), (880, 0x2C2C72), (1000, 0x553C80)];
+/// The light over the horizon: its middle, and how far it reaches across and up: so far that all of the sky on the stage is of
+/// it, and one Fill takes it.
+const GLOW: (Spot, Spot) = ((500, 640), (1450, 800));
 /// The dark land below it, which reaches as far to the sides.
 const LAND: (Spot, Spot) = (GLOW.0, (GLOW.1.0, 300));
 /// The lines of hills on it, from the far one on: how far down each is, how high its hills are, and its color.
@@ -62,8 +63,7 @@ pub fn night(e: &mut Easel) {
     // The nearer to the horizon, the less of their light comes through.
     let ((middle, foot), (across, up)) = GLOW;
     let above = |at: Spot| at.1 < ridge(HILLS[0], at.0).min(ridge(HILLS[1], at.0));
-    // The faint band goes on a little above the light.
-    e.stars(((middle - across, foot - up - 65), (middle + across, foot)), |at| if above(at) { (90 + 166 * away(at, GLOW) / 1000).min(256) } else { 0 });
+    e.stars(((middle - across, foot - up), (middle + across, foot)), |at| if above(at) { (90 + 207 * away(at, GLOW) / 1000).min(256) } else { 0 });
     for (at, size, tint) in [((84, 84), 20, 0xDCE6FF), ((610, 42), 14, 0xFFF3DC), ((934, 400), 17, 0xD2E0FF), ((56, 330), 12, 0xFFE2C4), ((476, 452), 11, 0xE6ECFF), ((884, 48), 12, 0xFFF0E0)] { shining(e, at, size, tint); }
     shooting_star(e);
     saturn(e);
@@ -71,12 +71,13 @@ pub fn night(e: &mut Easel) {
     for line in HILLS { hills(e, line); }
     e.stars(((middle - across, HILLS[0].0 - 20), (middle + across, LAND.0.1 + LAND.1.1)), |at| {
         if above(at) { return 0; }
-        ((away((at.0, at.1.max(foot)), LAND) - 400) * 256 / 600).clamp(0, 256)
+        ((away((at.0, at.1.max(foot)), LAND) - 320) * 256 / 680).clamp(0, 256)
     });
     e.press();
 }
-/// What the land's color is so far from its middle, of 1000: at its end it is the sky's.
-fn faded(color: u32, away: i32) -> u32 { mix(color, SKY[0].1, (away - 400) * 1000 / 560) }
+/// What the land's color is so far from its middle, of 1000: at its end it is the sky's. It is that long before the light
+/// over it is, or a fill of the light would go on into the hills there, where the two differ little.
+fn faded(color: u32, away: i32) -> u32 { mix(color, SKY[0].1, (away - 320) * 1000 / 300) }
 /// How far down a line of hills is at a place across.
 fn ridge((y, high, _): (i32, i32, u32), x: i32) -> i32 {
     let on = (x + y * 7) as f32;
@@ -116,16 +117,17 @@ fn milky_way(e: &mut Easel, dice: &mut Dice) {
         let lane = (-(s - 0.12 - 0.16 * (y / 70.0).sin()).powi(2) * 60.0).exp() * (0.25 + smooth(b / 170.0, a / 90.0 + 9.0));
         (ends * ((-s * s * 5.0).exp() - 0.03) * (0.30 + 1.1 * clouds) * (1.0 - 0.8 * lane)).max(0.0)
     };
-    // Low rows of rectangles, each one step brighter or darker than the one beside it.
-    const HIGH: i32 = 5;
-    let step = |x: i32, y: i32| (light(x as f32 + 2.0, y as f32 + 2.5) * 27.0) as i32;
+    // Low rows of rectangles, each one step brighter or darker than the one beside it, and so small that no two differ by more
+    // than a fill goes over.
+    const HIGH: i32 = 2;
+    let step = |x: i32, y: i32| (light(x as f32 + 1.0, y as f32 + 1.0) * 27.0) as i32;
     e.stage();
     for y in (-60..600).step_by(HIGH as usize) {
         let mut x = -200;
         while x < 1000 {
             let (part, from) = (step(x, y), x);
-            while x < 1000 && x < from + 60 && step(x, y) == part { x += 4; }
-            if part > 0 { e.rect((from, y), (x, y + HIGH), plain(mix(sky(((from + x) / 2, y + 2)), 0x7A84C6, part * 13))); }
+            while x < 1000 && x < from + 60 && step(x, y) == part { x += 2; }
+            if part > 0 { e.rect((from, y), (x, y + HIGH), plain(mix(sky(((from + x) / 2, y + 1)), 0x7A84C6, part * 13))); }
         }
     }
     for _ in 0..1100 {
@@ -139,7 +141,9 @@ fn star(e: &mut Easel, at: Spot, width: i32, color: u32) { e.stage().line(&[at, 
 /// A bright star with four points that fade.
 fn shining(e: &mut Easel, at: Spot, size: i32, tint: u32) {
     let back = sky(at);
-    for (r, light) in [(size * 6 / 10, 45), (size * 4 / 10, 95), (size * 25 / 100, 190)] { e.stage().disc(at, r, plain(mix(back, tint, light))); }
+    // In steps that a fill goes over, so that it leaves the star alone.
+    e.at(at.0, at.1, 10);
+    for (r, light) in [(60, 30), (53, 60), (46, 90), (39, 120), (32, 150), (25, 180)] { e.disc((0, 0), size * r / 10, plain(mix(back, tint, light))); }
     e.at(at.0, at.1, 100);
     for (long, light) in [(size, 330), (size * 7 / 10, 620), (size * 4 / 10, 900)] {
         e.line(&[(-long, 0), (long, 0)], 1, plain(mix(back, tint, light))).line(&[(0, -long), (0, long)], 1, plain(mix(back, tint, light)));
@@ -298,7 +302,8 @@ mod tests {
         let was = drawing.part(saturn);
         drawing.act_alone(&DrawOp::Fill { gesture: 0, at: (-90_000, 7), paint: Paint::plain([240, 190, 210]).into() });
         assert!(drawing.base() == Paint::plain([240, 190, 210]) && drawing.part(saturn).same(&was));
-        assert_eq!(drawing.part(Area::new(100, 60, 1, 1)).color(0, 0), [240, 190, 210]);
+        // Beside the light, above it.
+        assert_eq!(drawing.part(Area::new(100, -230, 1, 1)).color(0, 0), [240, 190, 210]);
         // No star of the night stays in the sky beside it.
         let seen = drawing.part(all);
         let mut beside = 0;

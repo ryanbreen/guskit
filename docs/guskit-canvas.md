@@ -70,8 +70,8 @@ Slime, lava, and what people made as paper move, and only what shows of them is 
 
 The search for an edge goes by pieces of 128 by 128 pixels. A piece with nothing in it is one step, and beyond the last thing
 drawn there is only paper, so where the view is makes no difference. A region of more than 8 million pixels goes on by its
-rows in place of its pixels. What is poured in a shape or a loop of the pen goes along with that at any size, and in a letter
-up to those 8 million pixels.
+rows in place of its pixels. What is poured in a shape or a loop of the pen goes along with that at any size, and so does what is
+poured in a letter, however large its text is, as long as the opening of the letter itself has no more than those 8 million pixels.
 
 ## The picture that is exported
 
@@ -137,7 +137,7 @@ that the window scrolls over. Each pair is the median and the 99th percentile.
 | Memory of the program with nothing drawn, and with 5,000 strokes | 9.4 MB, 27 MB | 4.9 MB, 9.2 MB |
 | The same with 5,000 strokes spread over 100,000 pixels | | 7.2 MB |
 
-Lava shows a new picture 30 times a second at every one of those zooms, and 60 times while somebody pulls at it. A moving view shows one every 8 ms in the median, and over
+Lava shows a new picture 30 times a second at every one of those zooms, from the first second on, and 60 times while somebody pulls at it. A moving view shows one every 8 ms in the median, and over
 5,000 strokes at 25% one of a hundred frames comes later than the screen's 60 a second. The surfaces on the graphics card
 take 34 to 110 MB of the 192 MB that a program may have.
 

@@ -357,14 +357,17 @@ impl Drawing {
         for (_, (_, _, thing)) in self.scene.each(area).filter(|(s, _)| *s > spot) { thing.mark_on(&mut grid, &within(area)); }
         grid
     }
-    /// The smallest thing that goes round all of these rows by itself.
+    /// The smallest thing that goes round all of these rows by itself. Of a text that is too large to go by each pixel these are the
+    /// cells near the rows, for a letter ends there.
     fn round(&self, rows: &[Row], part: Area) -> Option<(Spot, Cells)> {
         let around = part.wider(1);
-        let mut found: Vec<_> = self.scene.each_free(part).filter(|(_, (_, area, thing))| area.shared(around) == around && !thing.is_dot() && pixels(*area) <= exact())
+        let near = [NEAR.max(part.w.max(part.h) / 2), NEAR, 1].map(|by| part.wider(by)).into_iter().find(|area| pixels(*area) <= exact());
+        let mut found: Vec<_> = self.scene.each_free(part).filter(|(_, (_, area, thing))| area.shared(around) == around && !thing.is_dot() && (pixels(*area) <= exact() || thing.is_letters() && near.is_some()))
             .map(|(spot, (_, area, thing))| (pixels(*area), spot, thing)).collect();
         found.sort_by_key(|(size, spot, _)| (*size, std::cmp::Reverse(*spot)));
         found.into_iter().find_map(|(_, spot, thing)| {
-            let cells = thing.cells(thing.bounds());
+            let bounds = thing.bounds();
+            let cells = thing.cells(if pixels(bounds) <= exact() { bounds } else { near?.shared(bounds) });
             let inside = enclosed(&cells);
             let mut all = true;
             cells.top.each(rows, |part| all &= inside[part].iter().all(|i| *i));
@@ -391,7 +394,8 @@ impl Drawing {
             let crosses = self.scene.each(grid.area).any(|(s, (_, _, thing))| s >= older && s < spot && thing.layers(&within(grid.area)).iter().any(|layer| layer.meets(&line)));
             // A pour takes nothing out of its group.
             let group = |spot: Spot| self.scene.chunks[spot.0].things[spot.1].2.note.group;
-            let goes = !crosses && group(spot) == group(older);
+            // Of a text that is seen in part nobody knows what the rest of it crosses.
+            let goes = !crosses && group(spot) == group(older) && grid.area == self.scene.chunks[spot.0].things[spot.1].2.bounds();
             if !goes && bare { return false; }
             if goes { self.scene.lower(spot, older); place = older; }
         }

@@ -97,7 +97,7 @@ impl Transport for Slow {
 #[test]
 fn lazy_sync_keeps_live_operations_ordered_and_publishes_peer_identity() {
     // Every pixel in a color of its own, as in a photo.
-    let mut base=Drawing::on_paper(&Canvas::from_pixels(800,424,&(0..800*424*3).map(|i|(i*i/7) as u8).collect::<Vec<_>>()).unwrap());
+    let mut base=Drawing::on_paper(&Canvas::from_pixels(800,424,&(0..800*424*3u64).map(|i|(i*i/7) as u8).collect::<Vec<_>>()).unwrap());
     base.act_alone(&line(0,1,Paint::plain([18,29,40]),&[(2,2),(7,4)]));
     let mut host=Core::host("Host", base);
     host.submit(pencil(0,[1,2,3]));

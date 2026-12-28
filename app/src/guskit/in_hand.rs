@@ -174,6 +174,7 @@ mod tests {
     /// none. Then the paper is flat, and nothing is due any more.
     #[test]
     fn each_letter_lies_in_a_dent_of_its_own_until_the_paper_has_come_up() {
+        super::super::hold::NO_CARD.set(true);
         let (mut app, mut pointer) = writing_app();
         let v = app.layout.view;
         pointer.click(&mut app, (v.x + 100, v.y + 100));

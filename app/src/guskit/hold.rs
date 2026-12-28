@@ -612,8 +612,12 @@ impl Dents {
     /// After the graphics card refused a frame: make them again.
     pub fn drop_pictures(&mut self) { (self.shown, self.tones, self.spare) = Default::default(); }
 }
+// Whether a test has no graphics card, so that dents have no pictures.
+#[cfg(test)]
+std::thread_local! { pub static NO_CARD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 /// The dent of a letter at a step, on a sheet that is at least as large as `r`. `None` for a letter that leaves none.
 fn sheet(letter: &Type, step: usize, r: Clip, tones: &mut Option<Texture>, spare: &mut Vec<Surface>) -> Result<Option<Surface>, String> {
+    #[cfg(test)] if NO_CARD.get() { return Ok(None); }
     let room = letter.room();
     let parts: Vec<(Clip, (i32, i32))> = letter.press(step).iter().map(|m| (Clip::new(m.x + room, m.y + room, m.w, m.h), m.field())).collect();
     if parts.is_empty() { return Ok(None); }

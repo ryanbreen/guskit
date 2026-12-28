@@ -279,8 +279,10 @@ mod tests {
         let spot = |(x, y): Spot| (area.x + x * area.w / 1000, area.y + y * area.h / 600);
         // Where to press, what gets the paint, and what does not.
         // The last one is on paper in a shade of that sky.
-        let all: [(&str, Spot, &[Spot], &[Spot]); 4] = [
-            ("Saturn Night", (560, 480), &[(300, 500), (700, 520), (500, 300), (900, 480)], &[(500, 590), (790, 180)]),
+        let all: [(&str, Spot, &[Spot], &[Spot]); 5] = [
+            // All of the sky on the stage, up to its corners and with the dark lane in the faint band, and none of the hills.
+            ("Saturn Night", (560, 480), &[(300, 500), (700, 520), (500, 300), (900, 480), (4, 4), (996, 4), (331, 231)], &[(500, 590), (790, 180), (500, 566)]),
+            ("Saturn Night", (300, 60), &[(560, 480), (4, 4), (996, 4), (331, 231)], &[(500, 590), (790, 180), (500, 566)]),
             ("Mars", (480, 60), &[(330, 200), (600, 90), (900, 40), (60, 60), (440, 230)], &[(196, 118), (768, 92), (600, 330), (500, 560), (100, 500)]),
             ("Mars", (500, 520), &[(420, 560), (380, 470)], &[(480, 60), (600, 330)]),
             ("Mars", (480, 60), &[(330, 200), (600, 90), (900, 40), (60, 60), (440, 230)], &[(196, 118), (768, 92), (600, 330), (500, 560), (100, 500)]),
@@ -290,7 +292,7 @@ mod tests {
             for op in TEMPLATES.iter().find(|t| t.name == name).unwrap().ops(area, &faces) { drawing.act_alone(&op); }
             let (x, y) = spot((440, 230));
             let shade = drawing.part(Area::new(x, y, 1, 1)).color(0, 0);
-            if n == 3 { drawing.act_alone(&DrawOp::Fill { gesture: 0, at: (-90_000, 7), paint: Paint::plain(shade).into() }); }
+            if n == 4 { drawing.act_alone(&DrawOp::Fill { gesture: 0, at: (-90_000, 7), paint: Paint::plain(shade).into() }); }
             let before = drawing.part(area);
             let color = |canvas: &Canvas, at: Spot| { let (x, y) = spot(at); canvas.color((x - area.x) as usize, (y - area.y) as usize) };
             drawing.act_alone(&DrawOp::Fill { gesture: 0, at: spot(press), paint: pink.into() });

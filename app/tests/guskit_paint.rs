@@ -63,7 +63,6 @@ mod paint;
 thread_local! {
     static PRIMITIVES: Cell<usize> = const { Cell::new(0) };
     static BLITS: Cell<usize> = const { Cell::new(0) };
-    static PIXELS: Cell<usize> = const { Cell::new(0) };
 }
 
 /// What a transparent pixel holds here, a color that nothing in these tests has.
@@ -130,12 +129,6 @@ impl Surface {
                 }
             }
         }
-    }
-
-    fn put_pixel(&mut self, x: usize, y: usize, color: Color) {
-        PRIMITIVES.with(|n| n.set(n.get() + 1));
-        PIXELS.with(|n| n.set(n.get() + 1));
-        self.store(x as i32, y as i32, color);
     }
 }
 
@@ -785,7 +778,9 @@ fn picker_pixels_and_reuse_cover_every_bar_and_square_pixel() {
 
     for hue in [0, 120, 241] {
         app.hue = hue;
+        PRIMITIVES.with(|n| n.set(0));
         render(&mut surface, &mut app);
+        let new = PRIMITIVES.with(Cell::get);
         surface.wait().unwrap();
         let Layout { hue: bar, sv, .. } = app.layout;
         // A knob covers its square of each.
@@ -812,14 +807,12 @@ fn picker_pixels_and_reuse_cover_every_bar_and_square_pixel() {
             }
         }
         let saved = surface.pixels.clone();
-        PIXELS.with(|n| n.set(0));
+        PRIMITIVES.with(|n| n.set(0));
         render(&mut surface, &mut app);
         assert_eq!(surface.pixels, saved, "cached redraw changed the picture");
-        assert_eq!(
-            PIXELS.with(Cell::get),
-            0,
-            "unchanged picker was rasterized before the input commit"
-        );
+        // The bar alone takes one for each hue, and the square many more.
+        let again = PRIMITIVES.with(Cell::get);
+        assert!(again < 360 && new > again + 360, "unchanged picker was rasterized before the input commit: {new}, then {again}");
     }
 }
 

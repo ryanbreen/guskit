@@ -566,6 +566,7 @@ mod tests {
     /// where it is under what lies over it, all of that is one step of undo, and Escape is none.
     #[test]
     fn a_text_is_written_on_in_its_place() {
+        crate::hold::NO_CARD.set(true);
         let (mut app, mut pointer, id) = text_app();
         let (area, v) = (words(&app, id).area, app.layout.view);
         app.put(collab::stroke(3, 1, Style::Filled, Paint::plain([200, 30, 40]), &[(area.x + 240, area.y + 20), (area.x + 300, area.y + 60)]));
