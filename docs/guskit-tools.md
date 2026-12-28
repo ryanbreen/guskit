@@ -28,7 +28,9 @@ and no step of Undo. The [sounds](guskit-sounds.md) have their switch in the Edi
 
 `libs/gus-tools` makes the pictures, with nothing but arithmetic. Each thing is a few solids in millimeters over the paper: rods with
 smooth joins for a hand, hexagons, cones, and shells for the rest. For every pixel a ray goes down to the first of them, and the light comes from the upper left. So they are as
-sharp as the screen is. A tool has some pictures for how far it leans, and a hand has one for each of the ways that it holds.
+sharp as the screen is. The thumb is no fifth finger: it has a bone in the palm that moves, two that bend, a turn that shows its nail
+from above in an open hand and from the side in a grip, and a web of skin to the index finger, which is a fold when the thumb lies beside
+that finger. A tool has some pictures for how far it leans, and a hand has one for each of the ways that it holds.
 
 `app/src/guskit/hold.rs` has a thread draw a picture when it is first wanted, and what is likely to follow it. That takes some tens of
 milliseconds, and until then the nearest picture that is there does. They stay on the graphics card, in at most 24 MB.
