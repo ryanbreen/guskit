@@ -683,10 +683,11 @@ impl Living {
     }
     /// Leave the graphics card's memory to something else that moves, or take it back.
     pub fn rest(&mut self, rests: bool) { if rests && !self.rests { self.tiles.clear(); } self.rests = rests; }
-    /// Drop all the tiles after a frame that the graphics card refused, and have smaller ones from now on.
-    pub fn yield_room(&mut self) {
+    /// Drop all the tiles after a frame that the graphics card refused, and have smaller ones from now on. A frame that was
+    /// `lost` with the graphics that drew it says nothing about their size.
+    pub fn start_over(&mut self, lost: bool) {
         self.tiles.clear();
-        self.refused = self.refused.saturating_add(1);
+        if !lost { self.refused = self.refused.saturating_add(1); }
     }
     /// Have a tile for a kind, with room for its `whole` loop if that is worth it.
     fn hold(&mut self, kind: Kind, material: &Material, whole: bool) -> Result<(), String> {
