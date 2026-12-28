@@ -28,13 +28,13 @@ pub enum Grasp { Hovers, Closes, Nears, Holds, Pulls, Strains, Opens, Lets, Poin
 impl Grasp {
     pub const ALL: [Self; 10] = [Self::Hovers, Self::Holds, Self::Closes, Self::Nears, Self::Pulls, Self::Strains, Self::Opens, Self::Lets, Self::Points, Self::Pushes];
     fn pose(self) -> Pose {
-        const fn pose(fingers: [[f32; 4]; 4], thumb: [f32; 3], tip: [f32; 3], [roll, pitch, side]: [f32; 3], at: At) -> Pose { Pose { fingers, thumb, tip, roll, pitch, side, at } }
-        const HOVERS: Pose = pose([[20.0, -9.0, 26.0, 12.0], [22.0, -1.0, 30.0, 14.0], [27.0, 6.0, 33.0, 16.0], [30.0, 15.0, 36.0, 18.0]], [-0.74, 0.62, -0.25], [-20.0, -36.0, -12.0], [24.0, 22.0, -8.0], At::Grip);
-        const HOLDS: Pose = pose([[47.0, -1.0, 40.0, 17.0], [50.0, -2.0, 45.0, 19.0], [56.0, 0.0, 51.0, 22.0], [61.0, 3.0, 53.0, 24.0]], [-0.56, 0.78, -0.57], [-6.0, -7.0, -11.0], [31.0, 27.0, -5.0], At::Grip);
-        const STRAINS: Pose = pose([[57.0, 0.0, 48.0, 28.0], [59.0, -2.0, 54.0, 30.0], [64.0, -1.0, 60.0, 32.0], [69.0, 1.0, 62.0, 32.0]], [-0.52, 0.80, -0.60], [-6.0, -6.0, -11.0], [35.0, 22.0, 3.0], At::Grip);
-        const LETS: Pose = pose([[8.0, -13.0, 16.0, 8.0], [9.0, -2.0, 18.0, 10.0], [12.0, 9.0, 20.0, 12.0], [14.0, 21.0, 22.0, 14.0]], [-0.84, 0.52, -0.08], [-34.0, -50.0, -4.0], [18.0, 16.0, -6.0], At::Grip);
-        const POINTS: Pose = pose([[14.0, -4.0, 14.0, 8.0], [66.0, -1.0, 84.0, 46.0], [72.0, 2.0, 86.0, 48.0], [76.0, 5.0, 84.0, 46.0]], [-0.50, 0.80, -0.55], [14.0, -52.0, -26.0], [22.0, 4.0, -10.0], At::Index);
-        const PUSHES: Pose = pose([[4.0, -10.0, 8.0, 4.0], [4.0, -2.0, 8.0, 4.0], [5.0, 7.0, 9.0, 5.0], [6.0, 17.0, 10.0, 6.0]], [-0.86, 0.50, -0.05], [-40.0, -58.0, -2.0], [6.0, 4.0, 0.0], At::Middle);
+        const fn pose(fingers: [[f32; 4]; 4], thumb: [f32; 5], [roll, pitch, side]: [f32; 3], at: At) -> Pose { Pose { fingers, thumb, roll, pitch, side, at } }
+        const HOVERS: Pose = pose([[20.0, -9.0, 26.0, 12.0], [22.0, -1.0, 30.0, 14.0], [27.0, 6.0, 33.0, 16.0], [30.0, 15.0, 36.0, 18.0]], [36.0, 26.0, 68.0, 6.0, 6.0], [24.0, 22.0, -8.0], At::Grip);
+        const HOLDS: Pose = pose([[63.6, -1.0, 47.0, 13.8], [59.0, -3.0, 49.0, 20.0], [63.0, -1.0, 54.0, 23.0], [66.0, 2.0, 55.0, 25.0]], [29.4, 46.1, 92.0, 4.0, 22.0], [31.0, 27.0, -5.0], At::Grip);
+        const STRAINS: Pose = pose([[68.9, 0.0, 43.1, 12.7], [66.0, -2.0, 58.0, 30.0], [70.0, -1.0, 63.0, 32.0], [73.0, 1.0, 64.0, 32.0]], [32.7, 55.5, 112.6, 4.0, 32.0], [35.0, 22.0, 3.0], At::Grip);
+        const LETS: Pose = pose([[8.0, -13.0, 16.0, 8.0], [9.0, -2.0, 18.0, 10.0], [16.0, 8.0, 22.0, 13.0], [19.0, 18.0, 24.0, 15.0]], [40.0, 16.0, 62.0, 2.0, -10.0], [18.0, 26.0, -1.0], At::Grip);
+        const POINTS: Pose = pose([[14.0, -4.0, 14.0, 8.0], [66.0, -1.0, 84.0, 46.0], [72.0, 2.0, 86.0, 48.0], [76.0, 5.0, 84.0, 46.0]], [22.8, 36.1, 85.1, 19.3, 28.8], [22.0, 4.0, -10.0], At::Index);
+        const PUSHES: Pose = pose([[4.0, -10.0, 8.0, 4.0], [4.0, -2.0, 8.0, 4.0], [5.0, 7.0, 9.0, 5.0], [6.0, 17.0, 10.0, 6.0]], [37.0, 9.0, 60.0, 4.0, -10.0], [6.0, 4.0, 0.0], At::Middle);
         match self {
             Self::Hovers => HOVERS, Self::Closes => HOVERS.toward(&HOLDS, 0.4), Self::Nears => HOVERS.toward(&HOLDS, 0.75), Self::Holds => HOLDS,
             Self::Pulls => HOLDS.toward(&STRAINS, 0.5), Self::Strains => STRAINS, Self::Opens => HOLDS.toward(&LETS, 0.55), Self::Lets => LETS, Self::Points => POINTS, Self::Pushes => PUSHES,
@@ -79,5 +79,29 @@ impl Piece<'_> {
             Self::Typebar { swing } => gear::typebar(near, swing),
         };
         Made { picture, wrist: (0, 0) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// On every way that a hand goes, the thumb moves in small steps and never through a finger, and what grips something has
+    /// it between the thumb and the index finger, whose pads are soft and give 2.5 millimeters.
+    #[test]
+    fn the_thumb_meets_the_index_finger_and_goes_through_none() {
+        const WAY: [Grasp; 10] = [Grasp::Hovers, Grasp::Closes, Grasp::Nears, Grasp::Holds, Grasp::Pulls, Grasp::Strains, Grasp::Holds, Grasp::Opens, Grasp::Lets, Grasp::Hovers];
+        let mut last = None::<V>;
+        for (from, to, part) in WAY.windows(2).flat_map(|pair| (0..=10).map(move |i| (pair[0], pair[1], i as f32 / 10.0))) {
+            let (gaps, tip) = hand::thumb(&from.pose().toward(&to.pose(), part));
+            assert!(gaps.iter().all(|gap| *gap > -2.5), "{from:?} to {to:?}, {part}: {gaps:?} mm from the thumb to the fingers");
+            if let Some(last) = last { assert!((tip - last).long() < 6.0, "{from:?} to {to:?}, {part}: the thumb jumps {} mm", (tip - last).long()); }
+            last = Some(tip);
+        }
+        for grasp in [Grasp::Holds, Grasp::Pulls, Grasp::Strains] {
+            let gap = hand::thumb(&grasp.pose()).0[0];
+            assert!(gap < 1.0, "{grasp:?}: {gap} mm between the thumb and the index finger");
+        }
+        for grasp in Grasp::ALL { assert!(hand::thumb(&grasp.pose()).0.iter().all(|gap| *gap > -2.5), "{grasp:?}: {:?}", hand::thumb(&grasp.pose()).0); }
     }
 }

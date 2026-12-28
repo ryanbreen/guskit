@@ -1080,7 +1080,8 @@ fn no_tool_hides_the_pointer_where_nothing_of_it_is_seen() {
             assert!(hold.own.shows() || near, "{tool:?} does not show at {at:?}");
             hidden += usize::from(!hold.own.shows());
         }
-        assert!(hidden > 0, "{tool:?} shows in the lowest row");
+        // A hand that grips has its thumb to one side of its point and its arm to the other, so there is some of it in every corner.
+        assert!(hidden > 0 || tool == Tool::Grips, "{tool:?} shows in the lowest row");
     }
 }
 
