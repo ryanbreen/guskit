@@ -650,7 +650,7 @@ impl Hold {
     }
     /// Have the pictures made that both this user's hand and the others' want now, and what this user's hand is `likely` to want.
     pub fn order<'a>(&mut self, now: Instant, others: impl Iterator<Item = (&'a Carried, &'a Typing)>, likely: Vec<Key>) {
-        let (mut own, mut theirs, mut soon) = (self.own.wants.now.clone(), Vec::new(), likely);
+        let (own, mut theirs, mut soon) = (self.own.wants.now.clone(), Vec::new(), likely);
         soon.extend(&self.own.wants.soon);
         for (carried, typing) in others {
             theirs.extend(carried.wants.now.iter().copied().chain(typing.wants()));
