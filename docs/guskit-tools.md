@@ -28,6 +28,23 @@ In a session the others see your tool too, with your name, and your sleeve and y
 ([Where the others point](guskit-sharing.md#where-the-others-point)). None of it is part of the drawing. It is in no file, no export, no copy,
 and no step of Undo. The [sounds](guskit-sounds.md) have their switch in the Edit menu, and the tools show with or without them.
 
+## Shirt color
+
+**Edit > Shirt Color...** shows eight round swatches: the usual color, blue, red, green, purple, orange, yellow, and teal. The one
+that you wear has a ring and a check mark. A click changes the sleeve at once, for you and for everybody who draws with you. The
+arrow keys do the same. Escape or a click beside the swatches closes them. The hand itself keeps its own color.
+
+The shirt goes with you into every session, whoever hosts it, and somebody who joins later sees it, too. Your name, your pointer, your round
+avatar, and the pencil that the others see in your hand have its color. The usual color is the one that Gus Kit
+[gives each person](guskit-sharing.md#the-user-group).
+
+The choice belongs to you and not to the drawing, and Undo leaves it alone. Gus Kit keeps it in the line `shirt=blue` of
+`~/.config/breenix/guskit`, with the name of one of the swatches in lower case, and reads that when it starts. `shirt=usual`, no
+such line, or a name that it does not know is the usual color.
+
+In a session an older Gus Kit, back to the one that first had version 15 of the protocol, draws along as before. It shows the usual color
+for everybody.
+
 ## How it works
 
 `libs/gus-tools` makes the pictures, with nothing but arithmetic. Each thing is a few solids in millimeters over the paper: rods with

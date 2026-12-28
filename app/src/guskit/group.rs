@@ -3,7 +3,7 @@
 //! While Gus Kit runs, the other members can open the user's own drawings, over one line to each (`lines`). A drawing's
 //! session begins with the first who opens it. A click in the `sidebar` goes to a drawing's tab, or opens another's in a new
 //! one. Everybody hears which drawing the others look at, and the sidebar has their avatars on it.
-use super::{collab::{Core, Session}, cursors::{color_at, Cursors}, door::Door, joining::Joining, layers, lines::Lines, members::{self, Asker, Member, Said}, restore::Load, settings, sidebar::{Face, Item, Place, Row, Sidebar, REOPEN}, tabs::Visit,
+use super::{collab::{Core, Session}, cursors::{color_at, shirt, Cursors}, door::Door, joining::Joining, layers, lines::Lines, members::{self, Asker, Member, Said}, restore::Load, settings, sidebar::{Face, Item, Place, Row, Sidebar, REOPEN}, tabs::Visit,
     App, Clip, Event, Handled, InputState, Layout, MenuBar, Panel, Rect, Theme};
 use libbreenix::{io::{poll_events::POLLIN, PollFd}, types::Fd};
 use libcollab::{endpoint::COLLAB_PORT, host::VERSION, wire::{Looks, Open, MAX_NAME, MAX_OPEN, TELLS}};
@@ -44,8 +44,17 @@ impl Group {
     fn own(&self) -> usize { self.members.iter().position(Member::is_own).unwrap_or(self.members.len()) }
     /// What the others know the user by.
     pub fn name(&self) -> &str { own_name(&self.members) }
-    /// Each member's color, the same on every computer whose file has the same names.
-    pub fn colors(&self) -> Vec<(String, [u8; 3])> {
+    /// Each member's color: of the shirt that the member chose, of which `own` is this user's, or else the usual one.
+    pub fn colors(&self, own: u8) -> Vec<(String, [u8; 3])> {
+        let mut colors = self.usual_colors();
+        for (i, member) in self.members.iter().enumerate() {
+            let Some(chosen) = shirt(if i == self.own() { own } else { self.lines.shirt(i) }) else { continue };
+            if let Some((_, color)) = colors.iter_mut().find(|(name, _)| *name == member.name) { *color = chosen; }
+        }
+        colors
+    }
+    /// Each member's color without a choice, the same on every computer whose file has the same names.
+    pub fn usual_colors(&self) -> Vec<(String, [u8; 3])> {
         let mut names: Vec<_> = self.members.iter().map(|m| m.name.clone()).collect();
         names.sort();
         names.dedup();
@@ -89,7 +98,7 @@ impl App {
         if let Some(key) = group.as_ref().map(|group| group.lines.key()) { self.tabs.number_from((key ^ key >> 32) as u32); }
         self.group = group;
     }
-    pub fn fresh_cursors(&self) -> Cursors { Cursors::of(self.group.as_ref().map(Group::colors).unwrap_or_default()) }
+    pub fn fresh_cursors(&self) -> Cursors { Cursors::of(self.group.as_ref().map(Group::usual_colors).unwrap_or_default()) }
     /// What a session has this user as.
     pub fn my_name(&self) -> String { self.group.as_ref().map_or("Somebody", Group::name).to_owned() }
     /// Whether Host Session has something to do: it opens the drawing in front to everybody, one drawing at a time.
@@ -115,7 +124,7 @@ impl App {
     /// The sidebar's rows: this user, and then the others as the file has them.
     fn people(&self) -> Vec<Row> {
         let Some(group) = &self.group else { return Vec::new() };
-        let (colors, own, said, now_at) = (group.colors(), group.own(), group.asker.said(), self.looked_at());
+        let (colors, own, said, now_at) = (group.colors(self.shirt.number), group.own(), group.asker.said(), self.looked_at());
         let face = |name: String| Face { color: colors.iter().find(|(known, _)| *known == name).map_or([104, 104, 112], |(_, color)| *color), name };
         // Everybody with the drawing that they look at, oneself first.
         let mut here: Vec<(Place, String)> = now_at.map(|at| (at, group.name().into())).into_iter().collect();
@@ -410,7 +419,7 @@ pub(super) mod tests {
         assert!(app.update.is_going());
         let app = member("Alex", 5, [Said::Away; 4]);
         // Everybody has a color of their own, by the names alone.
-        let colors = app.group.as_ref().unwrap().colors();
+        let colors = app.group.as_ref().unwrap().colors(0);
         assert_eq!(colors.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["Alex", "Kim", "Pat", "Sam"]);
         assert!((1..4).all(|i| colors[..i].iter().all(|(_, color)| *color != colors[i].1)));
     }
@@ -496,6 +505,39 @@ pub(super) mod tests {
         move_to(&mut alex, 200);
         turns(&mut [&mut alex, &mut sam]);
         assert_eq!(points(&sam), 0);
+    }
+    /// A shirt goes with its person: into the sidebar of everybody and onto the pointer, also with somebody who comes later. Who
+    /// chose none, or has a Gus Kit that says nothing of shirts, has the usual color.
+    #[test]
+    fn everybody_sees_the_shirt_that_a_member_chose() {
+        let (mut alex, mut sam) = two();
+        let of = |app: &App, name: &str| app.group.as_ref().unwrap().colors(app.shirt.number).into_iter().find(|(known, _)| known == name).unwrap().1;
+        let usual = [of(&alex, "Alex"), of(&alex, "Sam")];
+        sam.wear(1);
+        turns(&mut [&mut alex, &mut sam]);
+        assert_eq!([of(&alex, "Sam"), of(&sam, "Sam"), of(&sam, "Alex")], [shirt(1).unwrap(), shirt(1).unwrap(), usual[0]]);
+        // Alex comes into Sam's drawing after that, and the first that is there of Sam's pointer has the shirt on.
+        click(&mut alex, "moon");
+        turns(&mut [&mut alex, &mut sam]);
+        let r = alex.layout.view;
+        let points = |alex: &mut App, sam: &mut App, x: i32| {
+            for app in [&mut *alex, &mut *sam] { app.pointed = (r.x + x, r.y + 90); }
+            std::thread::sleep(Duration::from_millis(34));
+            turns(&mut [&mut *alex, &mut *sam]);
+            for app in [&mut *alex, &mut *sam] { app.follow_pointers(Instant::now(), &mut None); }
+            [alex.cursors.color(0), sam.cursors.color(1)]
+        };
+        assert_eq!(points(&mut alex, &mut sam, 100), [shirt(1).unwrap(), usual[0]]);
+        // Another one, while both are there, and none again.
+        alex.wear(6);
+        assert_eq!(points(&mut alex, &mut sam, 120), [shirt(1).unwrap(), shirt(6).unwrap()]);
+        sam.wear(0);
+        assert_eq!(points(&mut alex, &mut sam, 140), [usual[1], shirt(6).unwrap()]);
+        assert_eq!([of(&alex, "Sam"), of(&sam, "Alex")], [usual[1], shirt(6).unwrap()]);
+        // A strike goes out as before, and the shirt stays on.
+        alex.strike(super::super::Struck::Letter);
+        assert_eq!(points(&mut alex, &mut sam, 160), [usual[1], shirt(6).unwrap()]);
+        assert_eq!(sam.session.as_ref().unwrap().core.model.pointers[&1].beat >> 5, 1);
     }
     /// Whoever saves a drawing gives it a name, and those who have it open see that one from then on.
     #[test]

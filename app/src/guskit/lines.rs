@@ -28,9 +28,10 @@ struct Link {
     key: u64,
     looks: Looks,
     drawings: Vec<Open>,
+    shirt: u8,
     /// When something came last, and what this side said last, and when.
     heard: Instant,
-    told: Option<(Looks, Vec<Open>, Instant)>,
+    told: Option<(Looks, Vec<Open>, u8, Instant)>,
     /// The number of the last visit from here.
     visits: u32,
     /// Those who visit over this line: the drawing here, and the connection's number in its session.
@@ -91,16 +92,21 @@ impl Lines {
         let mut line = Line::default();
         line.take(rest);
         self.last += 1;
-        self.links.insert(self.last, Link { socket, line, member, dialed, key, looks: Looks::Nowhere, drawings: Vec::new(), heard: now, told: None, visits: 0, guests: BTreeMap::new(), lost: false });
+        self.links.insert(self.last, Link { socket, line, member, dialed, key, looks: Looks::Nowhere, drawings: Vec::new(), shirt: 0, heard: now, told: None, visits: 0, guests: BTreeMap::new(), lost: false });
     }
     pub fn found(&mut self, member: usize, found: Found, now: Instant) { self.add(found.socket, member, true, found.key, &found.rest, now); }
     /// The members to whom there is a line.
     pub fn has(&self, member: usize) -> bool { self.links.values().any(|link| link.member == member) }
     /// What a member has open and looks at. Of two Gus Kits there, the one with the drawings counts.
     pub fn told(&self, member: usize) -> Option<(&Looks, &[Open])> {
-        let of = || self.links.values().filter(|link| link.member == member);
-        of().find(|link| !link.drawings.is_empty()).or_else(|| of().next()).map(|link| (&link.looks, &link.drawings[..]))
+        self.link_to(member).map(|link| (&link.looks, &link.drawings[..]))
     }
+    fn link_to(&self, member: usize) -> Option<&Link> {
+        let of = || self.links.values().filter(|link| link.member == member);
+        of().find(|link| !link.drawings.is_empty()).or_else(|| of().next())
+    }
+    /// The number of a member's shirt, 0 while nobody said one.
+    pub fn shirt(&self, member: usize) -> u8 { self.link_to(member).map_or(0, |link| link.shirt) }
     /// What a drawing at the other end of a line is called now.
     pub fn name(&self, link: u32, drawing: u32) -> Option<&[u8]> { self.links.get(&link)?.drawings.iter().find(|open| open.id == drawing).map(|open| &open.name[..]) }
     /// Begin a visit of a member's drawing: over which line, and its number there.
@@ -169,7 +175,7 @@ impl App {
             let Some(link) = lines.links.get_mut(&id) else { return };
             match link.line.heard() {
                 Ok(None) => return,
-                Ok(Some(Heard::Answer { version: VERSION, looks, drawings, .. })) => (link.looks, link.drawings) = (looks, drawings),
+                Ok(Some(Heard::Answer { version: VERSION, shirt, looks, drawings, .. })) => (link.shirt, link.looks, link.drawings) = (shirt, looks, drawings),
                 Ok(Some(Heard::Ask { version: VERSION, key, .. })) => (link.key, link.told) = (key, None),
                 Ok(Some(Heard::Frame(visit, bytes))) => self.hear_frame(lines, id, visit, bytes),
                 Ok(Some(_)) | Err(_) => { link.lost = true; return; }
@@ -226,12 +232,12 @@ impl App {
     }
     fn say_what_is_open(&self, lines: &mut Lines, now: Instant) {
         if lines.links.is_empty() { return; }
-        let drawings = self.open_here();
+        let (drawings, shirt) = (self.open_here(), self.shirt.number);
         for link in lines.links.values_mut() {
             let looks = self.looks_for(link.member);
-            if link.told.as_ref().is_some_and(|(was, had, at)| *was == looks && *had == drawings && now.duration_since(*at) < EVERY) { continue; }
-            link.line.say(&Message::Answer { version: VERSION, ready: false, key: lines.key, looks: looks.clone(), drawings: drawings.clone() });
-            link.told = Some((looks, drawings.clone(), now));
+            if link.told.as_ref().is_some_and(|(was, had, wore, at)| *was == looks && *had == drawings && *wore == shirt && now.duration_since(*at) < EVERY) { continue; }
+            link.line.say(&Message::Answer { version: VERSION, ready: false, shirt, key: lines.key, looks: looks.clone(), drawings: drawings.clone() });
+            link.told = Some((looks, drawings.clone(), shirt, now));
         }
     }
     fn send_sessions(&mut self, lines: &mut Lines) {

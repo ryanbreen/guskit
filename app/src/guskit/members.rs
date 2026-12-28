@@ -234,7 +234,7 @@ mod tests {
 
     fn answer(version: u16) -> Vec<u8> {
         let drawings = vec![Open { id: 1, name: b"fish.gus".to_vec() }];
-        wire::encode(&Message::Answer { version, ready: version != VERSION, key: 9, looks: Looks::Mine(1), drawings }).unwrap()
+        wire::encode(&Message::Answer { version, ready: version != VERSION, shirt: 0, key: 9, looks: Looks::Mine(1), drawings }).unwrap()
     }
     fn question() -> Vec<u8> { wire::encode(&Message::Ask { version: VERSION, ready: false, key: 5, name: b"Alex".to_vec() }).unwrap() }
     fn at(listener: &TcpListener) -> SocketAddrV4 { match listener.local_addr().unwrap() { SocketAddr::V4(at) => at, SocketAddr::V6(_) => unreachable!() } }

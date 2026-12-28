@@ -18,6 +18,19 @@ use std::time::{Duration, Instant};
 
 /// The colors for people: dark enough for a white name.
 const COLORS: [[u8; 3]; 8] = [[208, 48, 48], [24, 96, 216], [16, 128, 72], [176, 72, 0], [128, 56, 184], [0, 120, 136], [192, 32, 128], [96, 88, 16]];
+/// The colors for a shirt, by the names that the settings have for them. The first is that of somebody who chose none, which goes
+/// by the name or the number (`Cursors::color_of`).
+pub const SHIRTS: [(&str, [u8; 3]); 8] = [
+    ("usual", [0; 3]), ("blue", [26, 104, 232]), ("red", [222, 40, 46]), ("green", [30, 146, 58]),
+    ("purple", [140, 66, 208]), ("orange", [244, 124, 18]), ("yellow", [250, 206, 36]), ("teal", [0, 150, 158]),
+];
+/// The color of a shirt that somebody chose. A number that this Gus Kit does not know is none.
+pub fn shirt(number: u8) -> Option<[u8; 3]> { SHIRTS.get(usize::from(number)).filter(|_| number > 0).map(|(_, color)| *color) }
+/// What can be read on one of these colors: white, or nearly black on a light one.
+pub fn ink(color: [u8; 3]) -> [u8; 3] {
+    let [r, g, b] = color.map(|v| (f32::from(v) / 255.0).powf(2.2));
+    if 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.27 { [255; 3] } else { [28, 28, 34] }
+}
 /// How long a pointer that stays still shows, and how long it then fades.
 const STILL: Duration = Duration::from_secs(3);
 const FADE: Duration = Duration::from_millis(320);
@@ -79,6 +92,8 @@ impl Shown {
 
 struct Cursor {
     name: String,
+    /// The color without a choice, and that of the shirt.
+    usual: [u8; 3],
     color: [u8; 3],
     /// The label's text, in device pixels, once it is measured.
     width: Option<i32>,
@@ -98,7 +113,7 @@ struct Cursor {
 impl Cursor {
     fn new(now: Instant, name: &str, color: [u8; 3]) -> Self {
         let name = name.chars().map(|c| if c.is_control() { '\u{fffd}' } else { c }).take(NAME).collect();
-        Self { name, color, width: None, presence: Presence::default(), from: (0.0, 0.0), to: (0.0, 0.0), since: now, glide: GLIDE[0], moved: None, shown: None, carried: Carried::default(), typing: Typing::default() }
+        Self { name, usual: color, color, width: None, presence: Presence::default(), from: (0.0, 0.0), to: (0.0, 0.0), since: now, glide: GLIDE[0], moved: None, shown: None, carried: Carried::default(), typing: Typing::default() }
     }
     fn stroke(&self, paper: Paint) -> Stroke<'_> { stroke(&self.presence, paper) }
     fn at(&self, now: Instant) -> (f32, f32) {
@@ -260,6 +275,10 @@ impl Cursors {
                 cursor.presence.beat = presence.beat;
                 cursor
             });
+            if let Some(number) = hold::shirt(presence.beat) {
+                let color = shirt(number).unwrap_or(cursor.usual);
+                if std::mem::replace(&mut cursor.color, color) != color { add(cursor.shown.map(|shown| shown.bounds(scale))); }
+            }
             let was = cursor.presence.clone();
             cursor.take(now, presence);
             if let Some((kind, at)) = hold::struck(presence.beat).filter(|_| presence.beat != was.beat).zip(presence.at) {
@@ -324,7 +343,7 @@ impl Cursors {
             if let Some(way) = away {
                 draw_arrow(fb, (x, y), way, s, rgb(color));
                 libgfx::smooth::rounded_rect(fb, label.x, label.y, label.w, label.h, label.h / 4, rgb(color));
-                text(fb, &cursor.name, label.x + LABEL_PAD * s, Clip::new(label.x, label.y, label.w, label.h), rgb([255; 3]));
+                text(fb, &cursor.name, label.x + LABEL_PAD * s, Clip::new(label.x, label.y, label.w, label.h), rgb(ink(color)));
                 continue;
             }
             // Only a plain fill can be translucent, so the rest fades into the drawing's own color there.
@@ -348,7 +367,7 @@ impl Cursors {
                 shapes::shade_rounded(fb, label.x, label.y, label.w, label.h, label.h / 4, [0; 4], rgb(color), (LABEL_ALPHA * level / LEVELS) as u8);
                 behind = mix(color, behind, LABEL_ALPHA * level, 255 * LEVELS);
             }
-            text(fb, &cursor.name, label.x + LABEL_PAD * s, Clip::new(label.x, label.y, label.w, label.h), rgb(mix([255; 3], behind, level, LEVELS)));
+            text(fb, &cursor.name, label.x + LABEL_PAD * s, Clip::new(label.x, label.y, label.w, label.h), rgb(mix(ink(color), behind, level, LEVELS)));
         }
     }
 }

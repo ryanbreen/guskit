@@ -646,11 +646,13 @@ pub struct Hold {
     pub writes: bool,
     /// `Presence::beat`: the kind of the last strike, and a number that is another one each time.
     pub beat: u8,
+    /// When that was.
+    pub beaten: Option<Instant>,
     pub jolted: bool,
 }
 impl Hold {
     pub fn new(scale: i32) -> Self {
-        Self { rack: Rack::new(scale), own: Carried::default(), dents: Dents::default(), inside: false, fine: false, repeats: false, struck: None, writes: false, beat: 0, jolted: false }
+        Self { rack: Rack::new(scale), own: Carried::default(), dents: Dents::default(), inside: false, fine: false, repeats: false, struck: None, writes: false, beat: 0, beaten: None, jolted: false }
     }
     /// Have the pictures made that both this user's hand and the others' want now, and what this user's hand is `likely` to want.
     pub fn order<'a>(&mut self, now: Instant, others: impl Iterator<Item = (&'a Carried, &'a Typing)>, likely: Vec<Key>) {
@@ -662,6 +664,10 @@ impl Hold {
         }
         self.rack.order(now, own, theirs, soon);
     }
+    /// `Presence::beat` for the message that goes out now: a strike for a while, and else the shirt.
+    pub fn says(&self, now: Instant, shirt: u8) -> u8 {
+        if self.beaten.is_some_and(|at| now.duration_since(at) < TELLS) { self.beat } else { SHIRT << 5 | shirt & 31 }
+    }
     /// How far the frame round the text gives now, in units.
     pub fn jolt(&self) -> i32 { i32::from(self.jolted) }
     /// How long until what is in the hand goes on by itself.
@@ -669,6 +675,13 @@ impl Hold {
 }
 /// `Presence::hold` of somebody who writes: `at` is where the letters land then.
 pub const TYPES: u8 = 9;
+/// The kind of `Presence::beat` that is no strike: the other five bits are the number of the shirt (`super::cursors::SHIRTS`).
+/// A Gus Kit from before the shirts had colors knows no strike of that kind, and leaves it out.
+const SHIRT: u8 = 7;
+/// How long a strike is told, before the shirt is again: longer than the way of a message that waits behind others.
+const TELLS: Duration = Duration::from_secs(1);
+/// The number of the shirt, if that is what it says.
+pub fn shirt(beat: u8) -> Option<u8> { (beat >> 5 == SHIRT).then_some(beat & 31) }
 /// A strike as `Presence::beat` has it.
 pub fn struck(beat: u8) -> Option<Struck> { Struck::of(beat >> 5) }
 
@@ -679,6 +692,15 @@ pub fn color_of(named: &[(String, Rgb)], name: &str, number: usize) -> Rgb { nam
 mod tests {
     use super::*;
 
+    /// What says the shirt is no strike, for a Gus Kit that knows no shirts either.
+    #[test]
+    fn a_shirt_is_no_strike() {
+        let (mut hold, now) = (Hold::new(1), Instant::now());
+        for number in 0..8 { assert_eq!((struck(hold.says(now, number)), shirt(hold.says(now, number))), (None, Some(number))); }
+        (hold.beat, hold.beaten) = ((Struck::Bell as u8) << 5 | 4, Some(now));
+        assert_eq!((struck(hold.says(now, 2)), shirt(hold.says(now, 2))), (Some(Struck::Bell), None));
+        assert_eq!(shirt(hold.says(now + TELLS, 2)), Some(2));
+    }
     /// The part of the window where a tool lay is drawn again once the pointer has left the drawing.
     #[test]
     fn a_tool_that_goes_is_taken_off_the_drawing() {

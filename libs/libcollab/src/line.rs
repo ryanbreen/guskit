@@ -22,7 +22,7 @@ pub struct Visit {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Heard {
     Ask { version: u16, key: u64, name: Vec<u8> },
-    Answer { version: u16, key: u64, looks: Looks, drawings: Vec<Open> },
+    Answer { version: u16, shirt: u8, key: u64, looks: Looks, drawings: Vec<Open> },
     /// A frame of a visit's session, as it came.
     Frame(Visit, Vec<u8>),
 }
@@ -54,7 +54,7 @@ impl Line {
             }
             match wire::decode(&frame)? {
                 Some((Message::Ask { version, key, name, .. }, _)) => return Ok(Some(Heard::Ask { version, key, name })),
-                Some((Message::Answer { version, key, looks, drawings, .. }, _)) => return Ok(Some(Heard::Answer { version, key, looks, drawings })),
+                Some((Message::Answer { version, shirt, key, looks, drawings, .. }, _)) => return Ok(Some(Heard::Answer { version, shirt, key, looks, drawings })),
                 Some((Message::On { own, visit, drawing }, _)) => self.from = Some(Visit { mine: !own, visit, drawing }),
                 _ => return Err(DecodeError::BadValue),
             }

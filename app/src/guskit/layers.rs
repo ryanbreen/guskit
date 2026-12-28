@@ -76,6 +76,8 @@ pub struct Layers {
     pub tooltip: Tooltip,
     lines: Vec<Line>,
     people: Vec<Face>,
+    /// The members' colors that `people` have.
+    colors: Vec<(String, [u8; 3])>,
     /// The drawing that `lines` are of, as this user looks at it. Another one, or a line that opened, makes them `stale`.
     of: Option<Drawing>,
     stale: bool,
@@ -102,7 +104,7 @@ impl Default for Layers {
     fn default() -> Self {
         let none = Rect::new(0, 0, 0, 0);
         Self {
-            shown: false, settings: PathBuf::new(), own: None, veil: None, scroll: ScrollView::new(none), tooltip: Tooltip::new(none), lines: Vec::new(), people: Vec::new(), of: None, stale: true, news: false,
+            shown: false, settings: PathBuf::new(), own: None, veil: None, scroll: ScrollView::new(none), tooltip: Tooltip::new(none), lines: Vec::new(), people: Vec::new(), colors: Vec::new(), of: None, stale: true, news: false,
             open: BTreeSet::new(), chosen: Vec::new(), first: None, selected: None, over: None, held: None, click: None, focus: false, naming: None, pictures: Pictures::default(), half: 0, moved: None, wakes: None,
         }
     }
@@ -474,9 +476,11 @@ impl App {
     }
     fn list_layers(&mut self, now: Instant) {
         let drawing = self.whole().clone();
-        if self.layers.follow(&drawing) {
-            let (group, before) = (self.group.as_ref().map(super::Group::colors).unwrap_or_default(), self.layers.people.len());
-            self.layers.name_people(group);
+        let colors = self.group.as_ref().map(|group| group.colors(self.shirt.number)).unwrap_or_default();
+        if self.layers.follow(&drawing) | (colors != self.layers.colors) {
+            let before = self.layers.people.len();
+            self.layers.colors = colors.clone();
+            self.layers.name_people(colors);
             if self.layers.people.len() != before { self.lay_out_layers(); }
             self.place_name();
             self.layers.news = true;

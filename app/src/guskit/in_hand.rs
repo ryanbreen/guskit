@@ -21,11 +21,6 @@ impl Told {
 }
 
 impl App {
-    /// The color of this user's sleeve, which is the one that the others see this user in.
-    fn sleeve(&self) -> [u8; 3] {
-        let id = self.live().and_then(|session| session.core.model.id);
-        self.cursors.color_of(&self.my_name(), id.map_or(1, usize::from))
-    }
     /// What the hand does over the drawing, if a tool shows there: not under a menu or a dialog, nor where the pointer has a shape
     /// that says something, as over a handle. `shape` is the one that was asked for.
     fn doing(&self, menu: bool, shape: Shape) -> Option<Doing> {
@@ -75,7 +70,7 @@ impl App {
         self.hold.own.pour(Instant::now());
     }
     /// Count one more of what happens in a moment, for the message that goes out next.
-    fn beats(&mut self, kind: Struck) { self.hold.beat = (kind as u8) << 5 | (self.hold.beat + 1) & 31; }
+    fn beats(&mut self, kind: Struck) { (self.hold.beat, self.hold.beaten) = ((kind as u8) << 5 | (self.hold.beat + 1) & 31, Some(Instant::now())); }
     /// A key did something to the text: it is seen and heard, and the others are told. A key that is held is no machine gun.
     pub fn strike(&mut self, kind: Struck) {
         let (now, held) = (Instant::now(), self.hold.repeats);

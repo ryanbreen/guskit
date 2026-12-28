@@ -24,7 +24,8 @@ takes the place of the other one; the two are not put together. With an empty
 file, or one that names nobody else, Gus Kit has no sidebar and is as without a
 file. A file has at most 16 members. Each computer has one of its own, with
 `localhost` on another line. Use the same names in all of them, because each
-member's color goes by the order of the names. [Host names](#host-names) says
+member's usual color goes by the order of the names. Whoever chooses a
+[shirt color](guskit-tools.md#shirt-color) has that one instead. [Host names](#host-names) says
 which hosts work.
 
 With such a file, Gus Kit has a sidebar at its left, with a group for each

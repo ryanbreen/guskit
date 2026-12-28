@@ -119,6 +119,8 @@ use living::Living;
 #[path = "guskit/jiggle.rs"] mod jiggle;
 use jiggle::Jiggle;
 #[path = "guskit/settings.rs"] mod settings;
+#[path = "guskit/shirt.rs"] mod shirt;
+use shirt::Shirt;
 #[path = "guskit/sounds.rs"] mod sounds;
 use sounds::Sounds;
 #[path = "guskit/polygon.rs"] mod polygon;
@@ -169,6 +171,7 @@ const SIDEBAR: u16 = 13;
 const SAVE_AS_TEMPLATE: u16 = 14;
 const CLOSE: u16 = 15;
 const EXPORT: u16 = 16;
+const SHIRT: u16 = 17;
 /// What the status line says to a save of a drawing that has nothing on it.
 const NOTHING: &str = "There is nothing to save yet. Draw something first";
 /// What it says of a drawing from the last run that is still being read.
@@ -312,7 +315,7 @@ struct App {
     /// The slime and the lava that somebody pulls or that still wobbles.
     jiggle: Jiggle,
     slosh: slosh::Slosh,
-    sounds: Sounds,
+    sounds: Sounds, shirt: Shirt,
     /// What the Select tool chose, and the things that this user and the others have in hand, as they are there.
     select: Select, hands: Vec<(Id, Thing)>,
     session: Option<collab::Session>,
@@ -343,7 +346,7 @@ impl App {
             selected_color: None, recent: [[0, 0, 0], [255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0], [255, 0, 255], [0, 255, 255], [128, 128, 128]], quit: false,
             sheet: None, pictures: sheet::Pictures::default(), maker: None, tub: Tub::default(), grains: None, behind: false, confirm: None, panel: Panel::new(&layout), file: None, known: None,
             message: String::new(), said: String::new(), picker: None, picking: Picking::default(), file_io: file_io::State::default(), asking: None, picked: false, seen: None, keeper: Keeper::default(), book: None, tabs: Tabs::default(), hidden: false, looked: None,
-            palette: None, controls: None, living: Living::default(), progress: Progress::default(), jiggle: Jiggle::default(), slosh: slosh::Slosh::default(), sounds: Sounds::default(),
+            palette: None, controls: None, living: Living::default(), progress: Progress::default(), jiggle: Jiggle::default(), slosh: slosh::Slosh::default(), sounds: Sounds::default(), shirt: Shirt::default(),
             select: Select::default(), hands: Vec::new(), session: None, joining: None, cursors: Cursors::default(), hold: Hold::new(layout.scale), tree_stale: true, session_dialog: None, group: None, layers: Layers::default(), update: Update::default(),
         }
     }
@@ -691,7 +694,7 @@ impl App {
     /// user's to lose.
     fn dirty(&self) -> bool { self.unsaved_at(self.tabs.front) }
     /// Whether a picker or a dialog lies over the drawing.
-    fn covered(&self) -> bool { self.picker.is_some() || self.session_dialog.is_some() || self.sheet.is_some() || self.maker.is_some() || self.confirm.is_some() || self.asking.is_some() || self.pictures.own.asking.is_some() }
+    fn covered(&self) -> bool { self.picker.is_some() || self.session_dialog.is_some() || self.sheet.is_some() || self.maker.is_some() || self.confirm.is_some() || self.asking.is_some() || self.pictures.own.asking.is_some() || self.shirt.is_open() }
     /// Keep a drawing's unsaved state, if it has one: before another comes to the front, and while
     /// it is drawn on once a minute.
     fn keep_at(&mut self, i: usize) { if self.unsaved_at(i) { self.copy_at(i); } }
@@ -941,6 +944,7 @@ impl App {
     }
     /// Draw the open dialogs over the window, which they dim, the topmost last.
     fn draw_modal(&self, fb: &mut Surface, theme: &Theme) {
+        self.draw_shirts(fb, theme);
         if let Some(sheet) = &self.sheet { sheet.draw(fb, &self.pictures, theme); }
         if let Some((d, _)) = &self.pictures.own.asking { d.draw(fb, theme); }
         if let Some(d) = &self.session_dialog { d.dialog.draw(fb, theme); }
@@ -1287,10 +1291,11 @@ impl App {
         let hand = self.jiggle.held.map(|(press, at)| [press, at]);
         let points = collab::in_progress(self.tool, hand.as_ref().map_or_else(|| self.drawing().unwrap_or_default(), |hand| &hand[..]));
         let Chosen { width, style, .. } = self.chosen();
+        let beat = self.hold.says(now, self.shirt.number);
         // What this user has in hand, until the host answers that the drawing has it.
         let held = self.select.hold.as_ref().map(|hold| (hold.id, hold.change.clone()));
-        let mine = if at.is_none() && points.is_empty() && held.is_none() { Presence { beat: self.hold.beat, ..Presence::default() } } else {
-            Presence { at, hold, beat: self.hold.beat, tool: self.tool as u8, width: if self.tool == SELECT { 1 } else { width as u8 }, style: style as u8, paint: self.paint().into(), points, held }
+        let mine = if at.is_none() && points.is_empty() && held.is_none() { Presence { beat, ..Presence::default() } } else {
+            Presence { at, hold, beat, tool: self.tool as u8, width: if self.tool == SELECT { 1 } else { width as u8 }, style: style as u8, paint: self.paint().into(), points, held }
         };
         let Some(session) = &mut self.session else { return };
         if let Some(news) = self.cursors.news(now, mine, !session.core.model.peers.is_empty()) { session.core.show(news); }
@@ -1658,7 +1663,7 @@ fn menu_among(members: bool) -> MenuBar {
     let menus = vec![
         Menu { label: b"File", items: vec![MenuItem::new(b"New", NEW, Shortcut::cmd(b'N')), MenuItem::new(b"New from Template...", FROM_TEMPLATE, Shortcut::cmd_shift(b'N')), MenuItem::new(b"Open...", OPEN, Shortcut::cmd(b'O')), MenuItem::new(b"Open Version...", OPEN_VERSION, Shortcut::cmd_shift(b'O')), MenuItem::new(b"Save", SAVE, Shortcut::cmd(b'S')), MenuItem::new(b"Save As...", SAVE_AS, Shortcut::cmd_shift(b'S')), MenuItem::new(b"Save as Template...", SAVE_AS_TEMPLATE, Shortcut::NONE), MenuItem::new(b"Export as PNG...", EXPORT, Shortcut::cmd_shift(b'E')), MenuItem::separator(), MenuItem::new(b"Close Drawing", CLOSE, Shortcut::cmd(b'W')), MenuItem::new(b"Quit", QUIT, Shortcut::cmd(b'Q'))] },
         Menu { label: b"Session", items: vec![MenuItem::new(b"Host Session...", HOST_SESSION, Shortcut::NONE), MenuItem::new(b"Join Session...", JOIN_SESSION, Shortcut::NONE)] },
-        Menu { label: b"Edit", items: vec![MenuItem::disabled(b"Undo", UNDO, Shortcut::cmd(b'Z')), MenuItem::disabled(b"Redo", REDO, Shortcut::cmd_shift(b'Z')), MenuItem::separator(), MenuItem::new(b"Group", layers::GROUP, Shortcut::cmd(b'G')), MenuItem::new(b"Ungroup", layers::UNGROUP, Shortcut::cmd_shift(b'G')), MenuItem::separator(), MenuItem::new(b"Sounds", SOUNDS, Shortcut::NONE)] },
+        Menu { label: b"Edit", items: vec![MenuItem::disabled(b"Undo", UNDO, Shortcut::cmd(b'Z')), MenuItem::disabled(b"Redo", REDO, Shortcut::cmd_shift(b'Z')), MenuItem::separator(), MenuItem::new(b"Group", layers::GROUP, Shortcut::cmd(b'G')), MenuItem::new(b"Ungroup", layers::UNGROUP, Shortcut::cmd_shift(b'G')), MenuItem::separator(), MenuItem::new(b"Shirt Color...", SHIRT, Shortcut::NONE), MenuItem::new(b"Sounds", SOUNDS, Shortcut::NONE)] },
     ];
     let mut menu = MenuBar::new(Rect::new(0, 0, 800, 0), menus.into_iter().chain(view).collect());
     menu.layout(Theme::active()); menu
@@ -1759,6 +1764,7 @@ fn publish(win: &mut Window, app: &App, menu: &MenuBar, font_size: f32) {
     children.extend(app.layer_nodes().into_iter().map(scaled));
     children.extend(app.tab_nodes().into_iter().map(scaled));
     children.extend(app.offer_nodes().into_iter().map(scaled));
+    children.extend(app.shirt_nodes().into_iter().map(scaled));
     children.extend(app.sheet_nodes());
     if let Some(maker) = &app.maker { children.extend(maker.nodes()); }
     if let Some(dialog) = &app.session_dialog { children.extend(dialog.nodes(&app.message, app.logical_window(), l.scale)); }
@@ -2030,7 +2036,7 @@ fn deliver(app: &mut App, menu: &mut MenuBar, delivered: &breengel::Delivered, r
         Event::PointerLeave { .. } if !app.panel.down => app.pointed = app.outside(),
         _ => {}
     }
-    if let Some(handled) = layers::key(app, menu, delivered, redraw).or_else(|| layers::pointer(app, menu, delivered, redraw)).or_else(|| group::pointer(app, menu, delivered, redraw)).or_else(|| tabs::pointer(app, menu, delivered, redraw)).or_else(|| update::pointer(app, menu, delivered, redraw)) { return handled; }
+    if let Some(handled) = shirt::input(app, delivered, redraw).or_else(|| layers::key(app, menu, delivered, redraw)).or_else(|| layers::pointer(app, menu, delivered, redraw)).or_else(|| group::pointer(app, menu, delivered, redraw)).or_else(|| tabs::pointer(app, menu, delivered, redraw)).or_else(|| update::pointer(app, menu, delivered, redraw)) { return handled; }
     let changed = match delivered.event {
         Event::Timer { id: TIP, .. } => {
             let shows = change_panel(app, redraw, |p| { p.tooltip.tick(delivered.time_ns / 1_000_000); });
@@ -2139,7 +2145,7 @@ fn main() {
     let mut app = App::new(layout, (window_width, window_height));
     app.layers = layers;
     app.stage = options.explicit_canvas.then_some((options.width as i32, options.height as i32));
-    (app.sounds, app.keeper) = (Sounds::new(home.clone()), Keeper::new(home.join(versions::FOLDER)));
+    (app.sounds, app.shirt, app.keeper) = (Sounds::new(home.clone()), Shirt::of(&home), Keeper::new(home.join(versions::FOLDER)));
     app.have_group(group);
     app.update = Update::of(program);
     app.lay_out_tabs();
