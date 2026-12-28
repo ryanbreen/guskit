@@ -337,7 +337,7 @@ impl Carried {
         let (before, was) = (self.bounds(), self.arm);
         let next = match doing {
             Some(doing) => { self.sway(now, &doing, rack.scale); self.places(now, &doing, rack, view) }
-            None => { *self = Self { gone: self.gone, left: self.left.take(), ..Self::default() }; Vec::new() }
+            None => { *self = Self { shown: std::mem::take(&mut self.shown), gone: self.gone, left: self.left.take(), ..Self::default() }; Vec::new() }
         };
         // Whatever takes the place of the hand is there at once, while the hand slips back.
         if let (Some(arm), None) = (was, self.arm) { self.gone = Some((now, arm)); }
@@ -674,3 +674,17 @@ pub fn struck(beat: u8) -> Option<Struck> { Struck::of(beat >> 5) }
 
 /// Which of the two colors a person has: the one that goes with the name, or that of the number in the session.
 pub fn color_of(named: &[(String, Rgb)], name: &str, number: usize) -> Rgb { named.iter().find(|(known, _)| known == name).map_or(color_at(number), |(_, color)| *color) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The part of the window where a tool lay is drawn again once the pointer has left the drawing.
+    #[test]
+    fn a_tool_that_goes_is_taken_off_the_drawing() {
+        let (view, place) = (Clip::new(0, 0, 400, 300), Clip::new(40, 30, 50, 90));
+        let mut held = Carried { tool: Some(Tool::Pencil), shown: vec![(Key::Pencil(0, [0; 3], YELLOW), place)], ..Carried::default() };
+        assert_eq!(held.step(Instant::now(), None, &mut Rack::new(1), view), Some(place));
+        assert!(!held.shows());
+    }
+}
