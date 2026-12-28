@@ -136,7 +136,7 @@ impl Picture {
 /// The shade on the paper: how far to the right and down it falls and how soft it is, in millimeters, and how dark.
 pub const SHADE: (f32, f32, f32, f32) = (5.0, 8.0, 7.0, 0.27);
 /// The mean of each value and `half` to both sides of it, along lines of `long` values that lie `step` apart.
-pub fn mean(of: &mut [u8], long: usize, lines: usize, step: usize, next: usize, half: usize) {
+fn mean(of: &mut [u8], long: usize, lines: usize, step: usize, next: usize, half: usize) {
     let mut line = vec![0u8; long];
     for n in 0..lines {
         for (i, v) in line.iter_mut().enumerate() { *v = of[n * next + i * step]; }

@@ -1,146 +1,199 @@
 //! What metal type leaves in paper: a letter lies in a dent, with the print of its block round it, and the paper comes up
 //! again. Every wall has a sharp edge and moves, so nothing of it blurs: a wall toward the light is in shade, and the one
-//! that looks to the light is bright. It lies over a drawing on which the letter is already, and has no color of its own,
-//! so that it goes with any paint on any ground.
-use super::clay::{ease, mean, Picture};
+//! that looks to the light is bright. It lies over a drawing on which the letter is already, and leaves the letter as it is.
+//!
+//! A dent is a list of rectangles, each of one tone, so it is there in the same frame as its letter. The tones are one
+//! small picture that the program holds.
+use super::clay::{ease, mix};
 
-/// How deep the letter still lies in each of the pictures, which are side by side in one.
+/// How deep the letter still lies at each step.
 pub const DEPTHS: [f32; 6] = [1.0, 0.76, 0.54, 0.34, 0.18, 0.07];
 /// How far the block of a letter reaches beyond it to the sides, where the next one stands, and above and below, of the
 /// size of its font.
 const EDGE: (f32, f32) = (0.035, 0.09);
 /// The way of the light over the paper, from the upper left.
 const WAY: (f32, f32) = (0.63, 0.77);
-/// The color of the shade. The light is white.
-const DARK: [f32; 3] = [10.0, 9.0, 6.0];
-/// The most pixels that all of the pictures have. A larger letter fills the screen by itself, and leaves no dent.
-const MOST: i32 = 1_500_000;
+/// The most pixels that a dent has. A larger letter fills the screen by itself, and leaves none.
+const MOST: i64 = 250_000;
+/// How many tones of shade there are, and as many of light, and how large the field of each is in their picture.
+const TONES: usize = 16;
+const FIELD: (usize, usize) = (32, 8);
+/// The size of the picture of the tones.
+pub const PALETTE: (usize, usize) = (2 * FIELD.0, TONES * FIELD.1);
+
+/// How much a tone covers, of 255. The weak ones lie closer together, as an eye tells those apart best.
+const fn cover(n: usize) -> usize { (n * (22 + 2 * n) * 255 + 500) / 1000 }
+/// The tone that covers so much, of 1: below 0 for shade, above 0 for light, and 0 for nothing.
+fn tone(cover: f32) -> i8 {
+    let n = (((22.0f32 * 22.0 + 8000.0 * cover.abs()).sqrt() - 22.0) / 4.0 + 0.5).min(TONES as f32) as i8;
+    if cover < 0.0 { -n } else { n }
+}
+/// The picture of the tones, each pixel with how much it covers: the shade on the left, nearly black, and the light on the
+/// right, white.
+pub static TABLE: [u8; PALETTE.0 * PALETTE.1 * 4] = table();
+const fn table() -> [u8; PALETTE.0 * PALETTE.1 * 4] {
+    let (mut all, mut i) = ([0; PALETTE.0 * PALETTE.1 * 4], 0);
+    while i < all.len() {
+        let (x, y) = (i / 4 % PALETTE.0, i / 4 / PALETTE.0);
+        let color = if i % 4 == 3 || x >= FIELD.0 { 255 } else { 8 };
+        all[i] = (cover(y / FIELD.1 + 1) * color / 255) as u8;
+        i += 1;
+    }
+    all
+}
+
+/// A rectangle of one tone, from the letter's upper left corner. It is never larger than the field of its tone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Mark { pub x: i32, pub y: i32, pub w: i32, pub h: i32, tone: i8 }
+impl Mark {
+    /// Where its tone is in the picture of the tones.
+    pub fn field(&self) -> (i32, i32) { (if self.tone < 0 { 0 } else { FIELD.0 as i32 }, (i32::from(self.tone).abs() - 1) * FIELD.1 as i32) }
+}
 
 /// How much of each pixel a letter covers, from 0 to `full`, and how large it is on the screen: its own size, and that of
-/// its font, in device pixels. `ink` is the part of `levels` that has any: its corner and its size.
-pub struct Type<'a> { pub levels: &'a [u8], pub width: usize, pub full: u8, pub ink: [i32; 4], pub size: (i32, i32), pub font: i32 }
+/// its font, in device pixels. `ink` is the part of `levels` that has any: its corner and its size. `bright` is how bright the
+/// letter's color is, from 0 to 1. Whoever wants to read it has chosen another ground, so it says what that is like.
+pub struct Type<'a> { pub levels: &'a [u8], pub width: usize, pub full: u8, pub ink: [i32; 4], pub size: (i32, i32), pub font: i32, pub bright: f32 }
 impl Type<'_> {
+    /// How many device pixels are worked out as one: two where the letter's own pixels are that wide too, which takes a quarter
+    /// of the time. The measures of a dent are in these.
+    fn grain(&self) -> i32 { if [(self.size.0, self.width), (self.size.1, self.levels.len() / self.width)].iter().all(|(size, of)| size % (2 * *of as i32) == 0) { 2 } else { 1 } }
     /// The block of the letter, which is a little larger than what one sees of it: its left, top, right, and bottom side, from
     /// the letter's corner.
-    pub fn block(&self) -> [f32; 4] {
+    fn block(&self, grain: f32) -> [i32; 4] {
         let (rows, [x, y, w, h], font) = (self.levels.len() / self.width, self.ink, self.font as f32);
         let of = |v: i32, size: i32, all: usize| v as f32 * size as f32 / all as f32;
         let (across, down) = (|v| of(v, self.size.0, self.width), |v| of(v, self.size.1, rows));
-        [across(x) - font * EDGE.0, down(y) - font * EDGE.1, across(x + w) + font * EDGE.0, down(y + h) + font * EDGE.1]
+        // The dark edge has room beside a small letter too. On the right stands the caret.
+        let (side, above) = (font * EDGE.0, font * EDGE.1);
+        [across(x) - side - 1.5, down(y) - above, across(x + w) + side, down(y + h) + above].map(|v| (v / grain).round() as i32)
     }
-    /// What the dent takes round the letter.
-    pub fn room(&self) -> i32 { (self.font as f32 * 0.115) as i32 + 3 }
-    /// The size of one of the pictures, or none for a letter that leaves no dent.
-    pub fn cell(&self) -> Option<(i32, i32)> {
+    /// How far the dent may reach beyond the letter.
+    pub fn room(&self) -> i32 { (self.font as f32 * 0.0625) as i32 * 2 + 4 }
+    /// Whether it leaves a dent.
+    fn leaves(&self) -> bool {
         let (w, h) = (self.size.0 + 2 * self.room(), self.size.1 + 2 * self.room());
-        (self.size.0 > 0 && self.size.1 > 0 && !self.levels.is_empty() && i64::from(w) * i64::from(h) * DEPTHS.len() as i64 <= i64::from(MOST)).then_some((w, h))
+        self.size.0 > 0 && self.size.1 > 0 && !self.levels.is_empty() && i64::from(w) * i64::from(h) <= MOST
     }
-    /// The pictures of the dent, the deepest one first. The point `at` of each is the letter's upper left corner.
-    pub fn press(&self) -> Option<Picture> {
-        let ((w, h), room, font) = (self.cell()?, self.room(), self.font as f32);
-        let (wide, tall) = (w as usize, h as usize);
+    /// The dent at one of the steps of `DEPTHS`. None of it lies on another part of it.
+    pub fn press(&self, step: usize) -> Vec<Mark> {
+        if !self.leaves() { return Vec::new(); }
+        let (grain, font, depth) = (self.grain(), self.font as f32, DEPTHS[step]);
+        let (room, size) = (self.room() / grain, (self.size.0 / grain, self.size.1 / grain));
+        let (wide, tall) = ((size.0 + 2 * room) as usize, (size.1 + 2 * room) as usize);
         let rows = self.levels.len() / self.width;
+        // The letter as it is on the screen.
         let mut letter = vec![0u8; wide * tall];
-        for y in 0..self.size.1 { for x in 0..self.size.0 {
-            let from = (y as usize * rows / self.size.1 as usize) * self.width + x as usize * self.width / self.size.0 as usize;
-            letter[(y + room) as usize * wide + (x + room) as usize] = (u32::from(self.levels[from]) * 255 / u32::from(self.full)) as u8;
-        } }
-        let deep = font * 0.034;
-        let walls = [sweep(&letter, wide, deep, -1.0), sweep(&letter, wide, deep, 1.0)];
-        let mut hollow = letter.clone();
-        let half = ((font * 0.045) as usize).max(1);
-        for _ in 0..2 { mean(&mut hollow, wide, tall, 1, wide, half); mean(&mut hollow, tall, wide, wide, 1, half); }
-        // The block of a small letter leaves less.
-        // Its walls are lighter than ink, so that they never make the letter look bold.
-        let (round, strong) = (font * 0.035, 0.75 + 0.25 * ease(40.0, 120.0, font));
-        let wall = 0.24 + 0.12 * ease(40.0, 120.0, font);
-        let [left, top, right, bottom] = self.block();
-        let (half, middle) = (((right - left) * 0.5, (bottom - top) * 0.5), ((left + right) * 0.5 + room as f32, (top + bottom) * 0.5 + room as f32));
-        let block = |x: f32, y: f32| {
-            let (x, y) = ((x - middle.0).abs() - half.0 + round, (y - middle.1).abs() - half.1 + round);
-            let far = if x > 0.0 && y > 0.0 { (x * x + y * y).sqrt() } else { x.max(y) } - round;
-            (0.5 - far).clamp(0.0, 1.0)
+        let from: Vec<usize> = (0..size.0 as usize).map(|x| x * self.width / size.0 as usize).collect();
+        for y in 0..size.1 as usize {
+            let row = &self.levels[y * rows / size.1 as usize * self.width..][..self.width];
+            for (to, x) in letter[(y + room as usize) * wide + room as usize..].iter_mut().zip(&from) { *to = row[*x]; }
+        }
+
+        // On a light ground the shade does most of it, and on a dark one the light. What is like the ink stays weak right at
+        // the letter, or that would look bolder or outlined.
+        let (dark, large) = (ease(0.35, 0.75, self.bright), ease(40.0, 120.0, font));
+        let hard = (depth * 1.25).min(1.0);
+        let on = |light: f32, black: f32| mix(light, black, dark) * hard;
+        let floor = on(mix(-0.075, -0.12, large), -0.34);
+        // The left side of the block stands between two letters, and gets more light than the upper one.
+        let (shaded, beside, lit) = (on(-0.52, -0.72), on(mix(-0.34, -0.46, large), -0.62), on(0.95, 0.46 * depth));
+        // The lip of the paper round the block, which slopes the other way. The right one would show beyond the caret.
+        let (near, far) = (on(0.0, 0.16), on(-0.24, 0.0));
+        let walls = (on(mix(-0.075, -0.36, large), -0.70), on(0.95, 0.34));
+        let whole = |v: f32| (v + 0.5) as i32;
+        let long = |v: f32| whole(v / grain as f32);
+        let (deep, thick) = (long((font * 0.034).max(1.6) * depth), long((font * 0.022).max(2.0) * depth.max(0.5)));
+        let lip = long((font * 0.010).max(1.0) * depth);
+
+        let [left, top, right, bottom] = self.block(grain as f32).map(|v| v + room);
+        let round = long(font * 0.035);
+        // The part of a row that is within the block, whose corners are round.
+        let span = |y: i32| -> (i32, i32) {
+            if y < top || y >= bottom { return (0, 0); }
+            let up = (round - (y - top).min(bottom - 1 - y)).max(0) as f32 - 0.5;
+            let inset = if up > 0.0 { whole(round as f32 - (round as f32 * round as f32 - up * up).max(0.0).sqrt()) } else { 0 };
+            (left + inset, right - inset)
         };
-        let mut all = Picture::new(w * DEPTHS.len() as i32, h, (room, room));
-        for (n, depth) in DEPTHS.into_iter().enumerate() {
-            // While the block still stands on the paper, it keeps the light from it.
-            let stands = if n == 0 { 0.16 } else { 0.115 * depth };
-            let (sharp, thick) = ((depth * 1.6).min(1.0) * strong, (font * 0.02 * depth).max(0.5));
-            let (shade, bright) = (walls[0].at(deep * depth), walls[1].at(deep * depth));
-            // The wet ink shines along the wall that looks to the light.
-            let by = ((WAY.0 * deep * 0.7 * depth) as usize, (WAY.1 * deep * 0.7 * depth) as usize);
-            let pixel = |ink: u8, beyond: u8, [shade, bright, hollow]: [u8; 3], (whole, moved): (f32, f32)| {
-                let of = |v: u8| f32::from(v) / 255.0;
-                let (bare, ink) = (1.0 - of(ink), of(ink));
-                let bright = 0.9 * (of(bright) - ink).max(0.0) * sharp * bare;
-                let shine = 0.45 * (ink - of(beyond)).max(0.0) * ink * depth;
-                let print = (stands * whole + 0.24 * (whole - moved).max(0.0) * depth) * strong * bare * (1.0 - bright);
-                let dark = (wall * (of(shade) - ink).max(0.0) * sharp + 0.10 * of(hollow) * depth) * bare + 0.10 * ink * depth + print;
-                let light = (bright + shine + 0.5 * (moved - whole).max(0.0) * depth * strong * bare).min(0.9);
-                let dark = dark.min(0.85) * (1.0 - light);
-                let alpha = ((dark + light) * 255.0 + 0.5) as u8;
-                let [b, g, r] = DARK.map(|d| ((d * dark + 255.0 * light + 0.5) as u8).min(alpha));
-                [b, g, r, alpha]
-            };
-            // Most of it is the bare floor of the block's print, which is the same everywhere.
-            let floor = pixel(0, 0, [0; 3], (1.0, 1.0));
-            let inner = |v: usize, middle: f32, half: f32| (v as f32 + 0.5 - middle).abs() < half - round - thick - 1.0;
-            for y in 0..tall {
-                let (row, amid) = (y * wide, inner(y, middle.1, half.1));
-                let to = ((y * DEPTHS.len() + n) * wide) * 4;
-                for (x, to) in all.pixels[to..to + wide * 4].chunks_exact_mut(4).enumerate() {
-                    let i = row + x;
-                    let walls = [shade[i], bright[i], hollow[i]];
-                    let flat = amid && inner(x, middle.0, half.0);
-                    if flat && letter[i] == 0 && walls == [0; 3] { to.copy_from_slice(&floor); continue; }
-                    let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
-                    let print = if flat { (1.0, 1.0) } else { (block(px, py), block(px - WAY.0 * thick, py - WAY.1 * thick)) };
-                    let beyond = if x + by.0 < wide && y + by.1 < tall { letter[i + by.1 * wide + by.0] } else { 0 };
-                    to.copy_from_slice(&pixel(letter[i], beyond, walls, print));
+        let within = |(from, to): (i32, i32), x: i32| from <= x && x < to;
+        // The way to each part of a wall, in whole pixels, and whether that is its nearer half. No line of a letter is so thin that a
+        // deep wall misses it between two of them.
+        let ways: Vec<(usize, usize, bool)> = (1..=deep).rev().step_by(if deep > 5 { 2 } else { 1 }).map(|n| (whole(WAY.0 * n as f32) as usize, whole(WAY.1 * n as f32) as usize, 2 * n <= deep + 1)).collect();
+
+        let mut all: Vec<Mark> = Vec::new();
+        let (mut above, mut row) = (Vec::<usize>::new(), Vec::<usize>::new());
+        let (mut shade, mut light, mut line) = (vec![0u8; wide], vec![0u8; wide], vec![0i8; wide]);
+        let full = i32::from(self.full);
+        let flat = tone(floor);
+        for y in 0..tall {
+            shade.fill(0);
+            light.fill(0);
+            for &(dx, dy, near) in &ways {
+                let of = |v: u8| if near { v } else { (u16::from(v) * 5 / 8) as u8 };
+                if y + dy < tall { for (to, v) in shade.iter_mut().zip(&letter[(y + dy) * wide + dx..(y + dy + 1) * wide]) { *to = (*to).max(of(*v)); } }
+                if y >= dy { for (to, v) in light[dx..].iter_mut().zip(&letter[(y - dy) * wide..]) { *to = (*to).max(of(*v)); } }
+            }
+            let ink = &letter[y * wide..][..wide];
+            let y = y as i32;
+            let [here, before, after, lower, upper] = [0, -thick, thick, lip, -lip].map(|by| span(y + by));
+            for (i, to) in line.iter_mut().enumerate() {
+                let x = i as i32;
+                let bare = full - i32::from(ink[i]);
+                if bare == 0 { *to = 0; continue; }
+                // Most of it is the bare floor.
+                let inner = within(here, x) && within(before, x - thick) && within(after, x + thick);
+                if inner && bare == full && shade[i] == 0 && light[i] == 0 { *to = flat; continue; }
+                let mut v = if within(here, x) {
+                    if y < top + thick { shaded } else if !within(before, x - thick) { beside } else if !within(after, x + thick) { lit } else { floor }
+                } else if within(lower, x + lip) { near } else if y >= bottom && within(upper, x) { far } else { 0.0 };
+                let (s, l) = (f32::from(shade[i]) / full as f32, f32::from(light[i]) / full as f32);
+                if s > 0.0 && s >= l { v = v.min(walls.0 * s + floor * (1.0 - s)); } else if l > 0.0 { v = v.max(walls.1 * l + floor * (1.0 - l)); }
+                *to = tone(v * bare as f32 / full as f32);
+            }
+            // Rows are mostly like the one above, so most of them only make its rectangles higher.
+            std::mem::swap(&mut above, &mut row);
+            row.clear();
+            let (mut x, mut last) = (0, above.iter().peekable());
+            while x < wide {
+                let (from, v) = (x, line[x]);
+                while x < wide && line[x] == v { x += 1; }
+                if v == 0 { continue; }
+                while last.next_if(|n| all[**n].x < from as i32).is_some() {}
+                match last.peek().map(|n| **n).filter(|n| (all[*n].x, all[*n].w, all[*n].tone) == (from as i32, (x - from) as i32, v)) {
+                    Some(n) => { all[n].h += 1; row.push(n); }
+                    None => { row.push(all.len()); all.push(Mark { x: from as i32, y, w: (x - from) as i32, h: 1, tone: v }); }
                 }
             }
         }
-        Some(all)
+        let large = |m: Mark| Mark { x: (m.x - room) * grain, y: (m.y - room) * grain, w: m.w * grain, h: m.h * grain, ..m };
+        all.into_iter().map(large).flat_map(|m| (0..m.h).step_by(FIELD.1).flat_map(move |y| (0..m.w).step_by(FIELD.0).map(move |x| {
+            Mark { x: m.x + x, y: m.y + y, w: (m.w - x).min(FIELD.0 as i32), h: (m.h - y).min(FIELD.1 as i32), tone: m.tone }
+        }))).collect()
     }
-}
-/// What a letter covers on its way along the light, by so many whole steps.
-struct Sweep(Vec<Vec<u8>>);
-impl Sweep {
-    /// The same after a way that ends between two steps.
-    fn at(&self, long: f32) -> Vec<u8> {
-        let step = (long as usize).min(self.0.len() - 2);
-        let part = ((long - step as f32).clamp(0.0, 1.0) * 256.0) as u32;
-        self.0[step].iter().zip(&self.0[step + 1]).map(|(a, b)| ((u32::from(*a) * (256 - part) + u32::from(*b) * part) >> 8) as u8).collect()
-    }
-}
-fn sweep(letter: &[u8], wide: usize, long: f32, sign: f32) -> Sweep {
-    let mut all = vec![letter.to_vec()];
-    for step in 1..=long as usize + 1 {
-        let by = ((WAY.0 * step as f32).round() as usize + (WAY.1 * step as f32).round() as usize * wide).min(letter.len());
-        let mut next = all[step - 1].clone();
-        // The cell has room for all of the way, so nothing comes in again at the other side.
-        if sign > 0.0 { for (to, from) in next[by..].iter_mut().zip(letter) { *to = (*to).max(*from); } } else { for (to, from) in next.iter_mut().zip(&letter[by..]) { *to = (*to).max(*from); } }
-        all.push(next);
-    }
-    Sweep(all)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// What a font leaves empty beside a letter belongs to the next one: no picture of the dent reaches there, nor into the
-    /// picture beside it.
+    /// No step of a dent covers what the letter covers whole, so that is in its full color from the first frame on, nor what a
+    /// font leaves empty beside a letter, which belongs to the next one.
     #[test]
-    fn a_dent_ends_with_its_letter() {
+    fn a_dent_ends_with_its_letter_and_leaves_it_as_it_is() {
         let (wide, ink, high) = (60usize, 30usize, 48usize);
         let levels: Vec<u8> = (0..wide * high).map(|i| if i % wide < ink { 16 } else { 0 }).collect();
-        let letter = Type { levels: &levels, width: wide, full: 16, ink: [0, 0, ink as i32, high as i32], size: (wide as i32, high as i32), font: 64 };
-        let (picture, (cell, _), room) = (letter.press().unwrap(), letter.cell().unwrap(), letter.room());
-        for (i, px) in picture.pixels.chunks_exact(4).enumerate() {
-            let x = i as i32 % picture.w % cell - room;
-            assert!(px[3] == 0 || (-room..ink as i32 + room).contains(&x), "{px:?} at {x}, in picture {}", i as i32 % picture.w / cell);
-            assert!(px[..3].iter().all(|v| *v <= px[3]));
+        for bright in [0.0, 1.0] {
+            let letter = Type { levels: &levels, width: wide, full: 16, ink: [0, 0, ink as i32, high as i32], size: (wide as i32, high as i32), font: 64, bright };
+            let room = letter.room();
+            for step in 0..DEPTHS.len() {
+                let marks = letter.press(step);
+                assert!(marks.len() > 4);
+                for m in marks {
+                    assert!(m.x >= ink as i32 || m.x + m.w <= 0 || m.y >= high as i32 || m.y + m.h <= 0, "{m:?} lies on the letter at step {step}");
+                    assert!(m.x >= -room && m.x + m.w <= ink as i32 + room && m.y >= -room && m.y + m.h <= high as i32 + room, "{m:?} at step {step}");
+                    assert!(m.tone != 0 && m.w <= FIELD.0 as i32 && m.h <= FIELD.1 as i32);
+                }
+            }
         }
     }
 }

@@ -53,12 +53,12 @@ impl App {
     /// Bring the tool in the hand to where the pointer is now. Returns the parts of the window that changed.
     pub fn carry(&mut self, now: Instant, menu: bool, shape: Shape) -> Vec<Clip> {
         let doing = self.doing(menu, shape);
-        let shown: Vec<Key> = self.hold.own.keys().chain(self.hold.dents.keys()).chain(self.cursors.carried().flat_map(Carried::keys)).collect();
+        let shown: Vec<Key> = self.hold.own.keys().chain(self.cursors.carried().flat_map(Carried::keys)).collect();
         self.hold.rack.take(&shown);
         let likely = self.chosen_tool().filter(|_| doing.is_none() && !self.panel.is_open() && !self.panel.down).map_or_else(Vec::new, |tool| at_rest(tool, self.paint(), self.sleeve()));
         let view = self.view.window;
         let mut parts: Vec<Clip> = self.hold.own.step(now, doing, &mut self.hold.rack, view).into_iter().collect();
-        parts.extend(self.hold.dents.step(now, self.text.as_ref(), &self.view, &mut self.hold.rack));
+        parts.extend(self.hold.dents.step(now, self.text.as_ref(), &self.view));
         self.hold.order(now, self.cursors.things(), likely);
         // The frame round the text gives a little under each strike.
         let jolts = self.text.is_some() && self.hold.dents.jolts(now);
@@ -84,7 +84,8 @@ impl App {
         self.hold.struck = Some(now);
         self.beats(kind);
         if matches!(kind, Struck::Letter | Struck::Bell) {
-            if let Some((text, number)) = self.text.as_ref().and_then(|text| Some((text, text.last_letter()?))) { self.hold.dents.strike(now, text, number, held); }
+            let color = self.paint().color;
+            if let Some((text, number)) = self.text.as_ref().and_then(|text| Some((text, text.last_letter()?))) { self.hold.dents.strike(now, text, number, held, color); }
         }
         self.hear_strike(kind, if held { 0.5 } else { 1.0 });
     }
@@ -176,7 +177,7 @@ mod tests {
         let (mut app, mut pointer) = writing_app();
         let v = app.layout.view;
         pointer.click(&mut app, (v.x + 100, v.y + 100));
-        let dents = |app: &mut App, now: Instant| { let App { hold, text, view, .. } = app; hold.dents.step(now, text.as_ref(), view, &mut hold.rack); hold.dents.keys().count() };
+        let dents = |app: &mut App, now: Instant| { let App { hold, text, view, .. } = app; hold.dents.step(now, text.as_ref(), view); hold.dents.count() };
         let from = Instant::now();
         for (n, letter) in ["w", "o", "r"].into_iter().enumerate() {
             app.hold.struck = None;

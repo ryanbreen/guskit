@@ -7,8 +7,9 @@
 //! nothing. The desktop hides its own pointer over the canvas while a tool shows there (`super::in_hand`), so what
 //! follows the hand is this alone.
 use super::{canvas::{materials, textures::Paint}, cursors::{color_at, overlap}, libgfx, text::Text, union, view::View, Clip, Surface};
-use gus_tools::{Grasp, Hole, Piece, Side, Type, DEPTHS, LEANS, OPENS, TIPS};
-use libgfx::blit::Texture;
+use gus_tools::{Grasp, Hole, Piece, Side, Type, DEPTHS, LEANS, OPENS, PALETTE, TABLE, TIPS};
+use bgl::DeclaredFixture;
+use libgfx::{blit::Texture, surface::Format};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -45,8 +46,6 @@ const STRIKES: Duration = Duration::from_millis(50);
 const RISES: [u64; DEPTHS.len()] = [50, 90, 130, 180, 240, 310];
 /// The most dents at a time, of a paste or of many fingers at once.
 const DENTS: usize = 8;
-/// The most bytes of dents that are kept, beside the tools.
-const PRESSED: usize = 12 << 20;
 /// A key that is held strikes no more often than this, and one that is pressed over and over than this.
 pub const REPEATS: Duration = Duration::from_millis(125);
 pub const APART: Duration = Duration::from_millis(28);
@@ -67,12 +66,10 @@ impl Struck { fn of(number: u8) -> Option<Self> { [Self::Letter, Self::Space, Se
 
 /// One picture, by what it shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Key { Hand(Grasp, Side), Arm(Rgb, Side), Hole(Rgb, Side, usize), Pencil(i32, Rgb, Rgb), Eraser(i32, Rgb), Brush(i32, (u8, Rgb), Rgb), Bucket(i32, (u8, Rgb)), Typebar,
-    /// The dent of a letter: its font and glyph, the size of the font, and its own, in device pixels.
-    Dent((usize, u16), i32, (i32, i32)) }
+pub enum Key { Hand(Grasp, Side), Arm(Rgb, Side), Hole(Rgb, Side, usize), Pencil(i32, Rgb, Rgb), Eraser(i32, Rgb), Brush(i32, (u8, Rgb), Rgb), Bucket(i32, (u8, Rgb)), Typebar }
 impl Key {
-    /// Draw it, a dent from what its letter covers. This takes some tens of milliseconds.
-    fn make(self, scale: i32, letter: Option<Letter>) -> Option<Fresh> {
+    /// Draw it. This takes some tens of milliseconds.
+    fn make(self, scale: i32) -> Option<Fresh> {
         const SIDE: i32 = 256;
         let paint = |(texture, color)| Paint { texture, color };
         // A texture is on the brush and in the bucket as on the drawing. One that flows is there as it is at one moment.
@@ -95,7 +92,6 @@ impl Key {
             Self::Brush(lean, p, lacquer) => held(paint(p), &cloth(paint(p)), &|paint| Piece::Brush { lean, paint, lacquer }.make(scale)),
             Self::Bucket(tip, p) => held(paint(p), &cloth(paint(p)), &|paint| Piece::Bucket { tip, paint }.make(scale)),
             Self::Typebar => Piece::Typebar.make(scale),
-            Self::Dent(_, font, size) => { let Letter { levels, width, ink } = letter?; gus_tools::Made { picture: Type { levels: &levels, width, full: libcollab::coverage::FULL, ink, size, font }.press()?, wrist: (0, 0) } }
         };
         let (at, size) = (made.picture.at, (made.picture.w, made.picture.h));
         let every = |from: i32, to: i32| (from + 2 * scale..to).step_by(4 * scale as usize);
@@ -118,8 +114,6 @@ impl Key {
         }
     }
 }
-/// How much of each of its pixels a letter covers, which its dent is made from.
-struct Letter { levels: Vec<u8>, width: usize, ink: [i32; 4] }
 /// `solid` has the places of it that cover what is below, as seen from its point.
 struct Fresh { image: libimg::Decoded<'static>, at: (i32, i32), wrist: (i32, i32), size: (i32, i32), solid: Vec<(i32, i32)> }
 struct Ready { texture: Texture, at: (i32, i32), wrist: (i32, i32), size: (i32, i32), solid: Vec<(i32, i32)>, used: Instant }
@@ -138,7 +132,7 @@ pub struct Wants { now: Vec<Key>, soon: Vec<Key> }
 
 /// What the thread has to do, and what it did.
 #[derive(Default)]
-struct Queue { todo: VecDeque<Key>, letters: BTreeMap<Key, Letter>, making: Option<Key>, made: Vec<(Key, Option<Fresh>)>, over: bool }
+struct Queue { todo: VecDeque<Key>, making: Option<Key>, made: Vec<(Key, Option<Fresh>)>, over: bool }
 #[derive(Default)]
 struct Shared { queue: Mutex<Queue>, wake: Condvar }
 impl Shared { fn queue(&self) -> MutexGuard<'_, Queue> { self.queue.lock().unwrap_or_else(PoisonError::into_inner) } }
@@ -153,9 +147,8 @@ impl Maker {
             while !queue.over {
                 queue.making = queue.todo.pop_front();
                 let Some(key) = queue.making else { queue = theirs.wake.wait(queue).unwrap_or_else(PoisonError::into_inner); continue };
-                let letter = queue.letters.remove(&key);
                 drop(queue);
-                let fresh = key.make(scale, letter);
+                let fresh = key.make(scale);
                 queue = theirs.queue();
                 queue.making = None;
                 queue.made.push((key, fresh));
@@ -172,8 +165,6 @@ impl Drop for Maker { fn drop(&mut self) { self.0.queue().over = true; self.0.wa
 pub struct Rack {
     scale: i32,
     ready: BTreeMap<Key, Ready>,
-    /// The letters whose dents are wanted.
-    letters: BTreeMap<Key, Letter>,
     maker: Option<Maker>,
     /// When there was no room for a picture, or no thread.
     refused: Option<Instant>,
@@ -202,7 +193,6 @@ impl Rack {
         }
         let Some(Maker(shared)) = &self.maker else { return };
         let mut queue = shared.queue();
-        queue.letters = std::mem::take(&mut self.letters);
         let mut known: BTreeSet<Key> = queue.making.into_iter().chain(queue.made.iter().map(|(key, _)| *key)).collect();
         let before: BTreeMap<Key, usize> = queue.todo.drain(..).enumerate().map(|(i, key)| (key, i)).collect();
         if rests { return; }
@@ -228,13 +218,10 @@ impl Rack {
     }
     /// Let go of what was not used for longest, until the rest has room.
     fn make_room(&mut self, shown: &[Key]) {
-        for (dents, room) in [(false, ROOM), (true, PRESSED)] {
-            let of = |key: &Key| matches!(key, Key::Dent(..)) == dents;
-            let mut all: usize = self.ready.iter().filter(|(key, _)| of(key)).map(|(_, r)| r.bytes()).sum();
-            while all > room {
-                let Some(oldest) = self.ready.iter().filter(|(key, _)| of(key) && !shown.contains(key)).min_by_key(|(_, r)| r.used).map(|(key, _)| *key) else { break };
-                all -= self.ready.remove(&oldest).map_or(0, |r| r.bytes());
-            }
+        let mut all: usize = self.ready.values().map(Ready::bytes).sum();
+        while all > ROOM {
+            let Some(oldest) = self.ready.iter().filter(|(key, _)| !shown.contains(key)).min_by_key(|(_, r)| r.used).map(|(key, _)| *key) else { return };
+            all -= self.ready.remove(&oldest).map_or(0, |r| r.bytes());
         }
     }
     /// The picture for that, or the nearest one that is there.
@@ -556,60 +543,86 @@ impl Typing {
 /// The letters that were struck last, each in its dent until the paper has come up again. It lies over a letter that is
 /// there already and stays as it is.
 #[derive(Default)]
-pub struct Dents { struck: Vec<Dent>, shown: Vec<(Key, Clip, Option<i32>)>, wants: Vec<Key> }
-struct Dent { since: Instant, number: usize, name: (usize, u16) }
+pub struct Dents {
+    struck: Vec<Dent>,
+    shown: Vec<Shown>,
+    tones: Option<Texture>,
+    /// The sheets that dents were on, for the next ones.
+    spare: Vec<Surface>,
+}
+struct Dent { since: Instant, number: usize, name: (usize, u16), bright: f32 }
+/// A dent in the window: where its letter is, how far it reaches beyond that, what it was worked out from, and a sheet with it
+/// in the upper left corner. It has none if the graphics card had no room: the letter is there anyway.
+struct Shown { place: Clip, room: i32, of: Pressed, sheet: Option<Surface> }
+/// The number of a letter, which one that is, its step, the size of its font, and its own.
+type Pressed = (usize, (usize, u16), usize, i32, (i32, i32));
+impl Shown { fn bounds(&self) -> Clip { let (r, room) = (self.place, self.room); Clip::new(r.x - room, r.y - room, r.w + 2 * room, r.h + 2 * room) } }
 impl Dents {
-    /// The letter of that number was struck. One of a key that is held leaves less.
-    pub fn strike(&mut self, now: Instant, text: &Text, number: usize, held: bool) {
+    /// The letter of that number was struck, in a color. One of a key that is held leaves less.
+    pub fn strike(&mut self, now: Instant, text: &Text, number: usize, held: bool, [r, g, b]: Rgb) {
         let Some(letter) = text.letter(number) else { return };
         if self.struck.len() == DENTS { self.struck.remove(0); }
-        self.struck.push(Dent { since: if held { now.checked_sub(Duration::from_millis(RISES[1])).unwrap_or(now) } else { now }, number, name: letter.name });
+        let bright = (0.3 * f32::from(r) + 0.59 * f32::from(g) + 0.11 * f32::from(b)) / 255.0;
+        self.struck.push(Dent { since: if held { now.checked_sub(Duration::from_millis(RISES[1])).unwrap_or(now) } else { now }, number, name: letter.name, bright });
     }
     /// Whether the last blow still jolts what is round the text.
     pub fn jolts(&self, now: Instant) -> bool { self.struck.last().is_some_and(|dent| now.saturating_duration_since(dent.since) < STRIKES) }
-    /// Those that show, so that they stay.
-    pub fn keys(&self) -> impl Iterator<Item = Key> + '_ { self.shown.iter().map(|(key, ..)| *key) }
+    #[cfg(test)]
+    pub fn count(&self) -> usize { self.shown.len() }
     pub fn wake(&self, now: Instant) -> Option<Duration> {
         self.struck.iter().filter_map(|dent| RISES.into_iter().map(|ms| dent.since + Duration::from_millis(ms)).find(|due| *due > now)).min().map(|due| due - now).or((!self.struck.is_empty()).then_some(Duration::ZERO))
     }
     /// Go on to `now`. Returns the part of the window that changed.
-    pub fn step(&mut self, now: Instant, text: Option<&Text>, view: &View, rack: &mut Rack) -> Option<Clip> {
+    pub fn step(&mut self, now: Instant, text: Option<&Text>, view: &View) -> Option<Clip> {
         if self.struck.is_empty() && self.shown.is_empty() { return None; }
-        self.wants.clear();
-        let mut next = Vec::new();
+        let mut before = std::mem::take(&mut self.shown);
+        let mut changed: Vec<Clip> = Vec::new();
         self.struck.retain(|dent| {
             let age = now.saturating_duration_since(dent.since).as_millis() as u64;
             // One that was taken away again, or whose text is done, leaves nothing.
             let (Some(step), Some((letter, size))) = (RISES.iter().position(|end| age < *end), text.and_then(|text| Some((text.letter(dent.number)?, text.letter_size()))).filter(|(letter, _)| letter.name == dent.name)) else { return false };
             let (place, font) = (view.part(letter.place), view.long(size));
-            let key = Key::Dent(letter.name, font, (place.w, place.h));
-            let of = Type { levels: letter.levels, width: letter.place.w as usize, full: libcollab::coverage::FULL, ink: letter.ink, size: (place.w, place.h), font };
-            let Some((w, h)) = of.cell().filter(|_| !overlap(place, view.window).is_empty()) else { return true };
-            self.wants.push(key);
-            match rack.ready.get(&key) {
-                Some(ready) => next.push((key, Clip::new(place.x - ready.at.0, place.y - ready.at.1, w, h), Some(step as i32 * w))),
-                // Until it is there, the block alone keeps the light from the paper: so the blow is seen with the letter.
+            if overlap(place, view.window).is_empty() { return true; }
+            let of = (dent.number, dent.name, step, font, (place.w, place.h));
+            let shown = match before.iter().position(|shown| shown.of == of).map(|i| before.swap_remove(i)) {
+                Some(shown) if shown.place == place => shown,
+                // The view moved.
+                Some(shown) => { changed.push(shown.bounds()); let shown = Shown { place, ..shown }; changed.push(shown.bounds()); shown }
                 None => {
-                    let [x, y, right, bottom] = of.block().map(|v| v.round() as i32);
-                    next.push((key, Clip::new(place.x + x, place.y + y, right - x, bottom - y), None));
-                    rack.letters.entry(key).or_insert_with(|| Letter { levels: letter.levels.to_vec(), width: letter.place.w as usize, ink: letter.ink });
+                    let letter = Type { levels: letter.levels, width: letter.place.w as usize, full: libcollab::coverage::FULL, ink: letter.ink, size: (place.w, place.h), font, bright: dent.bright };
+                    let mut shown = Shown { place, room: letter.room(), of, sheet: None };
+                    shown.sheet = sheet(&letter, step, shown.bounds(), &mut self.tones, &mut self.spare).inspect_err(|e| eprintln!("Gus Kit: a letter leaves no dent: {e}")).ok().flatten();
+                    changed.push(shown.bounds());
+                    shown
                 }
-            }
+            };
+            self.shown.push(shown);
             true
         });
-        if next == self.shown { return None; }
-        let changed = self.shown.iter().filter(|dent| !next.contains(dent)).chain(next.iter().filter(|dent| !self.shown.contains(dent))).map(|(_, r, _)| *r).reduce(union);
-        self.shown = next;
-        changed.map(|r| overlap(r, view.window)).filter(|r| !r.is_empty())
+        changed.extend(before.iter().map(Shown::bounds));
+        self.spare.extend(before.into_iter().filter_map(|shown| shown.sheet));
+        if self.struck.is_empty() { self.spare.clear(); }
+        changed.into_iter().reduce(union).map(|r| overlap(r, view.window)).filter(|r| !r.is_empty())
     }
-    pub fn draw(&self, fb: &mut Surface, rack: &Rack) {
-        for (key, r, from) in &self.shown {
-            match (rack.ready.get(key), from) {
-                (Some(ready), Some(from)) => libgfx::blit::blit_over_parts(fb, &ready.texture, &[(*r, (*from, 0))]),
-                _ => libgfx::shapes::shade_rounded(fb, r.x, r.y, r.w, r.h, (r.h / 28).max(1), [0; 4], libgfx::color::Color::rgb(0, 0, 0), 34),
-            }
-        }
+    pub fn draw(&self, fb: &mut Surface) {
+        for shown in &self.shown { if let Some(sheet) = &shown.sheet { libgfx::blit::blit_over_parts(fb, sheet, &[(shown.bounds(), (0, 0))]); } }
     }
+    /// After the graphics card refused a frame: make them again.
+    pub fn drop_pictures(&mut self) { (self.shown, self.tones, self.spare) = Default::default(); }
+}
+/// The dent of a letter at a step, on a sheet that is at least as large as `r`. `None` for a letter that leaves none.
+fn sheet(letter: &Type, step: usize, r: Clip, tones: &mut Option<Texture>, spare: &mut Vec<Surface>) -> Result<Option<Surface>, String> {
+    let room = letter.room();
+    let parts: Vec<(Clip, (i32, i32))> = letter.press(step).iter().map(|m| (Clip::new(m.x + room, m.y + room, m.w, m.h), m.field())).collect();
+    if parts.is_empty() { return Ok(None); }
+    let tones = match tones { Some(tones) => tones, none => none.insert(Texture::from_fixture(DeclaredFixture::table(&TABLE), PALETTE.0, PALETTE.1, Format::BGRA_PREMULTIPLIED).map_err(|e| format!("tones: {e}"))?) };
+    let fits = |sheet: &Surface| sheet.width() as i32 >= r.w && sheet.height() as i32 >= r.h;
+    let mut sheet = match spare.iter().position(fits) { Some(i) => spare.swap_remove(i), None => Surface::new(r.w as usize, r.h as usize, Format::BGRA_PREMULTIPLIED).map_err(|e| format!("sheet: {e}"))? };
+    sheet.batch(|sheet| {
+        libgfx::shapes::clear_rects(sheet, &[Clip::new(0, 0, r.w, r.h)]);
+        libgfx::blit::blit_parts(sheet, tones, &parts, 1);
+    });
+    sheet.error().map_or(Ok(Some(sheet)), |e| Err(format!("sheet: {e}")))
 }
 
 /// What this user's own hand holds, and what it did last with a text.
@@ -637,7 +650,6 @@ impl Hold {
     pub fn order<'a>(&mut self, now: Instant, others: impl Iterator<Item = (&'a Carried, &'a Typing)>, likely: Vec<Key>) {
         let (mut own, mut theirs, mut soon) = (self.own.wants.now.clone(), Vec::new(), likely);
         soon.extend(&self.own.wants.soon);
-        own.extend(&self.dents.wants);
         for (carried, typing) in others {
             theirs.extend(carried.wants.now.iter().copied().chain(typing.wants()));
             soon.extend(&carried.wants.soon);

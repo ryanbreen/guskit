@@ -12,7 +12,7 @@ mod sleeve;
 
 pub use clay::Picture;
 pub use gear::{Paint, LEANS, TIPS};
-pub use press::{Type, DEPTHS};
+pub use press::{Mark, Type, DEPTHS, PALETTE, TABLE};
 pub use sleeve::{Hole, OPENS};
 use clay::V;
 use hand::{At, Pose};

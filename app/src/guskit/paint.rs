@@ -377,7 +377,7 @@ pub(super) fn render(fb: &mut Surface, app: &mut App, menu: &MenuBar, font: &mut
     fb.push_clip(app.view.window);
     app.jiggle.draw_drops(fb, &app.view, std::time::Instant::now(), |owner| if owner == OWN { accent } else { rgb(app.cursors.color(owner)) });
     app.draw_selection(fb, accent);
-    app.hold.dents.draw(fb, &app.hold.rack);
+    app.hold.dents.draw(fb);
     app.draw_text_marks(fb, accent);
     app.draw_corners(fb, accent);
     app.draw_way_back(fb, accent);

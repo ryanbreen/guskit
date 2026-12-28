@@ -9,8 +9,8 @@ typing. Return, the arrow keys, Home, End, Backspace, Shift with the arrows, a d
 cut, and paste work as in the desktop's text fields. A drag from inside the frame moves the text. A line goes on
 below once it is as long as the window was wide when the text was begun.
 
-Each letter lands as metal type does on paper. It is there at once, in the print of its block, and lies in a dent with one wall in
-the shade and one in the light. The paper comes up again within a third of a second, for each letter by itself, so quick typing leaves a short
+Each letter lands as metal type does on paper. It is there at once in its full color, and lies in the print of its block, with one wall in
+the shade and one in the light. The first frame has the deepest dent. The paper comes up again within a third of a second, for each letter by itself, so quick typing leaves a short
 trail. The frame gives a little, and the strike is [heard](guskit-sounds.md). A bell rings when a line nears its end, and Return brings the carriage back. The
 letters never wait for any of it. Typing, a paste, and a key that is held are as quick as without. A paste leaves one dent, and a key that
 is held leaves shallow ones.
@@ -30,9 +30,10 @@ shows while it is written is the drawing with the very operations done that the 
 have smooth edges in a still color, with 16 levels of coverage. A moving texture belongs to a pixel whole, so
 there a letter's edge is a pixel's edge.
 
-A dent is a picture over the drawing and no part of it. `libs/gus-tools/src/press.rs` makes it from the letter's coverage, in six depths,
-on the thread that also draws the [tools](guskit-tools.md). Until it is there, a gray block does. A letter that fills most of a
-large screen leaves none.
+A dent lies over the drawing and is no part of it. `libs/gus-tools/src/press.rs` works it out from the letter's coverage, in six depths,
+as rectangles of a few tones, which takes less than a tenth of a millisecond for most letters. So it needs no thread and is never late. On a light
+ground the shade does most of it, and on a dark one the light. The color of the letter tells which: a bright letter is for a dark ground. A letter
+that fills most of a large screen leaves none.
 
 ## In a session
 

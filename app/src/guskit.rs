@@ -407,6 +407,7 @@ impl App {
         self.layers.drop_pictures();
         self.living.yield_room();
         self.slosh.drop_pictures();
+        self.hold.dents.drop_pictures();
         self.hold.rack.drop_pictures();
         if let Some(maker) = &mut self.maker { maker.start_over(); }
         // Their memory is free when the work that is under way is done, and what comes after that waits for all of it.
