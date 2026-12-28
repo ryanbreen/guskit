@@ -7,7 +7,7 @@ use libfont::{crossings::Crossings, Font, GlyphLayout};
 use std::collections::BTreeMap;
 
 /// The coverage of one letter, from its place against the pen and the top of its line.
-pub struct Glyph { x: i32, y: i32, width: usize, levels: Vec<u8> }
+pub struct Glyph { x: i32, y: i32, width: usize, levels: Vec<u8>, ink: [i32; 4] }
 impl Glyph {
     /// `None` for one that draws nothing, as a space does, or that the font has no sound outline for.
     fn new(font: &Font, glyph: u16, size: i32) -> Option<Self> {
@@ -28,11 +28,13 @@ impl Glyph {
             }
             levels.extend(row.iter().map(|v| (v / 8.0 * f32::from(FULL) + 0.5) as u8).map(|v| v.min(FULL)));
         }
-        Some(Self { x: x_offset, y: y_offset, width, levels })
+        let ink = (0..levels.len()).filter(|i| levels[*i] > 0).map(|i| Clip::new((i % width) as i32, (i / width) as i32, 1, 1)).reduce(super::union).map_or([0; 4], |r| [r.x, r.y, r.w, r.h]);
+        Some(Self { x: x_offset, y: y_offset, width, levels, ink })
     }
 }
-/// One letter where it stands on the drawing: which one it is, its place, and how much of each pixel there it covers.
-pub struct Set<'a> { pub name: (usize, u16), pub place: Clip, pub levels: &'a [u8] }
+/// One letter where it stands on the drawing: which one it is, its place, how much of each pixel there it covers, and the part
+/// of them that it covers at all.
+pub struct Set<'a> { pub name: (usize, u16), pub place: Clip, pub levels: &'a [u8], pub ink: [i32; 4] }
 /// Add to each pixel of `row` how much of it lies between `from` and `to`.
 fn cover(row: &mut [f32], from: f32, to: f32) {
     let (from, to) = (from.max(0.0), to.min(row.len() as f32));
@@ -103,8 +105,8 @@ impl Setting {
     /// The letter of that number, with their corner at `at`; `None` for one that draws nothing.
     pub fn letter<'a>(&self, number: usize, at: (i32, i32), glyphs: &'a Glyphs) -> Option<Set<'a>> {
         let &(from, glyph, x, y) = self.letters.get(number)?;
-        let g = glyphs.get(&(from, glyph))?.as_ref().filter(|g| g.width > 0 && !g.levels.is_empty())?;
-        Some(Set { name: (from, glyph), place: Clip::new(at.0 + x + g.x, at.1 + y + g.y, g.width as i32, (g.levels.len() / g.width) as i32), levels: &g.levels })
+        let g = glyphs.get(&(from, glyph))?.as_ref().filter(|g| g.ink[2] > 0)?;
+        Some(Set { name: (from, glyph), place: Clip::new(at.0 + x + g.x, at.1 + y + g.y, g.width as i32, (g.levels.len() / g.width) as i32), levels: &g.levels, ink: g.ink })
     }
     /// The part of the drawing that the letters cover with their corner at `at`, and how much of each of its pixels;
     /// `None` if that is none of it.

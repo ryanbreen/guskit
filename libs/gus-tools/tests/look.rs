@@ -39,6 +39,9 @@ fn a_tool_lies_to_the_lower_right_of_its_point() {
         let solid: Vec<(i32, i32)> = (0..p.h).flat_map(|y| (0..p.w).map(move |x| (x, y))).filter(|(x, y)| p.pixels[((y * p.w + x) * 4 + 3) as usize] > 200).map(|(x, y)| (x - p.at.0, y - p.at.1)).collect();
         assert!(solid.len() > 2000, "{name} shows {} pixels", solid.len());
         assert!(p.pixels.chunks_exact(4).all(|px| px[..3].iter().all(|v| *v <= px[3])), "{name} is brighter than it covers");
+        // Behind the wrist there is no more of an arm than one and a half hands, which are 180 millimeters long.
+        let long = solid.iter().map(|p| (p.0 as f32).hypot(p.1 as f32)).fold(0.0, f32::max) / (1.1 * S as f32);
+        assert!(!name.starts_with("arm") || long < 1.5 * 180.0 + 35.0, "{name} is {long} millimeters long");
         if name.starts_with("arm") || name.starts_with("hole") { continue; }
         let (left, up): (Vec<_>, Vec<_>) = (solid.iter().filter(|p| p.0 < -46 * S).collect(), solid.iter().filter(|p| p.1 < -112 * S).collect());
         assert!(left.is_empty() && up.is_empty(), "{name} reaches {} and {} pixels too far", left.len(), up.len());

@@ -9,9 +9,11 @@ typing. Return, the arrow keys, Home, End, Backspace, Shift with the arrows, a d
 cut, and paste work as in the desktop's text fields. A drag from inside the frame moves the text. A line goes on
 below once it is as long as the window was wide when the text was begun.
 
-Each letter lands as on a typewriter: its bar strikes the paper and falls back within a tenth of a second, the frame gives a
-little, and it is [heard](guskit-sounds.md). A bell rings when a line nears its end, and Return brings the carriage back. The
-letters never wait for any of it. Typing, a paste, and a key that is held are as quick as without.
+Each letter lands as metal type does on paper. It is there at once, in the print of its block, and lies in a dent with one wall in
+the shade and one in the light. The paper comes up again within a third of a second, for each letter by itself, so quick typing leaves a short
+trail. The frame gives a little, and the strike is [heard](guskit-sounds.md). A bell rings when a line nears its end, and Return brings the carriage back. The
+letters never wait for any of it. Typing, a paste, and a key that is held are as quick as without. A paste leaves one dent, and a key that
+is held leaves shallow ones.
 
 **Letters**, which takes the place of Size while Text is chosen, has twelve fonts, each name written in its own,
 and eight sizes from 16 to 240 pixels. The current color and texture apply, so letters can be brick, or lava that
@@ -28,6 +30,10 @@ shows while it is written is the drawing with the very operations done that the 
 have smooth edges in a still color, with 16 levels of coverage. A moving texture belongs to a pixel whole, so
 there a letter's edge is a pixel's edge.
 
+A dent is a picture over the drawing and no part of it. `libs/gus-tools/src/press.rs` makes it from the letter's coverage, in six depths,
+on the thread that also draws the [tools](guskit-tools.md). Until it is there, a gray block does. A letter that fills most of a
+large screen leaves none.
+
 ## In a session
 
 The machine that writes draws the letters and sends how much of each pixel they cover (`DrawOp::Letters`), so the
@@ -39,7 +45,7 @@ it stays open to be made smaller or given up, and until then no save, no close, 
 The receiver checks everything before it draws: the runs must fill exactly the area, and the texture must be a known one. Anything else ends the connection and changes nothing.
 
 The others see a text
-once it is done. While it is written they see your pointer where the letters land, with the bar that strikes. The host puts it in its place among what the others draw. A save before
+once it is done. While it is written they see your pointer where the letters land, and the bar of a typewriter there for a moment at each letter. The host puts it in its place among what the others draw. A save before
 the host's answer has the text too. An Undo takes the letters out of the session's log, so texts that were tried
 and taken back leave next to nothing there.
 

@@ -95,7 +95,7 @@ impl Key {
             Self::Brush(lean, p, lacquer) => held(paint(p), &cloth(paint(p)), &|paint| Piece::Brush { lean, paint, lacquer }.make(scale)),
             Self::Bucket(tip, p) => held(paint(p), &cloth(paint(p)), &|paint| Piece::Bucket { tip, paint }.make(scale)),
             Self::Typebar => Piece::Typebar.make(scale),
-            Self::Dent(_, font, size) => { let Letter { levels, width } = letter?; gus_tools::Made { picture: Type { levels: &levels, width, full: libcollab::coverage::FULL, size, font }.press()?, wrist: (0, 0) } }
+            Self::Dent(_, font, size) => { let Letter { levels, width, ink } = letter?; gus_tools::Made { picture: Type { levels: &levels, width, full: libcollab::coverage::FULL, ink, size, font }.press()?, wrist: (0, 0) } }
         };
         let (at, size) = (made.picture.at, (made.picture.w, made.picture.h));
         let every = |from: i32, to: i32| (from + 2 * scale..to).step_by(4 * scale as usize);
@@ -119,7 +119,7 @@ impl Key {
     }
 }
 /// How much of each of its pixels a letter covers, which its dent is made from.
-struct Letter { levels: Vec<u8>, width: usize }
+struct Letter { levels: Vec<u8>, width: usize, ink: [i32; 4] }
 /// `solid` has the places of it that cover what is below, as seen from its point.
 struct Fresh { image: libimg::Decoded<'static>, at: (i32, i32), wrist: (i32, i32), size: (i32, i32), solid: Vec<(i32, i32)> }
 struct Ready { texture: Texture, at: (i32, i32), wrist: (i32, i32), size: (i32, i32), solid: Vec<(i32, i32)>, used: Instant }
@@ -483,7 +483,7 @@ impl Carried {
         (self.arm, self.since_here) = (Some(arm), Some(here));
         places.to_vec()
     }
-    /// The edge that the arm comes from: the one that it hides less on its way to. It stays while the hand works.
+    /// The edge that the arm points to: the nearer one, that way. It stays while the hand works.
     fn side(&mut self, doing: &Doing, view: Clip, scale: i32) -> Side {
         let room = ((view.x + view.w - doing.at.0).max(0) as f32, (view.y + view.h - doing.at.1).max(0) as f32);
         let long = |side: Side| { let (x, y) = side.step(scale); let (x, y) = (x as f32, y as f32); (room.0 / x).min(room.1 / y) * x.hypot(y) };
@@ -583,13 +583,17 @@ impl Dents {
             let (Some(step), Some((letter, size))) = (RISES.iter().position(|end| age < *end), text.and_then(|text| Some((text.letter(dent.number)?, text.letter_size()))).filter(|(letter, _)| letter.name == dent.name)) else { return false };
             let (place, font) = (view.part(letter.place), view.long(size));
             let key = Key::Dent(letter.name, font, (place.w, place.h));
-            let of = Type { levels: letter.levels, width: letter.place.w as usize, full: libcollab::coverage::FULL, size: (place.w, place.h), font };
+            let of = Type { levels: letter.levels, width: letter.place.w as usize, full: libcollab::coverage::FULL, ink: letter.ink, size: (place.w, place.h), font };
             let Some((w, h)) = of.cell().filter(|_| !overlap(place, view.window).is_empty()) else { return true };
             self.wants.push(key);
             match rack.ready.get(&key) {
                 Some(ready) => next.push((key, Clip::new(place.x - ready.at.0, place.y - ready.at.1, w, h), Some(step as i32 * w))),
                 // Until it is there, the block alone keeps the light from the paper: so the blow is seen with the letter.
-                None => { let (x, y) = of.edge(); next.push((key, Clip::new(place.x - x, place.y - y, place.w + 2 * x, place.h + 2 * y), None)); rack.letters.entry(key).or_insert_with(|| Letter { levels: letter.levels.to_vec(), width: letter.place.w as usize }); }
+                None => {
+                    let [x, y, right, bottom] = of.block().map(|v| v.round() as i32);
+                    next.push((key, Clip::new(place.x + x, place.y + y, right - x, bottom - y), None));
+                    rack.letters.entry(key).or_insert_with(|| Letter { levels: letter.levels.to_vec(), width: letter.place.w as usize, ink: letter.ink });
+                }
             }
             true
         });
@@ -602,7 +606,7 @@ impl Dents {
         for (key, r, from) in &self.shown {
             match (rack.ready.get(key), from) {
                 (Some(ready), Some(from)) => libgfx::blit::blit_over_parts(fb, &ready.texture, &[(*r, (*from, 0))]),
-                _ => libgfx::shapes::shade_rounded(fb, r.x, r.y, r.w, r.h, (r.h / 28).max(1), [0; 4], libgfx::color::Color::rgb(0, 0, 0), 26),
+                _ => libgfx::shapes::shade_rounded(fb, r.x, r.y, r.w, r.h, (r.h / 28).max(1), [0; 4], libgfx::color::Color::rgb(0, 0, 0), 34),
             }
         }
     }

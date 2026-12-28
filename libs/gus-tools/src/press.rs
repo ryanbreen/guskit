@@ -17,11 +17,17 @@ const DARK: [f32; 3] = [10.0, 9.0, 6.0];
 const MOST: i32 = 1_500_000;
 
 /// How much of each pixel a letter covers, from 0 to `full`, and how large it is on the screen: its own size, and that of
-/// its font, in device pixels.
-pub struct Type<'a> { pub levels: &'a [u8], pub width: usize, pub full: u8, pub size: (i32, i32), pub font: i32 }
+/// its font, in device pixels. `ink` is the part of `levels` that has any: its corner and its size.
+pub struct Type<'a> { pub levels: &'a [u8], pub width: usize, pub full: u8, pub ink: [i32; 4], pub size: (i32, i32), pub font: i32 }
 impl Type<'_> {
-    /// How far the block reaches beyond the letter.
-    pub fn edge(&self) -> (i32, i32) { ((self.font as f32 * EDGE.0) as i32, (self.font as f32 * EDGE.1) as i32) }
+    /// The block of the letter, which is a little larger than what one sees of it: its left, top, right, and bottom side, from
+    /// the letter's corner.
+    pub fn block(&self) -> [f32; 4] {
+        let (rows, [x, y, w, h], font) = (self.levels.len() / self.width, self.ink, self.font as f32);
+        let of = |v: i32, size: i32, all: usize| v as f32 * size as f32 / all as f32;
+        let (across, down) = (|v| of(v, self.size.0, self.width), |v| of(v, self.size.1, rows));
+        [across(x) - font * EDGE.0, down(y) - font * EDGE.1, across(x + w) + font * EDGE.0, down(y + h) + font * EDGE.1]
+    }
     /// What the dent takes round the letter.
     pub fn room(&self) -> i32 { (self.font as f32 * 0.115) as i32 + 3 }
     /// The size of one of the pictures, or none for a letter that leaves no dent.
@@ -44,9 +50,12 @@ impl Type<'_> {
         let mut hollow = letter.clone();
         let half = ((font * 0.045) as usize).max(1);
         for _ in 0..2 { mean(&mut hollow, wide, tall, 1, wide, half); mean(&mut hollow, tall, wide, wide, 1, half); }
-        // The block is a little larger than its letter. That of a small letter leaves less.
+        // The block of a small letter leaves less.
+        // Its walls are lighter than ink, so that they never make the letter look bold.
         let (round, strong) = (font * 0.035, 0.75 + 0.25 * ease(40.0, 120.0, font));
-        let (half, middle) = ((self.size.0 as f32 * 0.5 + font * EDGE.0, self.size.1 as f32 * 0.5 + font * EDGE.1), (w as f32 * 0.5, h as f32 * 0.5));
+        let wall = 0.24 + 0.12 * ease(40.0, 120.0, font);
+        let [left, top, right, bottom] = self.block();
+        let (half, middle) = (((right - left) * 0.5, (bottom - top) * 0.5), ((left + right) * 0.5 + room as f32, (top + bottom) * 0.5 + room as f32));
         let block = |x: f32, y: f32| {
             let (x, y) = ((x - middle.0).abs() - half.0 + round, (y - middle.1).abs() - half.1 + round);
             let far = if x > 0.0 && y > 0.0 { (x * x + y * y).sqrt() } else { x.max(y) } - round;
@@ -55,7 +64,7 @@ impl Type<'_> {
         let mut all = Picture::new(w * DEPTHS.len() as i32, h, (room, room));
         for (n, depth) in DEPTHS.into_iter().enumerate() {
             // While the block still stands on the paper, it keeps the light from it.
-            let stands = if n == 0 { 0.15 } else { 0.085 * depth };
+            let stands = if n == 0 { 0.16 } else { 0.115 * depth };
             let (sharp, thick) = ((depth * 1.6).min(1.0) * strong, (font * 0.02 * depth).max(0.5));
             let (shade, bright) = (walls[0].at(deep * depth), walls[1].at(deep * depth));
             // The wet ink shines along the wall that looks to the light.
@@ -66,7 +75,7 @@ impl Type<'_> {
                 let bright = 0.9 * (of(bright) - ink).max(0.0) * sharp * bare;
                 let shine = 0.45 * (ink - of(beyond)).max(0.0) * ink * depth;
                 let print = (stands * whole + 0.24 * (whole - moved).max(0.0) * depth) * strong * bare * (1.0 - bright);
-                let dark = (0.5 * (of(shade) - ink).max(0.0) * sharp + 0.14 * of(hollow) * depth) * bare + 0.10 * ink * depth + print;
+                let dark = (wall * (of(shade) - ink).max(0.0) * sharp + 0.10 * of(hollow) * depth) * bare + 0.10 * ink * depth + print;
                 let light = (bright + shine + 0.5 * (moved - whole).max(0.0) * depth * strong * bare).min(0.9);
                 let dark = dark.min(0.85) * (1.0 - light);
                 let alpha = ((dark + light) * 255.0 + 0.5) as u8;
@@ -114,4 +123,24 @@ fn sweep(letter: &[u8], wide: usize, long: f32, sign: f32) -> Sweep {
         all.push(next);
     }
     Sweep(all)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What a font leaves empty beside a letter belongs to the next one: no picture of the dent reaches there, nor into the
+    /// picture beside it.
+    #[test]
+    fn a_dent_ends_with_its_letter() {
+        let (wide, ink, high) = (60usize, 30usize, 48usize);
+        let levels: Vec<u8> = (0..wide * high).map(|i| if i % wide < ink { 16 } else { 0 }).collect();
+        let letter = Type { levels: &levels, width: wide, full: 16, ink: [0, 0, ink as i32, high as i32], size: (wide as i32, high as i32), font: 64 };
+        let (picture, (cell, _), room) = (letter.press().unwrap(), letter.cell().unwrap(), letter.room());
+        for (i, px) in picture.pixels.chunks_exact(4).enumerate() {
+            let x = i as i32 % picture.w % cell - room;
+            assert!(px[3] == 0 || (-room..ink as i32 + room).contains(&x), "{px:?} at {x}, in picture {}", i as i32 % picture.w / cell);
+            assert!(px[..3].iter().all(|v| *v <= px[3]));
+        }
+    }
 }

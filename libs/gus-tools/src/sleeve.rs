@@ -14,7 +14,7 @@ const LONG: f32 = 226.0;
 /// How far the hole can be from there, for an arm that reaches: its picture is so much longer.
 const MORE: f32 = 16.0;
 /// Half of the hole's length across the arm, and along it.
-const HOLE: [f32; 2] = [57.0, 25.0];
+const HOLE: [f32; 2] = [59.0, 31.0];
 /// What is round the hole in its pictures: the light, and the shade on the paper, which lies far below.
 const ROUND: f32 = 9.0;
 const BELOW: (f32, f32, f32) = (11.0, 17.0, 9.0);
@@ -82,6 +82,7 @@ pub fn hole(color: [u8; 3], side: Side, s: i32, open: f32) -> Picture {
         let (far, a, b) = of(dx, dy);
         let (below, ..) = of(dx - BELOW.0, dy - BELOW.1);
         picture.lay(px, py, V::default(), 0.30 * (1.0 - ease(-BELOW.2, BELOW.2, below)));
+        if far > ROUND { continue; }
         // The light goes round once more close by, and is brightest where it comes toward the eye.
         let turn = angle(a / along, b / across);
         let bright = 0.72 + 0.28 * cos(turn + 2.4);
@@ -93,6 +94,8 @@ pub fn hole(color: [u8; 3], side: Side, s: i32, open: f32) -> Picture {
             picture.lay(px, py, light, line(0.0, 0.55) * bright * part);
         };
         picture.lay(px, py, V::default(), (0.5 - far * scale).clamp(0.0, 1.0));
+        let stars = if far < 0.0 { stars(a / along, b / across, (along * scale, across * scale)) } else { 0.0 };
+        picture.lay(px, py, light, stars);
         rim(&mut picture, px, 1.0);
         // Within it the arm goes into the dark, until the near rim ends it.
         let near = ease(-2.0, 2.0, a);
@@ -101,10 +104,24 @@ pub fn hole(color: [u8; 3], side: Side, s: i32, open: f32) -> Picture {
             let dark = ease(-0.55, 0.62, a / ends.max(1.0)) * (0.5 - far * scale).clamp(0.0, 1.0);
             picture.lay(w + px, py, V::default(), dark);
             picture.lay(w + px, py, blend(color, light, 0.3), line(-3.4, 0.35) * 0.45 * bright * near);
+            picture.lay(w + px, py, light, stars * near);
         }
         rim(&mut picture, w + px, near);
     }
     picture
+}
+
+/// Some stars far below in the hole, one of them with four points. The place is in parts of the hole, which has `long` and
+/// `wide` pixels from its middle to its rim.
+fn stars(a: f32, b: f32, (long, wide): (f32, f32)) -> f32 {
+    const STARS: [(f32, f32, f32, f32); 6] = [(-0.12, 0.85, 1.5, 0.9), (0.04, -0.86, 1.1, 0.8), (0.66, 0.50, 1.0, 0.7), (0.70, -0.46, 1.4, 0.9), (0.80, 0.10, 0.8, 0.6), (-0.42, 0.74, 0.8, 0.6)];
+    let unit = wide / 59.0;
+    STARS.iter().enumerate().map(|(n, &(x, y, large, bright))| {
+        let (x, y) = ((a - x).abs() * long / unit, (b - y).abs() * wide / unit);
+        let round = (large - x.hypot(y)) * unit + 0.5;
+        let points = if n == 0 { (1.1 * (1.0 - x.max(y) / 5.0) - x.min(y)) * unit + 0.5 } else { 0.0 };
+        round.max(points).clamp(0.0, 1.0) * bright
+    }).fold(0.0, f32::max)
 }
 
 /// The arm from its cuff to where it is in the hole. The point `at` of it is the wrist.

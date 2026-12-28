@@ -95,6 +95,7 @@ mod tests {
     use super::*;
     use crate::tests::{canvas_area_app, writing_app, Pointer};
     use breengel::Modifiers;
+    use std::time::Duration;
 
     /// What the hand shows with the pointer as it is.
     fn tool(app: &App, menu: bool, shape: Shape) -> Option<Tool> { app.doing(menu, shape).map(|doing| doing.tool) }
@@ -166,5 +167,29 @@ mod tests {
         assert_eq!(app.hold.beat, 3 << 5 | 2);
         for text in ["w", "o", "r", "d"] { pointer.key(&mut app, 48, text, Modifiers::default()); }
         assert_eq!(app.text.as_ref().unwrap().text(), "bword");
+    }
+
+    /// Each letter has its dent from the first frame on and by itself, a paste has one for all, and what was taken away again has
+    /// none. Then the paper is flat, and nothing is due any more.
+    #[test]
+    fn each_letter_lies_in_a_dent_of_its_own_until_the_paper_has_come_up() {
+        let (mut app, mut pointer) = writing_app();
+        let v = app.layout.view;
+        pointer.click(&mut app, (v.x + 100, v.y + 100));
+        let dents = |app: &mut App, now: Instant| { let App { hold, text, view, .. } = app; hold.dents.step(now, text.as_ref(), view, &mut hold.rack); hold.dents.keys().count() };
+        let from = Instant::now();
+        for (n, letter) in ["w", "o", "r"].into_iter().enumerate() {
+            app.hold.struck = None;
+            pointer.key(&mut app, 48, letter, Modifiers::default());
+            assert_eq!(dents(&mut app, Instant::now()), n + 1);
+        }
+        assert!(from.elapsed() < Duration::from_millis(250), "the dents are still there");
+        pointer.key(&mut app, breengel::keys::BACKSPACE, "\u{8}", Modifiers::default());
+        assert_eq!(dents(&mut app, Instant::now()), 2);
+        app.hold.struck = None;
+        pointer.key(&mut app, 48, "pasted", Modifiers::default());
+        assert_eq!(dents(&mut app, Instant::now()), 3);
+        assert_eq!(dents(&mut app, Instant::now() + Duration::from_millis(400)), 0);
+        assert_eq!(app.hold.dents.wake(Instant::now()), None);
     }
 }

@@ -1,5 +1,5 @@
-//! What a hand in Gus Kit holds, as pictures: the hand itself with its arm and its sleeve, a pencil and its rubber end,
-//! a brush, a bucket, and the bar of a typewriter. All of it is shapes and light, worked out for the screen it is for,
+//! What a hand in Gus Kit holds, as pictures: the hand itself, its arm in a sleeve and the hole that this comes from,
+//! a pencil and its rubber end, a brush, a bucket, the bar of a typewriter, and the dent that a letter leaves. All of it is shapes and light, worked out for the screen it is for,
 //! and none of it a picture that somebody made. It needs no Breenix, so a host can look at it too (`tests/look.rs`).
 //!
 //! `make` takes some tens of milliseconds, so the program does that on a thread of its own and keeps what comes out.
@@ -17,7 +17,7 @@ pub use sleeve::{Hole, OPENS};
 use clay::V;
 use hand::{At, Pose};
 
-/// The edge of the view that an arm comes from the side of. Both arms lie to the lower right of the hand.
+/// The edge of the view that an arm points to, away from its hand. Both arms lie to the lower right of the hand.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Side { Below, Right }
 impl Side {
