@@ -29,12 +29,12 @@ impl Grasp {
     pub const ALL: [Self; 10] = [Self::Hovers, Self::Holds, Self::Closes, Self::Nears, Self::Pulls, Self::Strains, Self::Opens, Self::Lets, Self::Points, Self::Pushes];
     fn pose(self) -> Pose {
         const fn pose(fingers: [[f32; 4]; 4], thumb: [f32; 5], [roll, pitch, side]: [f32; 3], at: At) -> Pose { Pose { fingers, thumb, roll, pitch, side, at } }
-        const HOVERS: Pose = pose([[20.0, -9.0, 26.0, 12.0], [22.0, -1.0, 30.0, 14.0], [27.0, 6.0, 33.0, 16.0], [30.0, 15.0, 36.0, 18.0]], [36.0, 26.0, 68.0, 6.0, 6.0], [24.0, 22.0, -8.0], At::Grip);
+        const HOVERS: Pose = pose([[20.0, -9.0, 26.0, 12.0], [22.0, -1.0, 30.0, 14.0], [27.0, 6.0, 33.0, 16.0], [30.0, 15.0, 36.0, 18.0]], [36.0, 26.0, 30.0, 8.0, 8.0], [24.0, 22.0, -8.0], At::Grip);
         const HOLDS: Pose = pose([[63.6, -1.0, 47.0, 13.8], [59.0, -3.0, 49.0, 20.0], [63.0, -1.0, 54.0, 23.0], [66.0, 2.0, 55.0, 25.0]], [29.4, 46.1, 92.0, 4.0, 22.0], [31.0, 27.0, -5.0], At::Grip);
         const STRAINS: Pose = pose([[68.9, 0.0, 43.1, 12.7], [66.0, -2.0, 58.0, 30.0], [70.0, -1.0, 63.0, 32.0], [73.0, 1.0, 64.0, 32.0]], [32.7, 55.5, 112.6, 4.0, 32.0], [35.0, 22.0, 3.0], At::Grip);
-        const LETS: Pose = pose([[8.0, -13.0, 16.0, 8.0], [9.0, -2.0, 18.0, 10.0], [16.0, 8.0, 22.0, 13.0], [19.0, 18.0, 24.0, 15.0]], [40.0, 16.0, 62.0, 2.0, -10.0], [18.0, 26.0, -1.0], At::Grip);
-        const POINTS: Pose = pose([[14.0, -4.0, 14.0, 8.0], [66.0, -1.0, 84.0, 46.0], [72.0, 2.0, 86.0, 48.0], [76.0, 5.0, 84.0, 46.0]], [22.8, 36.1, 85.1, 19.3, 28.8], [22.0, 4.0, -10.0], At::Index);
-        const PUSHES: Pose = pose([[4.0, -10.0, 8.0, 4.0], [4.0, -2.0, 8.0, 4.0], [5.0, 7.0, 9.0, 5.0], [6.0, 17.0, 10.0, 6.0]], [37.0, 9.0, 60.0, 4.0, -10.0], [6.0, 4.0, 0.0], At::Middle);
+        const LETS: Pose = pose([[8.0, -13.0, 16.0, 8.0], [9.0, -2.0, 18.0, 10.0], [16.0, 8.0, 22.0, 13.0], [19.0, 18.0, 24.0, 15.0]], [42.0, 16.0, 16.0, 8.0, 2.0], [18.0, 26.0, -1.0], At::Grip);
+        const POINTS: Pose = pose([[14.0, -4.0, 14.0, 8.0], [66.0, -1.0, 84.0, 46.0], [72.0, 2.0, 86.0, 48.0], [76.0, 5.0, 84.0, 46.0]], [22.0, 7.0, 38.0, 12.0, 2.0], [22.0, 4.0, -10.0], At::Index);
+        const PUSHES: Pose = pose([[4.0, -10.0, 8.0, 4.0], [4.0, -2.0, 8.0, 4.0], [5.0, 7.0, 9.0, 5.0], [6.0, 17.0, 10.0, 6.0]], [43.0, 9.0, 20.0, 8.0, 0.0], [6.0, 4.0, 0.0], At::Middle);
         match self {
             Self::Hovers => HOVERS, Self::Closes => HOVERS.toward(&HOLDS, 0.4), Self::Nears => HOVERS.toward(&HOLDS, 0.75), Self::Holds => HOLDS,
             Self::Pulls => HOLDS.toward(&STRAINS, 0.5), Self::Strains => STRAINS, Self::Opens => HOLDS.toward(&LETS, 0.55), Self::Lets => LETS, Self::Points => POINTS, Self::Pushes => PUSHES,

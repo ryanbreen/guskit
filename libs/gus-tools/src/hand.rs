@@ -64,7 +64,7 @@ const THUMB: [f32; 3] = [44.0, 30.0, 20.0];
 const STOUT: [f32; 3] = [11.4, 9.9, 9.2];
 const SPREAD: [f32; 2] = [1.06, 1.20];
 
-/// How softly each finger, and the thumb with its web, grows out of the hand, and one of its bones out of the other.
+/// How softly each finger at its knuckle, and the thumb with its web, grows out of the hand, and one of its bones out of the other.
 const ROOTS: [(f32, f32); 5] = [(9.0, 1.2), (9.0, 1.2), (9.0, 1.2), (9.0, 1.2), (15.0, 3.0)];
 
 /// How many of the hand's bones, the last ones, are the web of the thumb.
@@ -126,12 +126,12 @@ impl Bones {
         let before = |finger: usize| { let last = &limbs[finger].bones[2]; last.b + (last.b - last.a).unit() * (THICK[finger][3] + 2.0) };
         let at = match pose.at { At::Grip => (index + tip) * 0.5, At::Index => before(0), At::Middle => before(1) };
 
-        let mut body: Vec<Bone> = KNUCKLES.iter().enumerate().map(|(i, k)| rod(V(k.0 * 0.45 + 1.0, 10.0, -2.0), *k + V(0.0, -1.0, -1.0), 13.0, [11.0, 11.2, 10.6, 9.4][i])).collect();
+        let mut body: Vec<Bone> = KNUCKLES.iter().enumerate().map(|(i, k)| rod(V(k.0 * 0.45 + 1.0, 10.0, -2.0), *k + V(0.0, -4.0, -1.5), 13.0, [10.6, 10.8, 10.2, 9.0][i])).collect();
         body.push(rod(ROOT, joint, 14.0, 11.6));
         body.push(rod(V(-14.0, 30.0, -10.0), V(-18.0, 72.0, -9.0), 13.0, 11.0));
         body.push(rod(V(20.0, 12.0, -10.0), V(31.0, 60.0, -11.0), 13.0, 10.0));
         // The web between the thumb and the index finger: its rim hangs in a low curve, and it is thicker toward the palm.
-        let (low, high) = (blend(ROOT, joint, 0.86), blend(V(-11.0, 10.0, -5.0), KNUCKLES[0] + V(0.0, 0.0, -5.0), 0.80));
+        let (low, high) = (blend(ROOT, joint, 0.70), blend(V(-11.0, 10.0, -5.0), KNUCKLES[0] + V(0.0, 0.0, -5.0), 0.66));
         let sag = blend(low, high, 0.5) + (ROOT - blend(low, high, 0.5)).unit() * 6.0;
         body.extend([rod(low, sag, 9.0, 8.5), rod(sag, high, 8.5, 9.0), rod(blend(ROOT, joint, 0.5), blend(ROOT, high, 0.55), 10.0, 10.0)]);
         let sinews = KNUCKLES.iter().take(4).enumerate().map(|(i, k)| rod(V(k.0 * 0.3 + 2.0, 6.0, 9.0), *k + V(0.0, -3.0, [8.6, 9.6, 8.6, 7.4][i]), 2.0, 2.6)).collect();
@@ -204,16 +204,19 @@ impl Near<'_> {
         for i in &self.body { body = join(body, hand.body[*i].far(p).0, 14.0 * k); }
         for i in &self.arm { body = join(body, hand.arm[*i].far(p).0, if body > 1e8 { 1.0 } else { 16.0 * k }); }
         for i in &self.sinews { body = join(body, hand.sinews[*i].far(p).0, 5.0 * k); }
-        let mut all = body;
+        // Only a finger's first bone grows out of the hand; the others may touch it. One skin runs over all the knuckles, so each
+        // finger grows out of the hand with those before it, and is by itself from a little beyond its knuckle on.
+        let (mut all, mut rest) = (body, 1e9f32);
         for i in &self.limbs {
-            // Only a finger's first bone grows out of the hand; the others may touch it.
             let (soft, joint) = ROOTS[*i];
-            let (first, rest) = hand.limbs[*i].bones.split_at(1);
-            let mut own = join(body, first[0].far(p).0, soft * k);
-            for bone in rest { own = join(own, bone.far(p).0, joint * k); }
-            all = all.min(own);
+            let bones = &hand.limbs[*i].bones;
+            let (first, along) = bones[0].far(p);
+            let mut own = if *i == 4 { join(body, first, soft * k) } else { first };
+            if *i != 4 { all = join(all, first, (soft * (1.0 - ease(0.05, 0.80, along)) + 0.5) * k); }
+            for bone in &bones[1..] { own = join(own, bone.far(p).0, joint * k); }
+            rest = rest.min(own);
         }
-        all
+        all.min(rest)
     }
     /// The bone of a finger that a place on the skin lies on, if it is on one: the finger, the bone, and the place on that in millimeters: along,
     /// to the side, and toward its back.
@@ -235,7 +238,7 @@ impl Spot {
     /// How far out from the middle of the nail it is, 1 at its rim, and how far along that: 0 at its root and 1 at its end.
     fn nail(&self) -> Option<(f32, f32)> {
         if !self.is_last() || self.up < 0.0 { return None; }
-        let (to, half) = (self.long + self.thick * 0.80, self.thick * if self.limb == 4 { 0.92 } else { 0.76 });
+        let (to, half) = (self.long + self.thick * 0.80, self.thick * if self.limb == 4 { 0.80 } else { 0.76 });
         let from = to - half * 2.2;
         let part = (self.along - from) / (to - from);
         let across = self.aside / half;
@@ -256,7 +259,7 @@ impl Spot {
             let curve = from + arch * self.aside * self.aside * from.signum() + 0.5 * noise(self.aside * 0.5, joint as f32 * 7.0 + self.limb as f32 * 3.0);
             for (at, deep) in [(-4.4, 0.08), (-2.4, 0.16), (-0.5, 0.22), (1.4, 0.18), (3.3, 0.09)] { let d = (curve - at) / 0.42; out -= deep * deeper * bell(d) * loose * back; }
         }
-        if let Some((far, _)) = self.nail() { out -= 0.35 * bell((far - 1.04) / 0.07) * ease(0.0, 0.4, self.up / self.thick); if far < 1.0 { out += 0.12; } }
+        if let Some((far, _)) = self.nail() { out -= 0.26 * bell((far - 1.05) / 0.10) * ease(0.0, 0.4, self.up / self.thick); if far < 1.0 { out += 0.12; } }
         out
     }
 }
@@ -285,11 +288,12 @@ pub fn picture(pose: &Pose, way: V, scale: f32, (w, h): (i32, i32), at: (i32, i3
             if (px - wrist.0) * way.0 + (py - wrist.1) * way.1 > (CUFF + 14.0) * scale { continue; }
             let (mut z, mut least, mut hit) = (top, 1e9f32, false);
             let mut edge = top;
-            for _ in 0..120 {
+            for step in 0..120 {
                 let d = near.far(V(px, py, z));
                 if d < least { (least, edge) = (d, z); }
                 if d < 0.1 { hit = true; break; }
-                z -= d * 0.92;
+                // A ray that grazes the side of a finger goes on past it, faster and faster, and does not use up its steps there.
+                z -= (d * 0.92).max(0.02 * step as f32);
                 if z < deep { break; }
             }
             if !hit && least > 0.6 { continue; }
@@ -302,11 +306,17 @@ pub fn picture(pose: &Pose, way: V, scale: f32, (w, h): (i32, i32), at: (i32, i3
                 let p = p + v * 0.5;
                 let fine = 0.045 * noise(p.0 / scale * 1.4 + p.2 / scale, p.1 / scale * 1.4 - p.2 / scale);
                 let spot = near.on(p);
-                let fine = if spot.and_then(|s| s.nail()).is_some_and(|(far, _)| far < 1.0) { 0.0 } else { fine };
+                let fine = fine * spot.and_then(|s| s.nail()).map_or(1.0, |(far, _)| ease(1.0, 1.6, far));
                 near.far(p) - (fine + spot.map_or(0.0, |s| s.out(&bend))) * scale
             };
             let corners = [V(1.0, -1.0, -1.0), V(-1.0, -1.0, 1.0), V(-1.0, 1.0, -1.0), V(1.0, 1.0, 1.0)];
-            let n = corners.into_iter().fold(V::default(), |n, c| n + c * f(c)).unit();
+            let mut n = corners.into_iter().fold(V::default(), |n, c| n + c * f(c)).unit();
+            // A nail is a plate that is evenly round from side to side, and nearly straight along the finger, whatever the flesh does under it.
+            if let Some((s, (far, part))) = spot.and_then(|s| Some((s, s.nail()?))) {
+                let (bone, back) = (&hand.limbs[s.limb].bones[s.bone], hand.limbs[s.limb].backs[s.bone]);
+                let way = (bone.b - bone.a).unit();
+                n = blend(n, (back + way.cross(back) * (0.72 * s.aside / s.thick) + way * (0.45 * part + if s.limb == 4 { 0.16 } else { -0.10 })).unit(), 1.0 - ease(0.88, 0.99, far)).unit();
+            }
             let mut open = 0.0;
             for d in [2.5, 6.0, 13.0] { open += (hand.bare(p + n * (d * scale)) / (d * scale)).clamp(0.0, 1.0) / 3.0; }
             let (mut shade, mut t) = (1.0f32, 3.0 * scale);
@@ -326,15 +336,17 @@ pub fn picture(pose: &Pose, way: V, scale: f32, (w, h): (i32, i32), at: (i32, i3
             // Blood shows over the joints and in the tips.
             let mut flush = 0.16 + 0.10 * noise(p.0 / scale * 0.06 + 3.0, p.1 / scale * 0.06 + 9.0) + 0.30 * (1.0 - open);
             let mut shine = 0.055 * pow(n.dot(half), 14.0) + 0.05 * pow(n.dot(half), 60.0);
+            // Round the knuckles it fades into the back of the hand, whatever bone a place is nearest to.
+            for limb in &hand.limbs[..4] { let from = p - limb.bones[0].a; flush += 0.20 * bell((from.dot(from).sqrt() / scale - 10.0).max(0.0) / 5.0); }
             if let Some(s) = spot {
                 let joint = |d: f32| bell(d / 5.0) * ease(-0.2, 0.8, s.up / s.thick);
-                flush += 0.26 * (joint(s.along) + joint(s.along - s.long)).min(1.0);
+                flush += 0.26 * (joint(s.along - s.long) + if s.bone > 0 || s.limb == 4 { joint(s.along) } else { 0.0 }).min(1.0);
                 if s.is_last() { flush += 0.24 * ease(0.3, 1.2, s.along / s.long); }
             }
             let mut own = blend(skin, red, flush.clamp(0.0, 0.85));
-            if let Some((far, part)) = spot.and_then(|s| s.nail()) {
+            if let Some((s, (far, part))) = spot.and_then(|s| Some((s, s.nail()?))) {
                 let on = 1.0 - ease(0.96, 1.02, far);
-                let plate = blend(nail, linear([250, 236, 226]), (0.18 * (1.0 - ease(0.10, 0.28, part))).max(0.42 * ease(0.91, 0.95, part)));
+                let plate = blend(nail, linear([250, 236, 226]), (0.18 * (1.0 - ease(0.10, 0.28, part))).max((if s.limb == 4 { 0.26 } else { 0.42 }) * ease(0.91, 0.95, part)));
                 own = blend(own, plate, on);
                 shine = mix(shine, 0.10 * pow(n.dot(half), 16.0) + 0.35 * pow(n.dot(half), 90.0), on);
             }
