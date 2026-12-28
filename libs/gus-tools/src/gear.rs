@@ -325,12 +325,9 @@ pub fn bucket(scale: f32, tip: i32, paint: Paint) -> Picture {
     draw(scale, (w, h), ((12.0 * scale) as i32, (14.0 * scale) as i32), 92.0, 0.8, far, look)
 }
 
-/// How many pictures the bar of a typewriter has from where it is first seen to where it strikes.
-pub const SWINGS: i32 = 3;
-/// The bar of a typewriter with its type at its end, that comes up from below and strikes the paper: `swing` goes from 0
-/// to `SWINGS`, where it strikes.
-pub fn typebar(scale: f32, swing: i32) -> Picture {
-    let up = mix(52.0, 7.0, (swing as f32 / SWINGS as f32).powf(0.8)).to_radians();
+/// The bar of a typewriter with its type at its end, that came up from below and strikes the paper.
+pub fn typebar(scale: f32) -> Picture {
+    let up = 7f32.to_radians();
     // It turns about a pin below the line of type, a little to the right.
     let long = 74.0;
     let lean = 0.16f32;

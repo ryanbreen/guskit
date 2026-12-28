@@ -53,15 +53,15 @@ impl App {
     /// Bring the tool in the hand to where the pointer is now. Returns the parts of the window that changed.
     pub fn carry(&mut self, now: Instant, menu: bool, shape: Shape) -> Vec<Clip> {
         let doing = self.doing(menu, shape);
-        let shown: Vec<Key> = self.hold.own.keys().chain(self.cursors.carried().flat_map(Carried::keys)).collect();
+        let shown: Vec<Key> = self.hold.own.keys().chain(self.hold.dents.keys()).chain(self.cursors.carried().flat_map(Carried::keys)).collect();
         self.hold.rack.take(&shown);
         let likely = self.chosen_tool().filter(|_| doing.is_none() && !self.panel.is_open() && !self.panel.down).map_or_else(Vec::new, |tool| at_rest(tool, self.paint(), self.sleeve()));
         let view = self.view.window;
         let mut parts: Vec<Clip> = self.hold.own.step(now, doing, &mut self.hold.rack, view).into_iter().collect();
-        parts.extend(self.hold.typing.step(now, &mut self.hold.rack, view));
-        self.hold.order(now, self.cursors.things(), self.text.is_some(), likely);
+        parts.extend(self.hold.dents.step(now, self.text.as_ref(), &self.view, &mut self.hold.rack));
+        self.hold.order(now, self.cursors.things(), likely);
         // The frame round the text gives a little under each strike.
-        let jolts = self.text.is_some() && self.hold.typing.jolts(now);
+        let jolts = self.text.is_some() && self.hold.dents.jolts(now);
         if std::mem::replace(&mut self.hold.jolted, jolts) != jolts { parts.extend(self.text_bounds()); }
         parts
     }
@@ -84,8 +84,7 @@ impl App {
         self.hold.struck = Some(now);
         self.beats(kind);
         if matches!(kind, Struck::Letter | Struck::Bell) {
-            let at = self.lands().map(|at| self.view.spot(at)).filter(|at| self.view.has(at.0, at.1));
-            if let Some(at) = at { self.hold.typing.strike(now, at); }
+            if let Some((text, number)) = self.text.as_ref().and_then(|text| Some((text, text.last_letter()?))) { self.hold.dents.strike(now, text, number, held); }
         }
         self.hear_strike(kind, if held { 0.5 } else { 1.0 });
     }
@@ -158,7 +157,7 @@ mod tests {
         let v = app.layout.view;
         pointer.click(&mut app, (v.x + 100, v.y + 100));
         pointer.key(&mut app, 48, "b", Modifiers::default());
-        assert_eq!((app.hold.beat, app.hold.typing.jolts(Instant::now())), (1 << 5 | 1, true));
+        assert_eq!((app.hold.beat, app.hold.dents.jolts(Instant::now())), (1 << 5 | 1, true));
         (app.hold.repeats, app.hold.struck) = (true, Some(Instant::now()));
         for _ in 0..50 { app.strike(Struck::Letter); }
         assert_eq!(app.hold.beat, 1 << 5 | 1);

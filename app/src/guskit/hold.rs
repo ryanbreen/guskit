@@ -1,13 +1,13 @@
 //! The tool in the hand, over the drawing: the real thing, large, with its point exactly where the pointer is. A hand
-//! grabs slime, a pencil writes with one end and rubs out with the other, a brush bends, a bucket tips, and the bar of a
-//! typewriter strikes each letter. None of it is part of the drawing.
+//! grabs slime, a pencil writes with one end and rubs out with the other, a brush bends, and a bucket tips. A letter that is
+//! typed lies in the paper as metal type leaves it, until the paper has come up again. None of it is part of the drawing.
 //!
 //! `gus_tools` draws the pictures, on a thread of its own, and `Rack` keeps them on the graphics card. `Carried` is what
 //! one person holds: which pictures show it now, and what of the window that changes. A tool that rests is due for
 //! nothing. The desktop hides its own pointer over the canvas while a tool shows there (`super::in_hand`), so what
 //! follows the hand is this alone.
-use super::{canvas::{materials, textures::Paint}, cursors::{color_at, overlap}, libgfx, union, Clip, Surface};
-use gus_tools::{Grasp, Piece, Side, LEANS, SWINGS, TIPS};
+use super::{canvas::{materials, textures::Paint}, cursors::{color_at, overlap}, libgfx, text::Text, union, view::View, Clip, Surface};
+use gus_tools::{Grasp, Hole, Piece, Side, Type, DEPTHS, LEANS, OPENS, TIPS};
 use libgfx::blit::Texture;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -29,12 +29,24 @@ const FRAME: Duration = Duration::from_millis(16);
 /// How long a hand takes to close, and how long it stays open wide after it let go, and on its way there and back.
 const CLOSES: f32 = 0.13;
 const LETS: [u64; 3] = [50, 210, 270];
+/// How long the hole takes to open and to go up the arm, how long the hand takes to slip back into it, and how long until
+/// it is closed.
+const COMES: f32 = 0.13;
+const GOES: [f32; 2] = [0.1, 0.15];
+/// How much of the way that a hand goes the hole stays behind, how much of the arm's length that can be, and how soon it is there again.
+const TRAILS: (f32, f32, f32) = (0.3, 0.1, 0.07);
 /// How far a hand pulls, in units, until one sees that it does, and until it strains.
 const FAR: [f32; 2] = [36.0, 130.0];
 /// A bucket tips, pours, and comes back.
 const POURS: [u64; 3] = [180, 420, 600];
-/// A typebar lies on the paper for so long, and then falls back a step at a time: a tenth of a second in all.
-const STRIKES: [u64; 4] = [42, 60, 78, 95];
+/// A typebar shows for so long, and the frame round the text gives.
+const STRIKES: Duration = Duration::from_millis(50);
+/// How long after the blow the paper has come up to the next of `DEPTHS`, and all the way at the end.
+const RISES: [u64; DEPTHS.len()] = [50, 90, 130, 180, 240, 310];
+/// The most dents at a time, of a paste or of many fingers at once.
+const DENTS: usize = 8;
+/// The most bytes of dents that are kept, beside the tools.
+const PRESSED: usize = 12 << 20;
 /// A key that is held strikes no more often than this, and one that is pressed over and over than this.
 pub const REPEATS: Duration = Duration::from_millis(125);
 pub const APART: Duration = Duration::from_millis(28);
@@ -55,10 +67,12 @@ impl Struck { fn of(number: u8) -> Option<Self> { [Self::Letter, Self::Space, Se
 
 /// One picture, by what it shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Key { Hand(Grasp, Side), Cuff(Rgb, Side), Cloth(Rgb, Side), Pencil(i32, Rgb, Rgb), Eraser(i32, Rgb), Brush(i32, (u8, Rgb), Rgb), Bucket(i32, (u8, Rgb)), Typebar(i32) }
+pub enum Key { Hand(Grasp, Side), Arm(Rgb, Side), Hole(Rgb, Side, usize), Pencil(i32, Rgb, Rgb), Eraser(i32, Rgb), Brush(i32, (u8, Rgb), Rgb), Bucket(i32, (u8, Rgb)), Typebar,
+    /// The dent of a letter: its font and glyph, the size of the font, and its own, in device pixels.
+    Dent((usize, u16), i32, (i32, i32)) }
 impl Key {
-    /// Draw it. This takes some tens of milliseconds.
-    fn make(self, scale: i32) -> Option<Fresh> {
+    /// Draw it, a dent from what its letter covers. This takes some tens of milliseconds.
+    fn make(self, scale: i32, letter: Option<Letter>) -> Option<Fresh> {
         const SIDE: i32 = 256;
         let paint = |(texture, color)| Paint { texture, color };
         // A texture is on the brush and in the bucket as on the drawing. One that flows is there as it is at one moment.
@@ -74,13 +88,14 @@ impl Key {
         let held = |p: Paint, cloth: &[u8], make: &dyn Fn(gus_tools::Paint) -> gus_tools::Made| make(gus_tools::Paint { color: p.color(), cloth: (!cloth.is_empty()).then_some((cloth, SIDE, SIDE)) });
         let made = match self {
             Self::Hand(grasp, side) => Piece::Hand { grasp, side }.make(scale),
-            Self::Cuff(color, side) => Piece::Cuff { color, side }.make(scale),
-            Self::Cloth(color, side) => Piece::Cloth { color, side }.make(scale),
+            Self::Arm(color, side) => Piece::Arm { color, side }.make(scale),
+            Self::Hole(color, side, open) => Piece::Hole { color, side, open }.make(scale),
             Self::Pencil(lean, lead, lacquer) => Piece::Pencil { lean, lead, lacquer }.make(scale),
             Self::Eraser(lean, lacquer) => Piece::Eraser { lean, lacquer }.make(scale),
             Self::Brush(lean, p, lacquer) => held(paint(p), &cloth(paint(p)), &|paint| Piece::Brush { lean, paint, lacquer }.make(scale)),
             Self::Bucket(tip, p) => held(paint(p), &cloth(paint(p)), &|paint| Piece::Bucket { tip, paint }.make(scale)),
-            Self::Typebar(swing) => Piece::Typebar { swing }.make(scale),
+            Self::Typebar => Piece::Typebar.make(scale),
+            Self::Dent(_, font, size) => { let Letter { levels, width } = letter?; gus_tools::Made { picture: Type { levels: &levels, width, full: libcollab::coverage::FULL, size, font }.press()?, wrist: (0, 0) } }
         };
         let (at, size) = (made.picture.at, (made.picture.w, made.picture.h));
         let every = |from: i32, to: i32| (from + 2 * scale..to).step_by(4 * scale as usize);
@@ -93,6 +108,7 @@ impl Key {
     fn unlike(self, other: Self) -> Option<i32> {
         match (self, other) {
             (Self::Hand(_, a), Self::Hand(_, b)) if a == b => Some(1),
+            (Self::Hole(a, side, x), Self::Hole(b, other, y)) if (a, side) == (b, other) => Some(x.abs_diff(y) as i32),
             // Better the color of a moment ago than no tool.
             (Self::Pencil(a, lead, lacquer), Self::Pencil(b, l, q)) if lacquer == q => Some((a - b).abs() + if lead == l { 0 } else { 100 }),
             (Self::Eraser(a, lacquer), Self::Eraser(b, q)) if lacquer == q => Some((a - b).abs()),
@@ -102,6 +118,8 @@ impl Key {
         }
     }
 }
+/// How much of each of its pixels a letter covers, which its dent is made from.
+struct Letter { levels: Vec<u8>, width: usize }
 /// `solid` has the places of it that cover what is below, as seen from its point.
 struct Fresh { image: libimg::Decoded<'static>, at: (i32, i32), wrist: (i32, i32), size: (i32, i32), solid: Vec<(i32, i32)> }
 struct Ready { texture: Texture, at: (i32, i32), wrist: (i32, i32), size: (i32, i32), solid: Vec<(i32, i32)>, used: Instant }
@@ -120,7 +138,7 @@ pub struct Wants { now: Vec<Key>, soon: Vec<Key> }
 
 /// What the thread has to do, and what it did.
 #[derive(Default)]
-struct Queue { todo: VecDeque<Key>, making: Option<Key>, made: Vec<(Key, Option<Fresh>)>, over: bool }
+struct Queue { todo: VecDeque<Key>, letters: BTreeMap<Key, Letter>, making: Option<Key>, made: Vec<(Key, Option<Fresh>)>, over: bool }
 #[derive(Default)]
 struct Shared { queue: Mutex<Queue>, wake: Condvar }
 impl Shared { fn queue(&self) -> MutexGuard<'_, Queue> { self.queue.lock().unwrap_or_else(PoisonError::into_inner) } }
@@ -135,8 +153,9 @@ impl Maker {
             while !queue.over {
                 queue.making = queue.todo.pop_front();
                 let Some(key) = queue.making else { queue = theirs.wake.wait(queue).unwrap_or_else(PoisonError::into_inner); continue };
+                let letter = queue.letters.remove(&key);
                 drop(queue);
-                let fresh = key.make(scale);
+                let fresh = key.make(scale, letter);
                 queue = theirs.queue();
                 queue.making = None;
                 queue.made.push((key, fresh));
@@ -153,6 +172,8 @@ impl Drop for Maker { fn drop(&mut self) { self.0.queue().over = true; self.0.wa
 pub struct Rack {
     scale: i32,
     ready: BTreeMap<Key, Ready>,
+    /// The letters whose dents are wanted.
+    letters: BTreeMap<Key, Letter>,
     maker: Option<Maker>,
     /// When there was no room for a picture, or no thread.
     refused: Option<Instant>,
@@ -181,6 +202,7 @@ impl Rack {
         }
         let Some(Maker(shared)) = &self.maker else { return };
         let mut queue = shared.queue();
+        queue.letters = std::mem::take(&mut self.letters);
         let mut known: BTreeSet<Key> = queue.making.into_iter().chain(queue.made.iter().map(|(key, _)| *key)).collect();
         let before: BTreeMap<Key, usize> = queue.todo.drain(..).enumerate().map(|(i, key)| (key, i)).collect();
         if rests { return; }
@@ -206,10 +228,13 @@ impl Rack {
     }
     /// Let go of what was not used for longest, until the rest has room.
     fn make_room(&mut self, shown: &[Key]) {
-        let mut all: usize = self.ready.values().map(Ready::bytes).sum();
-        while all > ROOM {
-            let Some(oldest) = self.ready.iter().filter(|(key, _)| !shown.contains(key)).min_by_key(|(_, r)| r.used).map(|(key, _)| *key) else { return };
-            all -= self.ready.remove(&oldest).map_or(0, |r| r.bytes());
+        for (dents, room) in [(false, ROOM), (true, PRESSED)] {
+            let of = |key: &Key| matches!(key, Key::Dent(..)) == dents;
+            let mut all: usize = self.ready.iter().filter(|(key, _)| of(key)).map(|(_, r)| r.bytes()).sum();
+            while all > room {
+                let Some(oldest) = self.ready.iter().filter(|(key, _)| of(key) && !shown.contains(key)).min_by_key(|(_, r)| r.used).map(|(key, _)| *key) else { break };
+                all -= self.ready.remove(&oldest).map_or(0, |r| r.bytes());
+            }
         }
     }
     /// The picture for that, or the nearest one that is there.
@@ -238,6 +263,48 @@ pub struct Doing {
 }
 /// One picture in the window: where its upper left corner is, and its size.
 type Placed = (Key, Clip);
+/// Where a hand is: its point and its wrist, how far it is in the hole, and where the hole is and how far it is open.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Arm { hand: Key, color: Rgb, side: Side, at: (i32, i32), wrist: (i32, i32), slips: (i32, i32), hole: (i32, i32), open: usize }
+impl Arm {
+    /// Its pictures, from the one that lies lowest: what of the hole is behind it, the hand, the sleeve over that, and the near
+    /// rim of the hole. `None` while one of them is not there.
+    fn places(&self, now: Instant, rack: &mut Rack) -> Option<[Placed; 4]> {
+        let hole = rack.find(now, Key::Hole(self.color, self.side, self.open))?;
+        let place = |rack: &mut Rack, key: Key, (x, y): (i32, i32)| {
+            let ready = rack.ready.get_mut(&key)?;
+            ready.used = now;
+            Some((key, Clip::new(x - ready.at.0, y - ready.at.1, ready.size.0, ready.size.1)))
+        };
+        let slips = |p: (i32, i32)| (p.0 + self.slips.0, p.1 + self.slips.1);
+        // The two pictures of the hole are the halves of one.
+        let half = place(rack, hole, self.hole).map(|(key, r)| (key, Clip { w: r.w / 2, ..r }))?;
+        let (hand, arm) = (place(rack, self.hand, slips(self.at))?, place(rack, Key::Arm(self.color, self.side), slips(self.wrist))?);
+        Some([half, hand, arm, half])
+    }
+    fn draw(&self, fb: &mut Surface, rack: &Rack, places: &[Placed; 4]) {
+        let hole = Hole::new(self.side, rack.scale);
+        for (i, (key, r)) in places.iter().enumerate() {
+            let Some(ready) = rack.ready.get(key) else { continue };
+            let parts: Vec<(Clip, (i32, i32))> = match i {
+                0 => vec![(*r, (0, 0))],
+                3 => vec![(*r, (r.w, 0))],
+                1 if self.slips == (0, 0) => vec![(*r, (0, 0))],
+                // What is in the hole does not show. The near rim lies over the edge of these columns.
+                _ => {
+                    let rows = |x: i32| (self.hole.1 + hole.edge((r.x + x + 2 - self.hole.0) as f32, OPENS[self.open], i == 1) as i32 - r.y).clamp(0, r.h);
+                    let mut parts: Vec<(Clip, (i32, i32))> = Vec::new();
+                    for (x, h) in (0..r.w).step_by(4).map(|x| (x, rows(x))).filter(|(_, h)| *h > 0) {
+                        let w = (r.w - x).min(4);
+                        match parts.last_mut().filter(|(last, _)| last.h == h && last.x + last.w == r.x + x) { Some((last, _)) => last.w += w, None => parts.push((Clip::new(r.x + x, r.y, w, h), (x, 0))) }
+                    }
+                    parts
+                }
+            };
+            if !parts.is_empty() { libgfx::blit::blit_over_parts(fb, &ready.texture, &parts); }
+        }
+    }
+}
 
 /// What one person carries.
 #[derive(Default)]
@@ -254,6 +321,13 @@ pub struct Carried {
     down: bool,
     since: Option<Instant>,
     side: Option<Side>,
+    /// The arm of a hand that shows, since when it does, and by how much of its length it reaches.
+    arm: Option<Arm>,
+    since_here: Option<Instant>,
+    reach: f32,
+    /// The hand that was here last, which slips back into its hole, since when it does, and its pictures.
+    gone: Option<(Instant, Arm)>,
+    left: Option<(Arm, [Placed; 4])>,
     /// Whether there is more to come without news.
     goes_on: bool,
     shown: Vec<Placed>,
@@ -263,30 +337,43 @@ impl Carried {
     /// Whether it shows. The plain pointer does otherwise.
     pub fn shows(&self) -> bool { !self.shown.is_empty() }
     pub fn tool(&self) -> Option<Tool> { self.tool.filter(|_| self.shows()) }
-    fn bounds(&self) -> Option<Clip> { self.shown.iter().map(|(_, r)| *r).reduce(union) }
-    pub fn keys(&self) -> impl Iterator<Item = Key> + '_ { self.shown.iter().map(|(key, _)| *key) }
+    fn bounds(&self) -> Option<Clip> { self.shown.iter().chain(self.left.iter().flat_map(|(_, places)| places)).map(|(_, r)| *r).reduce(union) }
+    pub fn keys(&self) -> impl Iterator<Item = Key> + '_ { self.shown.iter().chain(self.left.iter().flat_map(|(_, places)| places)).map(|(key, _)| *key) }
     /// How long until it goes on by itself.
-    pub fn wake(&self, now: Instant) -> Option<Duration> { self.goes_on.then(|| self.moved.map_or(FRAME, |at| (at + FRAME).saturating_duration_since(now))) }
+    pub fn wake(&self, now: Instant) -> Option<Duration> { (self.goes_on || self.gone.is_some()).then(|| self.moved.map_or(FRAME, |at| (at + FRAME).saturating_duration_since(now))) }
 
     /// The bucket pours from now on.
     pub fn pour(&mut self, now: Instant) { if self.tool == Some(Tool::Bucket) { self.since = Some(now); } }
 
     /// Go on to `now`, with what its person does. Returns the part of the window that changed.
     pub fn step(&mut self, now: Instant, doing: Option<Doing>, rack: &mut Rack, view: Clip) -> Option<Clip> {
-        let before = self.bounds();
+        let (before, was) = (self.bounds(), self.arm);
         let next = match doing {
             Some(doing) => { self.sway(now, &doing, rack.scale); self.places(now, &doing, rack, view) }
-            None => { *self = Self::default(); Vec::new() }
+            None => { *self = Self { gone: self.gone, left: self.left.take(), ..Self::default() }; Vec::new() }
         };
-        if next == self.shown && doing.is_some() { return None; }
-        self.shown = next;
+        // Whatever takes the place of the hand is there at once, while the hand slips back.
+        if let (Some(arm), None) = (was, self.arm) { self.gone = Some((now, arm)); }
+        let left = self.leaves(now, rack);
+        if next == self.shown && left == self.left { return None; }
+        (self.shown, self.left) = (next, left);
         before.into_iter().chain(self.bounds()).reduce(union).map(|r| overlap(r, view)).filter(|r| !r.is_empty())
+    }
+    /// The hand that goes, and its hole after it.
+    fn leaves(&mut self, now: Instant, rack: &mut Rack) -> Option<(Arm, [Placed; 4])> {
+        let (since, arm) = self.gone?;
+        let (age, hole) = (now.saturating_duration_since(since).as_secs_f32(), Hole::new(arm.side, rack.scale));
+        if age >= GOES[1] || self.arm.is_some() { self.gone = None; return None; }
+        let closes = ((age - GOES[0]) / (GOES[1] - GOES[0])).max(0.0);
+        let arm = Arm { slips: hole.along(hole.depth() * (age / GOES[0]).min(1.0).powi(2)), open: arm.open.min((((1.0 - closes) * OPENS.len() as f32).ceil() as usize).saturating_sub(1)), ..arm };
+        Some((arm, arm.places(now, rack)?))
     }
     /// What moves of it by itself: how it lags behind the hand, and how the hand closes and opens.
     fn sway(&mut self, now: Instant, doing: &Doing, scale: i32) {
         if self.tool != Some(doing.tool) {
             // Another tool comes in at rest. The hand that points and the one that grips are one hand.
-            *self = Self { tool: Some(doing.tool), from: doing.at, side: self.side, shown: std::mem::take(&mut self.shown), ..Self::default() };
+            let here = self.since_here.filter(|_| doing.tool.is_hand());
+            *self = Self { tool: Some(doing.tool), from: doing.at, side: self.side, shown: std::mem::take(&mut self.shown), since_here: here, gone: self.gone, left: self.left.take(), ..Self::default() };
         }
         let goes = self.moved.map_or(1.0, |at| now.saturating_duration_since(at).as_secs_f32());
         if doing.down != self.down {
@@ -301,6 +388,11 @@ impl Carried {
             // A tool goes down to the right; what is across that is to the lower left.
             const ACROSS: [f32; 2] = [-0.73, 0.68];
             let by = [(doing.at.0 - self.from.0) as f32, (doing.at.1 - self.from.1) as f32];
+            // The hole stays a little behind, and the arm reaches so much farther.
+            if doing.tool.is_hand() {
+                let reach = (self.reach + TRAILS.0 * Hole::new(self.side.unwrap_or(Side::Below), scale).reaches((by[0], by[1]))).clamp(-TRAILS.1, TRAILS.1) * (-time / TRAILS.2).exp();
+                self.reach = if reach.abs() < 0.004 { 0.0 } else { reach };
+            }
             let speed = (by[0] * ACROSS[0] + by[1] * ACROSS[1]) / scale as f32 / goes;
             self.from = doing.at;
             let way = |seconds: f32| 1.0 - (-time / seconds).exp();
@@ -373,26 +465,23 @@ impl Carried {
             Key::Hand(_, side) if doing.tool == Tool::Points => vec![Key::Hand(Grasp::Holds, side)],
             _ => Vec::new(),
         };
-        let sleeve = |side| [Key::Cuff(doing.color, side), Key::Cloth(doing.color, side)];
-        self.wants = Wants { now: std::iter::once(key).chain(if let Key::Hand(_, side) = key { Some(sleeve(side)) } else { None }.into_iter().flatten()).collect(), soon };
-        let mut all = Vec::new();
-        let Some(found) = rack.find(now, key) else { return all };
+        let sleeve = if let Key::Hand(_, side) = key { sleeve(doing.color, side) } else { Vec::new() };
+        self.wants = Wants { now: std::iter::once(key).chain(sleeve).collect(), soon };
+        self.arm = None;
+        let Some(found) = rack.find(now, key) else { return Vec::new() };
         // At the lower and the right edge of the view there can be next to nothing of it to see.
-        let Some(ready) = rack.ready.get(&found).filter(|ready| ready.is_seen(doing.at, view)) else { return all };
-        let place = |ready: &Ready, (x, y): (i32, i32)| Clip::new(x - ready.at.0, y - ready.at.1, ready.size.0, ready.size.1);
-        all.push((found, place(ready, doing.at)));
-        let Key::Hand(_, side) = found else { return all };
-        // The sleeve goes on from the wrist to the edge of the view.
-        let mut wrist = (doing.at.0 + ready.wrist.0, doing.at.1 + ready.wrist.1);
-        let ([cuff, cloth], step) = (sleeve(side).map(|key| rack.find(now, key)), side.step(scale));
-        let (Some(cuff), Some(cloth)) = (cuff, cloth) else { return Vec::new() };
-        for key in std::iter::once(cuff).chain(std::iter::repeat_n(cloth, 64)) {
-            let part = place(&rack.ready[&key], wrist);
-            if part.x >= view.x + view.w || part.y >= view.y + view.h { break; }
-            all.push((key, part));
-            if key != cuff { wrist = (wrist.0 + step.0, wrist.1 + step.1); }
-        }
-        all
+        let Some(ready) = rack.ready.get(&found).filter(|ready| ready.is_seen(doing.at, view)) else { return Vec::new() };
+        let Key::Hand(_, side) = found else { return vec![(found, Clip::new(doing.at.0 - ready.at.0, doing.at.1 - ready.at.1, ready.size.0, ready.size.1))] };
+        // The hand is where the pointer is from the first moment, and the hole goes up its arm from the cuff.
+        let wrist = (doing.at.0 + ready.wrist.0, doing.at.1 + ready.wrist.1);
+        let here = self.since_here.unwrap_or(if self.gone.is_some() { now - Duration::from_secs_f32(COMES) } else { now });
+        let part = (now.saturating_duration_since(here).as_secs_f32() / COMES).min(1.0);
+        let hole = Hole::new(side, scale).from_wrist(1.0 - (1.0 - part).powi(2) + self.reach);
+        let arm = Arm { hand: found, color: doing.color, side, at: doing.at, wrist, slips: (0, 0), hole: (wrist.0 + hole.0, wrist.1 + hole.1), open: OPENS.len() - if part < 0.35 { 2 } else { 1 } };
+        let Some(places) = arm.places(now, rack) else { return Vec::new() };
+        self.goes_on |= part < 1.0 || self.reach != 0.0;
+        (self.arm, self.since_here) = (Some(arm), Some(here));
+        places.to_vec()
     }
     /// The edge that the arm comes from: the one that it hides less on its way to. It stays while the hand works.
     fn side(&mut self, doing: &Doing, view: Clip, scale: i32) -> Side {
@@ -409,14 +498,19 @@ impl Carried {
         side
     }
     pub fn draw(&self, fb: &mut Surface, rack: &Rack) {
-        // The sleeve lies over the arm, and its cloth under its cuff.
-        for (key, r) in &self.shown { if let Some(ready) = rack.ready.get(key) { libgfx::blit::blit_over(fb, &ready.texture, r.x, r.y); } }
+        if let Some((arm, places)) = &self.left { arm.draw(fb, rack, places); }
+        match (&self.arm, <&[Placed; 4]>::try_from(&self.shown[..])) {
+            (Some(arm), Ok(places)) => arm.draw(fb, rack, places),
+            _ => for (key, r) in &self.shown { if let Some(ready) = rack.ready.get(key) { libgfx::blit::blit_over(fb, &ready.texture, r.x, r.y); } },
+        }
     }
 }
+/// The pictures of an arm and its hole, first how it stays.
+fn sleeve(color: Rgb, side: Side) -> Vec<Key> { std::iter::once(Key::Arm(color, side)).chain((0..OPENS.len()).rev().map(|open| Key::Hole(color, side, open))).collect() }
 /// The pictures that this user's tool has where it rests, which so are there when the pointer comes.
 pub fn at_rest(tool: Tool, paint: Paint, color: Rgb) -> Vec<Key> {
     let (side, p) = (Side::Below, (paint.texture, paint.color));
-    let hand = |grasp| vec![Key::Hand(grasp, side), Key::Cuff(color, side), Key::Cloth(color, side)];
+    let hand = |grasp| std::iter::once(Key::Hand(grasp, side)).chain(sleeve(color, side)).collect();
     match tool {
         Tool::Pencil => vec![Key::Pencil(0, paint.color(), YELLOW)],
         Tool::Brush => vec![Key::Brush(0, p, LACQUER)],
@@ -427,35 +521,26 @@ pub fn at_rest(tool: Tool, paint: Paint, color: Rgb) -> Vec<Key> {
         Tool::Pushes => hand(Grasp::Pushes),
     }
 }
-/// Those of the bar that strikes, in the order that it has them.
-fn typebars() -> Vec<Key> { (0..=SWINGS).rev().map(Key::Typebar).collect() }
 /// The leans of a tool, the small ones first.
 fn leans() -> impl Iterator<Item = i32> { (1..=LEANS).flat_map(|lean| [lean, -lean]) }
 
-/// The bar that struck last, over the text that somebody writes.
+/// The bar that struck last, where somebody else writes: what that text says comes only when it is done.
 #[derive(Default)]
 pub struct Typing { struck: Option<(Instant, (i32, i32))>, shown: Option<Placed>, wrote: bool }
 impl Typing {
     /// A letter lands at a place of the window.
     pub fn strike(&mut self, now: Instant, at: (i32, i32)) { (self.struck, self.wrote) = (Some((now, at)), true); }
-    /// The pictures that are wanted once there was a letter, for the ones that follow.
-    pub fn wants(&self) -> Vec<Key> { if self.wrote { typebars() } else { Vec::new() } }
-    /// Whether what it struck still jolts.
-    pub fn jolts(&self, now: Instant) -> bool { self.struck.is_some_and(|(at, _)| now.saturating_duration_since(at).as_millis() < STRIKES[0].into()) }
-    pub fn wake(&self, now: Instant) -> Option<Duration> {
-        let (at, _) = self.struck?;
-        STRIKES.into_iter().map(|ms| at + Duration::from_millis(ms)).find(|due| *due > now).map(|due| due - now).or(Some(Duration::ZERO))
-    }
+    /// The picture that is wanted once there was a letter, for the ones that follow.
+    pub fn wants(&self) -> Option<Key> { self.wrote.then_some(Key::Typebar) }
+    pub fn wake(&self, now: Instant) -> Option<Duration> { self.struck.map(|(at, _)| (at + STRIKES).saturating_duration_since(now)) }
     pub fn step(&mut self, now: Instant, rack: &mut Rack, view: Clip) -> Option<Clip> {
         let before = self.shown.map(|(_, r)| r);
         let next = self.struck.and_then(|(since, at)| {
-            let age = now.saturating_duration_since(since).as_millis() as u64;
-            let Some(step) = STRIKES.iter().position(|end| age < *end) else { self.struck = None; return None };
-            let key = Key::Typebar(SWINGS - step as i32);
+            if now.saturating_duration_since(since) >= STRIKES { self.struck = None; return None; }
             // One that is not there yet strikes nothing: the letter has landed anyway.
-            let ready = rack.ready.get_mut(&key)?;
+            let ready = rack.ready.get_mut(&Key::Typebar)?;
             ready.used = now;
-            Some((key, Clip::new(at.0 - ready.at.0, at.1 - ready.at.1, ready.size.0, ready.size.1)))
+            Some((Key::Typebar, Clip::new(at.0 - ready.at.0, at.1 - ready.at.1, ready.size.0, ready.size.1)))
         });
         if next == self.shown { return None; }
         self.shown = next;
@@ -468,11 +553,66 @@ impl Typing {
     }
 }
 
+/// The letters that were struck last, each in its dent until the paper has come up again. It lies over a letter that is
+/// there already and stays as it is.
+#[derive(Default)]
+pub struct Dents { struck: Vec<Dent>, shown: Vec<(Key, Clip, Option<i32>)>, wants: Vec<Key> }
+struct Dent { since: Instant, number: usize, name: (usize, u16) }
+impl Dents {
+    /// The letter of that number was struck. One of a key that is held leaves less.
+    pub fn strike(&mut self, now: Instant, text: &Text, number: usize, held: bool) {
+        let Some(letter) = text.letter(number) else { return };
+        if self.struck.len() == DENTS { self.struck.remove(0); }
+        self.struck.push(Dent { since: if held { now.checked_sub(Duration::from_millis(RISES[1])).unwrap_or(now) } else { now }, number, name: letter.name });
+    }
+    /// Whether the last blow still jolts what is round the text.
+    pub fn jolts(&self, now: Instant) -> bool { self.struck.last().is_some_and(|dent| now.saturating_duration_since(dent.since) < STRIKES) }
+    /// Those that show, so that they stay.
+    pub fn keys(&self) -> impl Iterator<Item = Key> + '_ { self.shown.iter().map(|(key, ..)| *key) }
+    pub fn wake(&self, now: Instant) -> Option<Duration> {
+        self.struck.iter().filter_map(|dent| RISES.into_iter().map(|ms| dent.since + Duration::from_millis(ms)).find(|due| *due > now)).min().map(|due| due - now).or((!self.struck.is_empty()).then_some(Duration::ZERO))
+    }
+    /// Go on to `now`. Returns the part of the window that changed.
+    pub fn step(&mut self, now: Instant, text: Option<&Text>, view: &View, rack: &mut Rack) -> Option<Clip> {
+        if self.struck.is_empty() && self.shown.is_empty() { return None; }
+        self.wants.clear();
+        let mut next = Vec::new();
+        self.struck.retain(|dent| {
+            let age = now.saturating_duration_since(dent.since).as_millis() as u64;
+            // One that was taken away again, or whose text is done, leaves nothing.
+            let (Some(step), Some((letter, size))) = (RISES.iter().position(|end| age < *end), text.and_then(|text| Some((text.letter(dent.number)?, text.letter_size()))).filter(|(letter, _)| letter.name == dent.name)) else { return false };
+            let (place, font) = (view.part(letter.place), view.long(size));
+            let key = Key::Dent(letter.name, font, (place.w, place.h));
+            let of = Type { levels: letter.levels, width: letter.place.w as usize, full: libcollab::coverage::FULL, size: (place.w, place.h), font };
+            let Some((w, h)) = of.cell().filter(|_| !overlap(place, view.window).is_empty()) else { return true };
+            self.wants.push(key);
+            match rack.ready.get(&key) {
+                Some(ready) => next.push((key, Clip::new(place.x - ready.at.0, place.y - ready.at.1, w, h), Some(step as i32 * w))),
+                // Until it is there, the block alone keeps the light from the paper: so the blow is seen with the letter.
+                None => { let (x, y) = of.edge(); next.push((key, Clip::new(place.x - x, place.y - y, place.w + 2 * x, place.h + 2 * y), None)); rack.letters.entry(key).or_insert_with(|| Letter { levels: letter.levels.to_vec(), width: letter.place.w as usize }); }
+            }
+            true
+        });
+        if next == self.shown { return None; }
+        let changed = self.shown.iter().filter(|dent| !next.contains(dent)).chain(next.iter().filter(|dent| !self.shown.contains(dent))).map(|(_, r, _)| *r).reduce(union);
+        self.shown = next;
+        changed.map(|r| overlap(r, view.window)).filter(|r| !r.is_empty())
+    }
+    pub fn draw(&self, fb: &mut Surface, rack: &Rack) {
+        for (key, r, from) in &self.shown {
+            match (rack.ready.get(key), from) {
+                (Some(ready), Some(from)) => libgfx::blit::blit_over_parts(fb, &ready.texture, &[(*r, (*from, 0))]),
+                _ => libgfx::shapes::shade_rounded(fb, r.x, r.y, r.w, r.h, (r.h / 28).max(1), [0; 4], libgfx::color::Color::rgb(0, 0, 0), 26),
+            }
+        }
+    }
+}
+
 /// What this user's own hand holds, and what it did last with a text.
 pub struct Hold {
     pub rack: Rack,
     pub own: Carried,
-    pub typing: Typing,
+    pub dents: Dents,
     /// Whether the last press began on the drawing.
     pub inside: bool,
     /// Whether the pointer is over a handle or a point of the selected thing, which it takes a fine one to hit.
@@ -487,13 +627,13 @@ pub struct Hold {
 }
 impl Hold {
     pub fn new(scale: i32) -> Self {
-        Self { rack: Rack::new(scale), own: Carried::default(), typing: Typing::default(), inside: false, fine: false, repeats: false, struck: None, writes: false, beat: 0, jolted: false }
+        Self { rack: Rack::new(scale), own: Carried::default(), dents: Dents::default(), inside: false, fine: false, repeats: false, struck: None, writes: false, beat: 0, jolted: false }
     }
     /// Have the pictures made that both this user's hand and the others' want now, and what this user's hand is `likely` to want.
-    pub fn order<'a>(&mut self, now: Instant, others: impl Iterator<Item = (&'a Carried, &'a Typing)>, writes: bool, likely: Vec<Key>) {
+    pub fn order<'a>(&mut self, now: Instant, others: impl Iterator<Item = (&'a Carried, &'a Typing)>, likely: Vec<Key>) {
         let (mut own, mut theirs, mut soon) = (self.own.wants.now.clone(), Vec::new(), likely);
         soon.extend(&self.own.wants.soon);
-        if writes { own.extend(typebars()); }
+        own.extend(&self.dents.wants);
         for (carried, typing) in others {
             theirs.extend(carried.wants.now.iter().copied().chain(typing.wants()));
             soon.extend(&carried.wants.soon);
@@ -503,7 +643,7 @@ impl Hold {
     /// How far the frame round the text gives now, in units.
     pub fn jolt(&self) -> i32 { i32::from(self.jolted) }
     /// How long until what is in the hand goes on by itself.
-    pub fn wake(&self, now: Instant) -> Option<Duration> { self.own.wake(now).into_iter().chain(self.typing.wake(now)).min() }
+    pub fn wake(&self, now: Instant) -> Option<Duration> { self.own.wake(now).into_iter().chain(self.dents.wake(now)).min() }
 }
 /// `Presence::hold` of somebody who writes: `at` is where the letters land then.
 pub const TYPES: u8 = 9;

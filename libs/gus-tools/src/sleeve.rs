@@ -1,41 +1,130 @@
-//! The sleeve of a hand's arm, in the color of its person: a ribbed cuff, and cloth with folds that reaches the edge of
-//! the view however far that is. Its folds begin again after a while, so one picture of a length of it does for all of it.
-use super::clay::{angle, cos, ease, linear, mix, noise, noise_round, sin, tint, Picture, LIGHT, SHADE, V};
+//! The sleeve of a hand's arm, in the color of its person, and the small round hole over the paper that the arm comes
+//! from: a ribbed cuff, cloth with folds that gets a little wider toward the elbow, and then the dark. The hole lies
+//! across the arm. Its far rim is behind the arm and its near rim before it, and the light that bends round it has the
+//! color of the sleeve.
+use super::clay::{angle, blend, cos, ease, linear, mix, noise, sin, tint, Picture, LIGHT, SHADE, V};
 use super::hand::CUFF;
+use super::Side;
 
-/// How many pixels to the right and down one length of the cloth goes. The arm goes that way.
-pub type Step = (i32, i32);
-/// Half of its width, and the length of its cuff, in millimeters.
-const WIDE: f32 = 42.0;
+/// Half of its width behind the cuff and at the hole, the length of its cuff, and how far the middle of the hole is from
+/// the wrist, in millimeters. A hand is about 180 long.
+const WIDE: [f32; 2] = [41.0, 47.0];
 const RIBS: f32 = 26.0;
+const LONG: f32 = 226.0;
+/// How far the hole can be from there, for an arm that reaches: its picture is so much longer.
+const MORE: f32 = 16.0;
+/// Half of the hole's length across the arm, and along it.
+const HOLE: [f32; 2] = [57.0, 25.0];
+/// What is round the hole in its pictures: the light, and the shade on the paper, which lies far below.
+const ROUND: f32 = 9.0;
+const BELOW: (f32, f32, f32) = (11.0, 17.0, 9.0);
 
-/// The cuff with the beginning of the cloth. The point `at` of it, and of the cloth, is the wrist.
-pub fn cuff(color: [u8; 3], step: Step, scale: f32) -> Picture { part(color, step, scale, true) }
-/// One length of the cloth.
-pub fn cloth(color: [u8; 3], step: Step, scale: f32) -> Picture { part(color, step, scale, false) }
-fn part(color: [u8; 3], step: Step, scale: f32, first: bool) -> Picture {
-    let long = ((step.0 * step.0 + step.1 * step.1) as f32).sqrt();
-    let way = V(step.0 as f32 / long, step.1 as f32 / long, 0.0);
-    let cloth = Cloth { color: linear(color), way, scale, round: long / scale };
-    let room = ((WIDE + SHADE.0 + SHADE.1 + 8.0) * scale) as i32;
-    // It is cut along the rows when the arm comes from below, and along the columns when it comes from the side.
-    let below = step.1 > step.0;
-    let (along, slant) = if below { (way.1, step.0 as f32 / step.1 as f32) } else { (way.0, step.1 as f32 / step.0 as f32) };
-    let begins = ((CUFF + RIBS + 34.0) * scale * along) as i32;
-    let (from, to) = if first { (((CUFF - 14.0) * scale * along) as i32 - room / 2, begins) } else { (begins, begins + step.0.max(step.1)) };
-    let across = |along: i32| (along as f32 * slant) as i32;
-    let (low, high) = (across(from) - room - 12, across(to) + room + 12);
-    let ((w, h), at) = if below { ((high - low, to - from), (-low, -from)) } else { ((to - from, high - low), (-from, -low)) };
-    let mut picture = Picture::new(w, h, at);
+/// Where the hole is on the screen: a way across the paper, in pixels, and the way back there.
+#[derive(Clone, Copy)]
+pub struct Hole { way: (f32, f32), scale: f32 }
+impl Hole {
+    /// For a screen with `s` pixels to a unit.
+    pub fn new(side: Side, s: i32) -> Self {
+        let (x, y) = side.step(s);
+        let long = (x as f32).hypot(y as f32);
+        Self { way: (x as f32 / long, y as f32 / long), scale: super::own(s) }
+    }
+    /// How far its middle is from the wrist, `reach` farther than at rest, which is from 0 for one at the cuff to 1, and a
+    /// little more for an arm that reaches.
+    pub fn from_wrist(&self, reach: f32) -> (i32, i32) {
+        let long = mix(CUFF + RIBS + 4.0, LONG, reach.min((LONG + MORE - CUFF - RIBS - 4.0) / (LONG - CUFF - RIBS - 4.0))) * self.scale;
+        ((self.way.0 * long).round() as i32, (self.way.1 * long).round() as i32)
+    }
+    /// How far down from its middle the arm shows in the column that is `x` to the right of it: what is beyond is in the
+    /// hole. `wide` is how far the hole is open. A `hand` is wider than that, and what of it is beside the hole goes in like
+    /// through a funnel.
+    pub fn edge(&self, x: f32, wide: f32, hand: bool) -> f32 {
+        let ((a, b), (m, n)) = (self.way, (HOLE[1] * self.scale * wide, HOLE[0] * self.scale * wide));
+        let line = -x * a / b;
+        let steep = (0.9 * b / a).min(1.6);
+        let funnel = if hand { ((steep * n - x * (a - steep * b)) / (b + steep * a)).min((steep * n - x * (a + steep * b)) / (b - steep * a)) } else { f32::MAX };
+        let (m, n) = (1.0 / (m * m).max(1.0), 1.0 / (n * n).max(1.0));
+        let (k, l, c) = (b * b * m + a * a * n, 2.0 * x * a * b * (m - n), x * x * (a * a * m + b * b * n) - 1.0);
+        let root = l * l - 4.0 * k * c;
+        (if root <= 0.0 { line } else { line.max((root.sqrt() - l) / (2.0 * k)) }).min(funnel)
+    }
+    /// How far an arm and its hand go to be in it, in pixels.
+    pub fn depth(&self) -> f32 { (LONG + 180.0) * self.scale }
+    /// So many pixels of the way.
+    pub fn along(&self, pixels: f32) -> (i32, i32) { ((self.way.0 * pixels).round() as i32, (self.way.1 * pixels).round() as i32) }
+    /// How much of a movement goes away from the hole, in parts of its distance.
+    pub fn reaches(&self, (x, y): (f32, f32)) -> f32 { -(x * self.way.0 + y * self.way.1) / ((LONG - CUFF) * self.scale) }
+}
+
+/// How far the hole is open in its pictures: the first is only for a hole without an arm, and the last is how it stays.
+pub const OPENS: [f32; 3] = [0.42, 0.78, 1.0];
+/// The hole in two pictures side by side: what is behind the arm, and what is before it. The point `at` of each is its middle.
+pub fn hole(color: [u8; 3], side: Side, s: i32, open: f32) -> Picture {
+    let Hole { way, scale } = Hole::new(side, s);
+    let (across, along) = (HOLE[0] * open, HOLE[1] * open);
+    // The sides of an oval that lies aslant.
+    let half = |a: f32, b: f32| ((across * a).hypot(along * b) + ROUND) * scale;
+    let (x, y) = (half(way.1, way.0).ceil() as i32, half(way.0, way.1).ceil() as i32);
+    let fall = ((BELOW.0 * scale) as i32, (BELOW.1 * scale) as i32);
+    let (w, h) = (2 * x + fall.0, 2 * y + fall.1);
+    let mut picture = Picture::new(2 * w, h, (x, y));
+    let color = linear(color);
+    let light = blend(color, V(1.0, 1.0, 1.0), 0.72);
+    for (py, px) in (0..h).flat_map(|y| (0..w).map(move |x| (y, x))) {
+        let (dx, dy) = ((px - x) as f32 / scale, (py - y) as f32 / scale);
+        let of = |dx: f32, dy: f32| {
+            let (a, b) = (dx * way.0 + dy * way.1, dy * way.0 - dx * way.1);
+            // About how far it is from the rim, in millimeters, and how far round.
+            let round = (a / along).hypot(b / across);
+            let steep = (a / (along * along)).hypot(b / (across * across)) / round.max(1e-4);
+            ((round - 1.0) / steep.max(1.0 / across), a, b)
+        };
+        let (far, a, b) = of(dx, dy);
+        let (below, ..) = of(dx - BELOW.0, dy - BELOW.1);
+        picture.lay(px, py, V::default(), 0.30 * (1.0 - ease(-BELOW.2, BELOW.2, below)));
+        // The light goes round once more close by, and is brightest where it comes toward the eye.
+        let turn = angle(a / along, b / across);
+        let bright = 0.72 + 0.28 * cos(turn + 2.4);
+        let glow = 0.62 * (1.0 - ease(0.0, ROUND, far.abs())) * bright;
+        let line = |at: f32, thick: f32| (1.0 - ((far - at).abs() - thick) * scale).clamp(0.0, 1.0);
+        let rim = |picture: &mut Picture, px: i32, part: f32| {
+            if far > -1.0 { picture.lay(px, py, color, glow * part); }
+            picture.lay(px, py, color, line(0.2, 1.5) * part);
+            picture.lay(px, py, light, line(0.0, 0.55) * bright * part);
+        };
+        picture.lay(px, py, V::default(), (0.5 - far * scale).clamp(0.0, 1.0));
+        rim(&mut picture, px, 1.0);
+        // Within it the arm goes into the dark, until the near rim ends it.
+        let near = ease(-2.0, 2.0, a);
+        if far < 1.0 {
+            let ends = along * (1.0 - (b / across).powi(2)).max(0.0).sqrt();
+            let dark = ease(-0.55, 0.62, a / ends.max(1.0)) * (0.5 - far * scale).clamp(0.0, 1.0);
+            picture.lay(w + px, py, V::default(), dark);
+            picture.lay(w + px, py, blend(color, light, 0.3), line(-3.4, 0.35) * 0.45 * bright * near);
+        }
+        rim(&mut picture, w + px, near);
+    }
+    picture
+}
+
+/// The arm from its cuff to where it is in the hole. The point `at` of it is the wrist.
+pub fn arm(color: [u8; 3], side: Side, s: i32) -> Picture {
+    let Hole { way, scale } = Hole::new(side, s);
+    let cloth = Cloth { color: linear(color), way: V(way.0, way.1, 0.0), scale };
+    let (from, to, room) = (CUFF - 8.0, LONG + MORE + HOLE[1], WIDE[1] + SHADE.0 + SHADE.1 + SHADE.2);
+    let ends = |k: fn(f32, f32) -> f32, one: f32, other: f32| [(from, room), (from, -room), (to, room), (to, -room)].into_iter().map(|(a, b)| (a * one + b * other) * scale).fold(-k(f32::MIN, f32::MAX), k);
+    let (left, top) = (ends(f32::min, way.0, -way.1) as i32, ends(f32::min, way.1, way.0) as i32);
+    let (w, h) = (ends(f32::max, way.0, -way.1) as i32 - left, ends(f32::max, way.1, way.0) as i32 - top);
+    let mut picture = Picture::new(w, h, (-left, -top));
     for y in 0..h { for x in 0..w { cloth.lay(&mut picture, x, y); } }
     picture.trimmed()
 }
-struct Cloth { color: V, way: V, scale: f32, round: f32 }
+struct Cloth { color: V, way: V, scale: f32 }
 impl Cloth {
     /// How far the cloth is from the middle of the arm toward the eye, and how wide it is there. Both in millimeters.
     fn wide(&self, along: f32) -> f32 {
         let past = along - CUFF;
-        mix(mix(33.0, 34.5, ease(0.0, 8.0, past)), WIDE, ease(RIBS - 3.0, RIBS + 22.0, past))
+        mix(mix(33.0, 34.5, ease(0.0, 8.0, past)), mix(WIDE[0], WIDE[1], (past - RIBS) / (LONG - CUFF - RIBS)), ease(RIBS - 3.0, RIBS + 22.0, past))
     }
     fn high(&self, along: f32, aside: f32) -> f32 {
         let past = along - CUFF;
@@ -46,11 +135,11 @@ impl Cloth {
         let about = angle(part, (1.0 - part * part).sqrt()) * wide;
         let cloth = ease(RIBS - 1.0, RIBS + 5.0, past);
         let ribs = 0.55 * cos(about * core::f32::consts::TAU / 4.2) + 0.10 * noise(about * 2.0, along * 1.6);
-        let (n, k) = (8, 8.0 / self.round);
-        let bent = along * k + 0.55 * about * k + 0.4 * noise_round(along * k * 0.5, about * 0.03, n / 2);
+        let k = 1.0 / 26.0;
+        let bent = along * k + 0.55 * about * k + 0.4 * noise(along * k * 0.5, about * 0.03);
         // A soft ridge, whose top is round.
         let fold = |v: f32| { let v = 1.0 - (v * v + 0.02).sqrt(); v * v };
-        let folds = 4.6 * fold(noise_round(bent, about * 0.018 + 3.0, n)) + 1.1 * fold(noise_round(bent * 2.0, about * 0.03 + 11.0, n * 2)) + 2.2 * noise_round(along * k * 0.5, about * 0.03 + 7.0, n / 2);
+        let folds = 4.6 * fold(noise(bent, about * 0.018 + 3.0)) + 1.1 * fold(noise(bent * 2.0, about * 0.03 + 11.0)) + 2.2 * noise(along * k * 0.5, about * 0.03 + 7.0);
         // Close to the cuff it is gathered.
         let gathered = 1.5 * fold(noise(about * 0.17, along * 0.02 + 5.0)) * (1.0 - ease(RIBS + 4.0, RIBS + 26.0, past));
         let weave = 0.045 * (sin(along * 4.4) * sin(about * 4.4)) + 0.05 * noise(along * 1.9, about * 1.9);
@@ -60,6 +149,7 @@ impl Cloth {
         let p = V((x - picture.at.0) as f32 + 0.5, (y - picture.at.1) as f32 + 0.5, 0.0) * (1.0 / self.scale);
         let side = V(-self.way.1, self.way.0, 0.0);
         let (along, aside) = (p.dot(self.way), p.dot(side));
+        if along > LONG + MORE + HOLE[1] { return; }
         let wide = self.wide(along);
         let part = aside / wide;
         let edge = CUFF + 5.0 * part * part;
@@ -86,7 +176,9 @@ impl Cloth {
         // Cloth has a little fur, which is light where it turns away.
         let fur = 0.10 * (1.0 - n.2).powi(3) * sun.max(0.25);
         let light = V(1.0, 0.975, 0.94) * (sun * 0.92) + V(0.9, 0.95, 1.0) * sky;
-        let color = tint(self.color, light) * (open * rim) + V(1.0, 1.0, 1.0) * fur * 0.35;
+        // No light comes from the hole.
+        let dim = 1.0 - 0.88 * ease(LONG - 62.0, LONG + 4.0, along);
+        let color = (tint(self.color, light) * (open * rim) + V(1.0, 1.0, 1.0) * fur * 0.35) * dim;
         picture.lay(x, y, color, cover);
     }
 }

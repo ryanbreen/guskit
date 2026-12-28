@@ -156,6 +156,16 @@ impl Text {
     }
     /// Whether the caret has come so near to where the line ends that a typewriter would ring: some six letters before that.
     pub fn nears_end(&self) -> bool { self.setting.carets[self.cursor].0 > self.room - 3 * SIZES[self.size] }
+    /// The number of the letter before the caret, for `letter`.
+    pub fn last_letter(&self) -> Option<usize> {
+        let before = &self.chars[..self.cursor];
+        before.last().filter(|c| **c != '\n')?;
+        before.iter().filter(|c| **c != '\n').count().checked_sub(1)
+    }
+    /// The letter of that number, where it stands now.
+    pub fn letter(&self, number: usize) -> Option<letters::Set<'_>> { self.setting.letter(number, self.at, &self.glyphs) }
+    /// The size of its letters, in the drawing's pixels.
+    pub fn letter_size(&self) -> i32 { SIZES[self.size] }
     /// How many letters it has.
     pub fn count(&self) -> usize { self.chars.len() }
     /// The caret, while nothing is selected.

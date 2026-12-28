@@ -377,6 +377,7 @@ pub(super) fn render(fb: &mut Surface, app: &mut App, menu: &MenuBar, font: &mut
     fb.push_clip(app.view.window);
     app.jiggle.draw_drops(fb, &app.view, std::time::Instant::now(), |owner| if owner == OWN { accent } else { rgb(app.cursors.color(owner)) });
     app.draw_selection(fb, accent);
+    app.hold.dents.draw(fb, &app.hold.rack);
     app.draw_text_marks(fb, accent);
     app.draw_corners(fb, accent);
     app.draw_way_back(fb, accent);
@@ -384,7 +385,6 @@ pub(super) fn render(fb: &mut Surface, app: &mut App, menu: &MenuBar, font: &mut
     let seen_now = app.seen(app.canvas());
     let under = |(x, y): Point| seen_now.part_from(app.view.texels(Clip::new(app.view.spot((x, y)).0, app.view.spot((x, y)).1, 32 * s, 32 * s)), app.view.level());
     app.cursors.draw(fb, &app.hold.rack, under, |fb, name, x, row, color| { draw_label(fb, font.as_mut(), LABEL_SIZE, name, x, row, color); });
-    app.hold.typing.draw(fb, &app.hold.rack);
     app.hold.own.draw(fb, &app.hold.rack);
     fb.pop_clip();
     let r = Rect::new(l.view.x, l.view.y - line, l.view.w, line);

@@ -31,6 +31,8 @@ impl Glyph {
         Some(Self { x: x_offset, y: y_offset, width, levels })
     }
 }
+/// One letter where it stands on the drawing: which one it is, its place, and how much of each pixel there it covers.
+pub struct Set<'a> { pub name: (usize, u16), pub place: Clip, pub levels: &'a [u8] }
 /// Add to each pixel of `row` how much of it lies between `from` and `to`.
 fn cover(row: &mut [f32], from: f32, to: f32) {
     let (from, to) = (from.max(0.0), to.min(row.len() as f32));
@@ -97,6 +99,12 @@ impl Setting {
         let row = y.div_euclid(self.line).clamp(0, last);
         let near = self.carets.iter().enumerate().filter(|(_, c)| c.1 == row).min_by_key(|(_, c)| (c.0 - x).abs());
         near.map_or(0, |(i, _)| i)
+    }
+    /// The letter of that number, with their corner at `at`; `None` for one that draws nothing.
+    pub fn letter<'a>(&self, number: usize, at: (i32, i32), glyphs: &'a Glyphs) -> Option<Set<'a>> {
+        let &(from, glyph, x, y) = self.letters.get(number)?;
+        let g = glyphs.get(&(from, glyph))?.as_ref().filter(|g| g.width > 0 && !g.levels.is_empty())?;
+        Some(Set { name: (from, glyph), place: Clip::new(at.0 + x + g.x, at.1 + y + g.y, g.width as i32, (g.levels.len() / g.width) as i32), levels: &g.levels })
     }
     /// The part of the drawing that the letters cover with their corner at `at`, and how much of each of its pixels;
     /// `None` if that is none of it.
