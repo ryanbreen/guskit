@@ -1,10 +1,12 @@
 use libcollab::coverage;
 use libcollab::host::VERSION;
-use libcollab::wire::{decode, encode, Area, By, Change, DecodeError, DrawOp, Id, Look, Looks, Message, Open, Paint, Place, Point, Presence, Reader, Rest, Row, Sight, BEFORE, FAR, MAX_POINTS, MAX_ROWS, TEXTURES};
+use libcollab::wire::{decode, encode, Area, By, Change, DecodeError, DrawOp, Id, Look, Looks, Message, Open, Paint, Place, Point, Presence, Reader, Rest, Row, Sight, Words, BEFORE, FAR, MAX_LETTERS, MAX_POINTS, MAX_ROOM, MAX_ROWS, MAX_SIZE, TEXTURES};
 
 const RED: Paint = Paint { texture: 0, color: [200, 1, 2] };
 const SLIME: Paint = Paint { texture: 10, color: [6, 7, 8] };
 const LINE: Look = Look { width: 5, line: Some(RED), inside: None, edge: None };
+fn words() -> Words { Words { text: "Dear Gus,\nn\u{e4}chstes \u{1f600}".into(), font: "Ubuntu Mono".into(), size: 48, room: 300, area: Area::new(-5, 9, 300, 120) } }
+fn text(part: u32, of: Option<Id>, words: Option<Words>) -> DrawOp { DrawOp::Text { gesture: 7, part, of, paint: SLIME, words: words.map(Into::into), area: Area::new(0, 0, 4, 5), coverage: [0xff, 4].into() } }
 
 fn ops() -> Vec<DrawOp> {
     let thing = Id { peer: BEFORE, local: 70_000 };
@@ -19,6 +21,7 @@ fn ops() -> Vec<DrawOp> {
         DrawOp::Shape { gesture: 4, tool: 3, look: Look { width: 1, line: None, inside: Some(SLIME), edge: None }, points: [(-1, -2), (3, 4)].into() },
         DrawOp::Fill { gesture: 5, at: (-7, 900), paint: SLIME },
         DrawOp::Letters { gesture: 3, part: 1, paint: SLIME, area: Area::new(-1, 2, 100, 3), coverage: coverage::pack(&[[0; 98], [15; 98], [7; 98]].concat().iter().copied().chain([1, 2, 2, 0, 0, 0]).collect::<Vec<u8>>()).into() },
+        text(0, None, None), text(300, Some(thing), Some(words())), text(0, None, Some(words())),
         change(Change::Place { to: Area::new(-40, 5, 300, 1), shift: (-41, 0) }),
         change(Change::Points([(0, 0), (64, -64)].into())),
         change(Change::Look(LINE)), change(Change::Remove),
@@ -37,7 +40,8 @@ fn messages() -> Vec<Message> {
         Message::Ack { local: 3, global: 4 }, Message::Refused { local: 3, reason: b"no".to_vec() },
         Message::PeerJoined { peer: 2, name: b"Bob".to_vec() },
         Message::PeerLeft { peer: 2, reason: b"bye".to_vec() }, Message::Bye,
-        Message::Presence { peer: 2, presence: Presence { at: None, ..presence.clone() } }, Message::Presence { peer: 2, presence },
+        Message::Presence { peer: 2, presence: Presence { at: None, ..presence.clone() } }, Message::Presence { peer: 2, presence: presence.clone() },
+        Message::Presence { peer: 2, presence: Presence { held: Some((Id { peer: 1, local: 4 }, Change::Box { at: (-9, 300), width: MAX_ROOM })), ..presence } },
         Message::Presence { peer: 2, presence: Presence::default() }, Message::Seen { peer: 2 },
         Message::Ask { version: VERSION, key: u64::MAX - 1, name: b"Alex".to_vec() }, Message::Answer { version: VERSION, key: 0, looks: Looks::Nowhere, drawings: Vec::new() },
         Message::Answer { version: VERSION, key: 5, looks: Looks::Mine(300), drawings: vec![Open { id: 1, name: b"fish.png".to_vec() }, Open { id: 300, name: vec![b'x'; 64] }] },
@@ -116,6 +120,24 @@ fn malformed_frames_return_typed_errors() {
     for (texture, width, height, bytes) in [(TEXTURES, 4, 5, &[0xff, 4][..]), (9, 4, 5, &[0xff, 3]), (9, 4, 5, &[0xff, 4, 0]), (9, 4, 5, &[0x03, 0xff]), (9, 0, 5, &[]), (9, 1 << 17, 1, &[0]), (9, 1, long.len() as i32, &long)] {
         assert_eq!(letters(texture, width, height, bytes), Err(DecodeError::BadValue), "{width} by {height}");
     }
+}
+
+/// A text says no more than a person can write, and the longest one fits in a message. The width of a box is only ever in
+/// somebody's hand: the drawing gets the letters.
+#[test]
+fn a_text_claims_no_more_than_it_can_be() {
+    let long = |n: usize| "\u{1f600}".repeat(n).into();
+    let after = |words: Words| after_the_wire(text(0, None, Some(words)));
+    assert_eq!(after(Words { text: long(MAX_LETTERS), font: "x".repeat(64).into(), size: MAX_SIZE, room: MAX_ROOM, area: Area::new(0, 0, MAX_ROOM, FAR / 2) }), Ok(()));
+    let full = DrawOp::Text { gesture: u32::MAX, part: u32::MAX, of: Some(Id { peer: 0, local: u32::MAX }), paint: SLIME, words: Some(Words { text: long(MAX_LETTERS), ..words() }.into()), area: Area::new(0, 0, 1, coverage::MAX_BYTES as i32 - 1), coverage: vec![0x01; coverage::MAX_BYTES - 1].into() };
+    assert!(encode(&Message::Apply { global: u64::MAX, peer: 1, local: u32::MAX, op: full }).is_ok());
+    for wrong in [
+        Words { text: "".into(), ..words() }, Words { text: long(MAX_LETTERS + 1), ..words() }, Words { text: "a\u{7}".into(), ..words() }, Words { font: "".into(), ..words() },
+        Words { size: 0, ..words() }, Words { size: MAX_SIZE + 1, ..words() }, Words { room: MAX_ROOM + 1, ..words() }, Words { room: 299, ..words() }, Words { area: Area::new(0, 0, 9, 0), ..words() },
+    ] { assert_eq!(after(wrong.clone()), Err(DecodeError::BadValue), "{wrong:?}"); }
+    let change = Change::Box { at: (0, 0), width: 50 };
+    assert!(change.valid() && !Change::Box { at: (0, 0), width: 0 }.valid() && !Change::Box { at: (FAR, 0), width: 50 }.valid());
+    assert!(!DrawOp::Change { thing: Id { peer: 0, local: 1 }, change }.valid());
 }
 
 /// Numbers take as many bytes as they need, in one way only, whatever their sign; and the longest stroke fits in a

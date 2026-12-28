@@ -361,9 +361,9 @@ mod tests {
         app.tool = SELECT;
         let id = app.canvas().shows((100, 100), 0).unwrap();
         let thing = app.canvas().thing(id).map(|thing| (**thing).clone()).unwrap();
-        app.select.press(id, Grip::Move, (100, 100), thing, None);
+        app.select.press(id, Grip::Move, (100, 100), thing, None, 1);
         assert!(ear.turn(&mut app) < QUIET, "a press alone");
-        let go = |app: &mut App, ear: &mut Ear, i: i32| { app.aim = (100 + 6 * i, 100); app.select.go(app.aim, false, &app.view); app.bring_up(); ear.turn(app) };
+        let go = |app: &mut App, ear: &mut Ear, i: i32| { app.aim = (100 + 6 * i, 100); app.pull_on(false); app.bring_up(); ear.turn(app) };
         let own: f32 = (0..40).map(|i| go(&mut app, &mut ear, i)).sum();
         assert_eq!(ear.sounds(), [Sound::Slime]);
         // It flows on in a hand that waits, for a few seconds.

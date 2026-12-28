@@ -9,7 +9,7 @@
 //! and words can be taken with Select. A session sends these as it does any others, and one Undo takes all of them back.
 //! The ground alone is the paper's own color, everywhere, for it lies under every place where somebody means the paper, and
 //! all of a background is pressed onto the paper, and goes as one picture (`press`).
-use super::{canvas::{shape::{self, CIRCLE, POLYGON}, textures::{self, Paint}, Color, Point}, collab, letters::{self, Glyphs, Setting}, scene::Drawing, text::Faces};
+use super::{canvas::{shape::{self, CIRCLE, POLYGON}, textures::{self, Paint}, Color, Point}, collab, letters::{Cast, Glyphs, Setting}, scene::Drawing, text::Faces};
 use libcollab::wire::{self, Area, DrawOp, Look};
 
 /// The stage's width and height.
@@ -199,11 +199,11 @@ impl<'a> Easel<'a> {
         // The pixel font's em is eight pixels, and only a whole number of them is sharp.
         if font == PIXEL { size = (size / 8).max(1) * 8; }
         let chars: Vec<char> = words.chars().collect();
-        let setting = Setting::new(&chars, &fonts, size, i32::MAX / 128);
+        let cast = Cast::new(&chars, &fonts, size, Glyphs::new());
+        let setting = Setting::new(&cast, i32::MAX / 128);
         let (x, y) = self.spot((x as f32, y as f32));
         let at = (x - setting.width / 2, y - setting.height / 2);
-        let drawn = setting.draw(&fonts, size, at, &mut Glyphs::new());
-        if let Some((area, levels)) = drawn { self.ops.extend(letters::ops(area, &levels, paint)); }
+        if let Some(ink) = setting.draw(&cast, at, usize::MAX) { self.ops.extend(ink.ops(paint)); }
         self
     }
 

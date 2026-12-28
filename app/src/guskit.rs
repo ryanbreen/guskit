@@ -261,6 +261,8 @@ struct App {
     /// The text that is being written, the fonts, and the one and the size chosen, by their places in
     /// the popover.
     text: Option<Text>, faces: Faces, font: usize, letters: usize,
+    /// What sets the letters of a text on the drawing again.
+    setter: text::Setter,
     /// The text that this user, a guest, placed last, until the host has it: the number of the drawing's tab, and of the
     /// last operation.
     sent: Option<(u32, u32, Text)>,
@@ -333,7 +335,7 @@ impl App {
         Self {
             layout, window, view: View::new(part_of(layout.view), layout.scale), screen: Screen::default(), travel: Travel::default(), pointed: (-1, -1), stage: None, damage: None,
             clean: drawing.state(), history: History::new(drawing), tool: 0, hue: 0, sat: 0, val: 0, widths: FIRST_WIDTHS, styles: Default::default(), texture: 0, key: [0; 3], last: (canvas::textures::SLIME, [0; 3]),
-            text: None, sent: None, faces: Faces::default(), font: 0, letters: 3, stroke: None, aim: (0, 0), polygon: None,
+            text: None, sent: None, faces: Faces::default(), font: 0, letters: 3, setter: text::Setter::default(), stroke: None, aim: (0, 0), polygon: None,
             selected_color: None, recent: [[0, 0, 0], [255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0], [255, 0, 255], [0, 255, 255], [128, 128, 128]], quit: false,
             sheet: None, pictures: sheet::Pictures::default(), maker: None, tub: Tub::default(), grains: None, behind: false, confirm: None, panel: Panel::new(&layout), file: None, known: None,
             message: String::new(), said: String::new(), picker: None, picking: Picking::default(), file_io: file_io::State::default(), asking: None, picked: false, seen: None, keeper: Keeper::default(), book: None, tabs: Tabs::default(), hidden: false, looked: None,
@@ -415,6 +417,8 @@ impl App {
     }
     /// Take in what the drawing and the hands have come to.
     fn bring_up(&mut self) {
+        // Whoever sees somebody pull at a text sets its letters, too.
+        if self.cursors.held().any(|(_, change)| matches!(change, Change::Box { .. })) { self.faces.load(); }
         self.check_selection();
         self.hands = self.held();
     }
@@ -423,17 +427,20 @@ impl App {
     fn held(&self) -> Vec<(Id, Thing)> {
         let mine = self.select.hold.as_ref().and_then(|hold| {
             let thing = self.whole().thing(hold.id)?;
-            Some((hold.id, if hold.sent.is_some() { (**thing).clone() } else { thing.changed(&hold.change)? }))
+            Some((hold.id, if hold.sent.is_some() { (**thing).clone() } else { self.setter.changed(&self.faces, hold.id, thing, &hold.change)? }))
         });
         let own = mine.as_ref().map(|(id, _)| *id);
-        let others = self.cursors.held().filter(|(id, _)| Some(*id) != own).filter_map(|(id, change)| Some((*id, self.canvas().thing(*id)?.changed(change)?)));
+        let others = self.cursors.held().filter(|(id, _)| Some(*id) != own).filter_map(|(id, change)| Some((*id, self.setter.changed(&self.faces, *id, self.canvas().thing(*id)?, change)?)));
         others.chain(mine).collect()
     }
     /// The thing that is selected, while the Select tool is chosen.
     fn selected(&self) -> Option<Id> { self.select.id.filter(|_| self.tool == SELECT) }
     /// A thing as the window shows it.
     fn shown(&self, id: Id) -> Option<&Thing> { self.hands.iter().find(|(held, _)| *held == id).map(|(_, thing)| thing).or_else(|| self.whole().thing(id).map(|thing| &**thing)) }
-    /// Let go of what is not there any more, and have the palette show the color of what is selected.
+    /// The font and the size of letters that the palette shows: while the Text tool is chosen, and of a text that is selected,
+    /// if they can be others.
+    fn letters_shown(&self) -> Option<(usize, usize)> { (self.tool == TEXT || self.selected().is_some() && self.select.sets).then_some((self.font, self.letters)) }
+    /// Let go of what is not there any more, and have the palette show the color and the letters of what is selected.
     fn check_selection(&mut self) {
         if let Some(sent) = self.select.hold.as_ref().and_then(|hold| hold.sent) {
             if self.session.as_ref().is_none_or(|s| !s.core.model.is_waiting(sent)) { self.select.hold = None; }
@@ -441,26 +448,43 @@ impl App {
         self.select.pack.take_if(|pack| pack.sent.is_some_and(|sent| self.session.as_ref().is_none_or(|s| !s.core.model.is_waiting(sent))));
         let Some(id) = self.select.id else { return };
         // What is gone, hidden, or locked by now is not in anybody's hand.
-        let paint = Some(self.seen(self.whole())).filter(|whole| whole.is_free(id)).and_then(|whole| whole.thing(id).map(|thing| thing.paint()));
-        let Some(paint) = paint else { return self.deselect() };
-        if !matches!(self.select.changes(), Some((_, Change::Look(_)))) && paint != self.paint() {
-            if paint.is_own() { self.key = paint.color; } else { self.show_color(paint.color); }
-            self.texture = paint.texture;
-        }
+        let thing = Some(self.seen(self.whole())).filter(|whole| whole.is_free(id)).and_then(|whole| whole.thing(id).cloned());
+        let Some(thing) = thing else { return self.deselect() };
+        if !matches!(self.select.changes(), Some((_, Change::Look(_)))) { self.show_paint(thing.paint()); }
+        let words = thing.kept_words();
+        if words.is_some() { self.faces.load(); }
+        let letters = words.and_then(|words| Some((self.faces.number(&words.font)?, text::size_number(words.size.into()))));
+        self.select.sets = letters.is_some();
+        if let Some(letters) = letters { (self.font, self.letters) = letters; }
+        self.panel.set_letters(self.letters_shown());
+    }
+    /// The palette shows a paint that something on the drawing has.
+    fn show_paint(&mut self, paint: canvas::textures::Paint) {
+        if paint == self.paint() { return; }
+        if paint.is_own() { self.key = paint.color; } else { self.show_color(paint.color); }
+        self.texture = paint.texture;
     }
     /// Select a thing. The palette shows its color until something else is chosen.
     fn select_thing(&mut self, id: Id) {
-        self.deselect();
-        self.set_aside();
-        self.select.own = Some((self.hue, self.sat, self.val, self.selected_color, self.texture, self.key));
+        self.lend_palette();
         self.select.id = Some(id);
         self.check_selection();
     }
-    /// Let go of the selected thing. This user's own color comes back, unless another one was chosen for the thing.
+    /// The palette is about to show the color and the letters of something on the drawing, until `deselect`.
+    fn lend_palette(&mut self) {
+        self.deselect();
+        self.set_aside();
+        self.select.own = Some((self.hue, self.sat, self.val, self.selected_color, self.texture, self.key));
+        self.select.letters = Some((self.font, self.letters));
+    }
+    /// Let go of the selected thing. This user's own color comes back, unless another one was chosen for the thing, and so do the
+    /// letters.
     fn deselect(&mut self) {
         if let Some((hue, sat, val, color, texture, key)) = self.select.own.take() { (self.hue, self.sat, self.val, self.selected_color, self.texture, self.key) = (hue, sat, val, color, texture, key); }
-        self.select.id = None;
+        if let Some(letters) = self.select.letters.take() { (self.font, self.letters) = letters; }
+        (self.select.id, self.select.sets) = (None, false);
         self.select.put_back();
+        self.panel.set_letters(self.letters_shown());
     }
     /// Remember the texture that the tools paint with, to go back to.
     fn set_aside(&mut self) { if self.texture != 0 { self.last = (self.texture, self.key); } }
@@ -484,6 +508,8 @@ impl App {
         let Some((id, change)) = self.select.changes().map(|(id, change)| (id, change.clone())) else { return Vec::new() };
         self.select.hold = None;
         let Some(thing) = drawing.thing(id) else { return Vec::new() };
+        // Only this machine sets the letters, and the others get them as pixels.
+        if let Change::Box { at, width } = change { return self.setter.flow(&self.faces, id, thing, at, width).map_or_else(Vec::new, |again| again.1.clone()); }
         if thing.changed(&change).is_none_or(|new| new.same(thing)) { return Vec::new(); }
         vec![DrawOp::Change { thing: id, change }]
     }
@@ -497,9 +523,29 @@ impl App {
             return;
         }
         if !self.put(ops) { return; }
-        let sent = self.session.as_ref().and_then(|s| s.core.model.submitted.last().copied().filter(|&n| s.core.model.is_waiting(n)));
+        let sent = self.last_waiting();
         if let Some(mut pack) = pack { pack.sent = sent; self.select.pack = Some(pack).filter(|_| sent.is_some()); return; }
         self.select.hold = hold.zip(sent).map(|(hold, sent)| select::Hold { sent: Some(sent), ..hold });
+    }
+    /// The number of what this user did last, while the host of the session has not answered it.
+    fn last_waiting(&self) -> Option<u32> { self.session.as_ref().and_then(|s| s.core.model.submitted.last().copied().filter(|&n| s.core.model.is_waiting(n))) }
+    /// A text that was just set again stays in hand until the host has it, as it is then, for it not to jump back.
+    fn await_text(&mut self, id: Id) {
+        let Some((sent, words)) = self.last_waiting().zip(self.whole().thing(id).and_then(|thing| thing.words())) else { return };
+        self.select.hold = Some(select::Hold { id, change: Change::Box { at: (words.area.x, words.area.y), width: words.area.w }, sent: Some(sent) });
+    }
+    /// Set the letters of the selected text in the font or the size that was chosen, in its box: one step of undo.
+    fn dress_letters(&mut self, id: Id, font: bool) -> bool {
+        self.commit();
+        let Some((thing, words)) = self.whole().thing(id).filter(|_| self.select.sets).and_then(|thing| Some((thing.clone(), thing.words()?))) else { return false };
+        let name = self.faces.list().get(self.font).map_or(&*words.font, |face| face.name);
+        let (name, size) = if font { (name, i32::from(words.size)) } else { (&*words.font, layout::SIZES[self.letters]) };
+        if (name, size) == (&*words.font, i32::from(words.size)) { return true; }
+        let again = self.setter.restyled(&self.faces, id, &thing, name, size);
+        if again.is_none() { self.message = text::TOO_LARGE.into(); }
+        if again.is_some_and(|again| self.put(again.1.clone())) { self.select.letters = None; self.await_text(id); }
+        self.check_selection();
+        true
     }
     /// Take the selected thing off the drawing.
     fn remove_selected(&mut self) {
@@ -519,6 +565,10 @@ impl App {
             self.bring_up();
             let taken = ready.then(|| self.select.take(&self.seen(self.whole()), self.select.id.and_then(|id| self.shown(id)), &self.view, there)).flatten();
             let Some((id, grip)) = taken else { return self.deselect() };
+            // A second press on a text writes on it.
+            let near = |(then, (px, py), of): (u64, Point, Id)| of == id && input.time_ms.saturating_sub(then) <= text::DOUBLE_CLICK_MS && (px - there.0).abs().max((py - there.1).abs()) <= text::DRAG * self.view.scale;
+            if self.select.pressed.take().is_some_and(near) && grip == select::Grip::Move && self.write_on(id, at) { return; }
+            self.select.pressed = Some((input.time_ms, there, id));
             // Something in the group that is chosen in the panel is a handle for all of that.
             if let Some(rows) = self.pack_of(id) {
                 self.deselect();
@@ -530,11 +580,13 @@ impl App {
             let Some(start) = self.shown(id).cloned() else { return };
             self.aim = at;
             let shows = self.seen(self.whole()).shows(at, 0);
-            self.select.press(id, grip, at, start, shows);
+            let least = self.setter.least(&self.faces, &start).unwrap_or(1);
+            self.select.press(id, grip, at, start, shows, least);
         } else if self.select.drags() && (input.mouse_down || input.mouse_released) {
             self.aim = at;
-            self.select.go(at, self.picking.regular, &self.view);
+            self.pull_on(self.picking.regular);
             if input.mouse_released {
+                if self.select.has_changes() { self.select.pressed = None; }
                 if let Some(over) = self.select.release() { self.select_thing(over); }
                 self.commit();
             }
@@ -544,6 +596,13 @@ impl App {
         // A corner or a point takes a fine pointer.
         self.hold.fine = grip.is_some_and(|grip| grip != select::Grip::Move);
         if let Some(grip) = grip { libbui::pointer::want(grip.pointer()); }
+    }
+    /// The hand that has hold of something is at `aim` now.
+    fn pull_on(&mut self, even: bool) {
+        let start = Instant::now();
+        let Self { select, setter, faces, view, aim, .. } = self;
+        select.go(*aim, even, view, |id, thing, change| setter.changed(faces, id, thing, change));
+        self.screen.spent += start.elapsed();
     }
     /// A key for the selected thing; returns whether it took it.
     fn select_key(&mut self, input: &libbui::KeyInput<'_>) -> bool {
@@ -566,6 +625,7 @@ impl App {
     /// A choice in the palette while a thing is selected changes that thing. Returns whether it was one for it.
     fn dress(&mut self, choice: Choice) -> bool {
         let Some(id) = self.selected().filter(|_| self.takes_strokes()) else { return false };
+        if matches!(choice, Choice::Font(_) | Choice::Letters(_)) { return self.dress_letters(id, matches!(choice, Choice::Font(_))); }
         // Each is reckoned from how the thing is on the drawing, also while the hand goes on along the slider.
         let paint = self.paint();
         let Some(thing) = self.whole().thing(id).cloned() else { return false };
@@ -1276,7 +1336,7 @@ impl App {
         let shift = self.picking.regular;
         if let Some(polygon) = &mut self.polygon { polygon.turn(shift); }
         let hand = self.select.hand();
-        if self.select.drags() { self.select.go(self.aim, shift, &self.view); }
+        if self.select.drags() { self.pull_on(shift); }
         before.as_deref() != self.drawing() || hand != self.select.hand()
     }
     /// What the tool draws with those points.
@@ -1306,7 +1366,7 @@ impl App {
         if !matches!(ops[0], DrawOp::Rows { .. } | DrawOp::Swap { .. }) { self.hear_put(); }
         self.own_again();
         // What was said about the last thing holds no longer.
-        if self.message == layers::FULL { self.message.clear(); }
+        if [layers::FULL, text::TOO_LARGE, text::NO_FONT].contains(&self.message.as_str()) { self.message.clear(); }
         if let Some(session) = &mut self.session { session.core.tell(&ops); }
         let ops = self.with_layers(ops);
         if let Some(session) = &mut self.session {
@@ -1325,6 +1385,10 @@ impl App {
         else if let [DrawOp::Change { change, .. }] = &ops[..] {
             self.history.push(image);
             if matches!(change, Change::Look(_)) { self.remember_color(); }
+        } else if let Some(DrawOp::Text { of: Some(of), paint, .. }) = ops.last() {
+            let painted = self.canvas().thing(*of).is_some_and(|thing| thing.paint() != (*paint).into());
+            self.history.push(image);
+            if painted { self.remember_color(); }
         } else { self.drew(image); }
         true
     }
@@ -1341,13 +1405,49 @@ impl App {
         let hand = [self.take_stroke(), self.take_polygon(), self.take_change(&self.whole().clone())];
         let mut all = true;
         for ops in hand { all &= self.put(ops); }
-        let Some(text) = self.text.take() else { return all };
-        let ops = match text.ops(self.paint(), text::SENT) { Ok(ops) => ops, Err(why) => { self.message = why.into(); self.text = Some(text); return false } };
+        let Some(mut text) = self.text.take() else { return all };
+        let paint = self.paint();
+        let ops = match text.ops(paint, text::SENT, self.whole()) { Ok(ops) => ops, Err(why) => { self.message = why.into(); self.text = Some(text); return false } };
+        let writes = !ops.is_empty();
         if !self.put(ops) { self.text = Some(text); return false; }
+        self.leave_text(&text);
+        if let Some(of) = &mut text.of { of.now = paint; if writes { self.await_text(of.id); } }
         // A guest's one comes back if somebody else took the last room.
-        let last = self.session.as_ref().and_then(|s| s.core.model.submitted.last().copied().filter(|&n| s.core.model.is_waiting(n)));
-        if let Some(last) = last { self.sent = Some((self.page().id, last, text)); }
+        if let Some(last) = self.last_waiting().filter(|_| writes) { self.sent = Some((self.page().id, last, text)); }
         all
+    }
+    /// Write on a text of the drawing, in its place, with the caret where somebody clicked. Returns whether that can be.
+    fn write_on(&mut self, id: Id, at: Point) -> bool {
+        self.faces.load();
+        let Some(thing) = self.whole().thing(id).cloned() else { return false };
+        let selected = self.tool == SELECT;
+        let Some(text) = Text::open(id, &thing, at, selected, &self.faces) else {
+            if selected && thing.kept_words().is_some() { self.message = text::NO_FONT.into(); }
+            return false;
+        };
+        if self.tool != TEXT { self.choose(Choice::Tool(TEXT)); }
+        if self.tool != TEXT { return false; }
+        self.go_on_with(text, thing.paint());
+        true
+    }
+    /// The palette shows the paint and the letters of a text of the drawing while somebody writes on it.
+    fn go_on_with(&mut self, text: Text, paint: canvas::textures::Paint) {
+        self.lend_palette();
+        self.show_paint(paint);
+        let (font, size) = text.style();
+        (self.font, self.letters) = (font, text::size_number(size));
+        self.panel.set_letters(self.letters_shown());
+        // No letter that was there strikes again.
+        self.hold.dents.forget();
+        self.text = Some(text);
+    }
+    /// A text that was on the drawing before is written no more: the palette is as it was, and so is the tool that opened it.
+    fn leave_text(&mut self, text: &Text) {
+        let Some(of) = &text.of else { return };
+        self.deselect();
+        if !of.selected { return; }
+        self.tool = SELECT;
+        if self.whole().thing(of.id).is_some() { self.select_thing(of.id); } else { self.panel.set_letters(None); }
     }
     /// What the host of a session had no room for: the status line says so, and a text is in hand again. Returns whether
     /// there was such a text.
@@ -1362,7 +1462,8 @@ impl App {
         if !idle { return false; }
         if self.tool != TEXT { self.choose(Choice::Tool(TEXT)); }
         if self.tool != TEXT { return false; }
-        self.text = self.sent.take().map(|sent| sent.2);
+        let Some((.., text)) = self.sent.take() else { return false };
+        match text.of.as_ref().map(|of| of.now) { Some(paint) => self.go_on_with(text, paint), None => self.text = Some(text) }
         true
     }
     /// The left button and the pointer over the drawing while the Polygon tool is chosen.
@@ -1411,13 +1512,13 @@ impl App {
         if color != [255; 3] && !self.recent.contains(&color) { self.recent.copy_within(0..7, 1); self.recent[0] = color; }
     }
     /// The left button and the pointer over the drawing while the Text tool is chosen. A press beside
-    /// the text that is being written places it, and one with none there starts one.
+    /// the text that is being written places it, and one with none there starts one, or goes on with one that is there.
     fn write_at(&mut self, input: &InputState, x: i32, y: i32) {
         let on = self.point(x, y);
         if on.is_some() { libbui::pointer::want(libbui::pointer::Shape::Text); }
         let (at, near) = (self.nearest_place((x, y)), self.view.units(text::DRAG));
         if !input.mouse_pressed {
-            if let Some(text) = &mut self.text { if input.mouse_down { text.drag(at, &self.faces, near); } else { text.release(); } }
+            if let Some(text) = &mut self.text { if input.mouse_down { text.drag(at, near); } else { text.release(); } }
             return;
         }
         if on.is_none() { return; }
@@ -1430,6 +1531,8 @@ impl App {
             // A text goes on after the end of its session, and no other one begins.
             _ if !ready => {}
             _ => {
+                let there = self.seen(self.whole()).text_at(at);
+                if there.is_some_and(|id| self.write_on(id, at)) { return; }
                 self.see_own();
                 // A line goes as far as the view does, and has some room also at the right of that.
                 let area = self.view.area();
@@ -1450,7 +1553,7 @@ impl App {
         if wrote == Wrote::Changed && now != count {
             self.strike(match input.key { libbui::Key::Enter => Struck::Return, libbui::Key::Backspace | libbui::Key::Delete => Struck::Back, _ if now > count => Struck::Letter, _ => Struck::Back });
         }
-        if wrote == Wrote::GaveUp { self.text = None; }
+        if wrote == Wrote::GaveUp { if let Some(text) = self.text.take() { self.leave_text(&text); } }
         if wrote == Wrote::Changed { self.see_caret(); }
         wrote != Wrote::NotMine
     }
@@ -1496,8 +1599,16 @@ impl App {
         // Who chooses a color means one that shows.
         if matches!(choice, Choice::Hue(_) | Choice::Shade(..) | Choice::Swatch(_)) && !self.paint().takes_color() { self.leave_texture(); }
         if self.chosen().has_width() || !matches!(choice, Choice::Size(_)) { self.dress(choice); }
-        self.panel.set_letters((self.tool == TEXT).then_some((self.font, self.letters)));
-        if let Some(text) = &mut self.text { text.restyle(&self.faces, self.font, self.letters); }
+        self.panel.set_letters(self.letters_shown());
+        let Some(text) = &mut self.text else { return };
+        let (font, size) = text.style();
+        // What is chosen while somebody writes on a text of the drawing stays chosen after it.
+        match choice {
+            Choice::Font(_) => { text.restyle(&self.faces, self.font, size); self.select.letters = None; }
+            Choice::Letters(_) => { text.restyle(&self.faces, font, layout::SIZES[self.letters]); self.select.letters = None; }
+            Choice::Hue(_) | Choice::Shade(..) | Choice::Swatch(_) | Choice::Textured(_) | Choice::Texture(_) | Choice::Own(_) => self.select.own = None,
+            _ => {}
+        }
     }
     /// The left button and the pointer, which no menu or dialog has, at a device pixel. A press
     /// on the image starts a stroke, unless the colour popover was open: that press only closes it.
@@ -1606,7 +1717,7 @@ fn publish(win: &mut Window, app: &App, menu: &MenuBar, font_size: f32) {
         }
         if app.panel.pages() > 1 { for (r, name) in l.pages.into_iter().zip(["back", "on"]) { children.push(node::texture(r.as_tree_rect(), &format!("texture-page-{name}"), name, false)); } }
     }
-    if app.tool == TEXT {
+    if app.letters_shown().is_some() {
         let (list, open) = (app.faces.list(), app.panel.shows(Well::Letters));
         children.push(node::letters_well(l.letters_well.as_tree_rect(), list.get(app.font).map_or("", |f| f.name), layout::SIZES[app.letters], open));
         if open {
@@ -1619,8 +1730,8 @@ fn publish(win: &mut Window, app: &App, menu: &MenuBar, font_size: f32) {
         children.push(node::text(rect(app.view.part(text.frame(app.view.units(text::PAD)))), &text.text(), text.cursor(), text.selection()));
     }
     if let Some((thing, f)) = app.in_frame() {
-        let place = thing.place();
-        let handles: Vec<_> = select::handles(thing, f, l.scale).into_iter().map(|(at, _)| at).collect();
+        let place = if thing.kept_words().is_some() { thing.frame() } else { thing.place() };
+        let handles: Vec<_> = select::handles(thing, f, l.scale, app.select.sets).into_iter().map(|(at, _)| at).collect();
         children.push(node::selection(rect(Clip::new(f.x, f.y, f.w, f.h)), thing.tool().map_or("picture", |tool| NAMES[tool]), [place.x, place.y, place.w, place.h], &thing.points().unwrap_or_default(), &handles));
     }
     if app.panel.shows(Well::Color) { children.push(node::hue(l.hue.as_tree_rect())); children.push(node::sv(l.sv.as_tree_rect())); }
@@ -2392,13 +2503,13 @@ mod tests {
     pub struct Pointer { menu: MenuBar, redraw: bool, now_ms: u64 }
     impl Pointer {
         pub fn new() -> Self { Self { menu: menu(), redraw: false, now_ms: 1000 } }
-        fn send(&mut self, app: &mut App, event: Event) -> Handled {
+        pub fn send(&mut self, app: &mut App, event: Event) -> Handled {
             app.damage = None;
             self.redraw = false;
             self.now_ms += 10;
             deliver(app, &mut self.menu, &Delivered { serial: 1, time_ns: self.now_ms * 1_000_000, clicks: 1, event }, &mut self.redraw)
         }
-        fn button(&mut self, app: &mut App, pressed: bool, (x, y): (i32, i32)) { self.send(app, Event::MouseButton { button: breengel::buttons::LEFT, pressed, x, y }); }
+        pub fn button(&mut self, app: &mut App, pressed: bool, (x, y): (i32, i32)) { self.send(app, Event::MouseButton { button: breengel::buttons::LEFT, pressed, x, y }); }
         pub fn click(&mut self, app: &mut App, at: (i32, i32)) { for pressed in [true, false] { self.button(app, pressed, at); } }
         /// A key as bwm sends it: its press, and the text it types.
         pub fn key(&mut self, app: &mut App, keycode: u32, text: &str, modifiers: Modifiers) {
@@ -2604,7 +2715,7 @@ mod tests {
         (app.font, app.letters) = (6, 7);
         let mut text = Text::new((0, 0), 3000, &app.faces, app.font, app.letters).unwrap();
         text.type_in(&"MW@g&".repeat(100), &app.faces);
-        assert!(text.ops(app.paint(), text::SENT).is_err());
+        assert!(text.ops(app.paint(), text::SENT, app.canvas()).is_err());
         app.text = Some(text);
         for action in [SAVE, QUIT, NEW, SAVE_AS] {
             app.message.clear();
@@ -2623,7 +2734,7 @@ mod tests {
         (app.font, app.letters) = (6, 7);
         let mut text = Text::new((0, 0), 3000, &app.faces, app.font, app.letters).unwrap();
         text.type_in(&"MW@g&".repeat(20), &app.faces);
-        let parts = text.ops(app.paint(), text::SENT).unwrap();
+        let parts = text.ops(app.paint(), text::SENT, app.canvas()).unwrap();
         assert!(parts.len() > 2);
         let mut start = Drawing::default();
         start.act_alone(&figure(3, 1, Style::Filled, [200, 0, 0], &[(-900, -900), (4000, 4000)]));
@@ -2721,7 +2832,7 @@ mod tests {
         assert_eq!(app.tool, SELECT);
         (app, pointer, move |x: i32, y: i32| (l.view.x + x, l.view.y + y))
     }
-    fn drag(app: &mut App, pointer: &mut Pointer, from: (i32, i32), to: (i32, i32)) {
+    pub(super) fn drag(app: &mut App, pointer: &mut Pointer, from: (i32, i32), to: (i32, i32)) {
         pointer.move_to(app, from);
         pointer.button(app, true, from);
         for i in 1..=4 { pointer.move_to(app, (from.0 + (to.0 - from.0) * i / 4, from.1 + (to.1 - from.1) * i / 4)); }
@@ -2757,7 +2868,7 @@ mod tests {
         assert_eq!((chosen_place(&app), app.undo_depth()), ([150, 60, 1, 181], depth));
         pointer.click(&mut app, at(120, 140));
         // Its box has a handle at each corner and side.
-        let handles = |app: &App| { let (thing, f) = app.in_frame().unwrap(); select::handles(thing, f, 1) };
+        let handles = |app: &App| { let (thing, f) = app.in_frame().unwrap(); select::handles(thing, f, 1, app.select.sets) };
         assert_eq!(handles(&app).len(), 8);
         for ((x, y), grip) in handles(&app) {
             let select::Grip::Pull(gx, gy) = grip else { panic!() };
@@ -3988,14 +4099,14 @@ mod tests {
         pointer.click(&mut app, (l.view.x + 90, l.view.bottom() - 9));
         let (faces, paint) = (std::mem::take(&mut app.faces), app.paint());
         let text = app.text.as_mut().unwrap();
-        let paste = "one\ttwo\r\nthree \u{7}and ".to_owned() + &"many more words ".repeat(60);
+        let paste = "one\ttwo\r\nthree \u{7}and ".to_owned() + &"many more words ".repeat(150);
         let chord = libbui::KeyInput::text("v").with_modifiers(false, false, false, true);
         assert_eq!(text.key(&chord, &faces, || Some(paste), |_| true), Wrote::Changed);
-        assert!(text.text().starts_with("one two\nthree and many") && text.text().len() == 500);
+        assert!(text.text().starts_with("one two\nthree and many") && text.text().len() == 2000);
         let frame = text.frame(text::PAD);
         assert!(frame.x >= 80 && frame.w > l.view.w / 2 && frame.x + frame.w <= l.view.w, "{frame:?}");
         // All of it goes to the clipboard, and then it goes anywhere with the hand.
-        for (key, copied) in [("a", 0), ("x", 500)] {
+        for (key, copied) in [("a", 0), ("x", 2000)] {
             let mut taken = 0;
             text.key(&libbui::KeyInput::text(key).with_modifiers(false, false, false, true), &faces, || None, |t| { taken = t.len(); true });
             assert_eq!(taken, copied);
@@ -4005,8 +4116,8 @@ mod tests {
         let f = text.frame(text::PAD);
         text.press(5000, (f.x + 9, f.y + 9), false, 0);
         for to in [(-90000, -90000), (90000, 90000)] {
-            text.drag(to, &faces, 0);
-            assert!(!text.ops(paint, text::SENT).unwrap().is_empty(), "{:?}", text.frame(text::PAD));
+            text.drag(to, 0);
+            assert!(!text.ops(paint, text::SENT, &Drawing::default()).unwrap().is_empty(), "{:?}", text.frame(text::PAD));
         }
     }
     #[test]

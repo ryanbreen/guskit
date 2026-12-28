@@ -227,11 +227,11 @@ impl App {
         if let Some(polygon) = self.polygon.as_mut().filter(|p| on || p.is_held()) { polygon.aim(at, shift, reach); }
         if self.select.drags() {
             self.aim = at;
-            self.select.go(at, shift, &self.view);
+            self.pull_on(shift);
         }
         if let Some((_, to)) = &mut self.jiggle.held { *to = at; }
         let near = self.view.units(text::DRAG);
-        if let Some(text) = &mut self.text { text.drag(at, &self.faces, near); }
+        if let Some(text) = &mut self.text { text.drag(at, near); }
         self.bring_up();
     }
 

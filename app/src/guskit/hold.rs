@@ -565,6 +565,8 @@ impl Dents {
         let bright = (0.3 * f32::from(r) + 0.59 * f32::from(g) + 0.11 * f32::from(b)) / 255.0;
         self.struck.push(Dent { since: if held { now.checked_sub(Duration::from_millis(RISES[1])).unwrap_or(now) } else { now }, number, name: letter.name, bright });
     }
+    /// Another text is written now, whose letters have numbers of their own.
+    pub fn forget(&mut self) { self.struck.clear(); }
     /// Whether the last blow still jolts what is round the text.
     pub fn jolts(&self, now: Instant) -> bool { self.struck.last().is_some_and(|dent| now.saturating_duration_since(dent.since) < STRIKES) }
     #[cfg(test)]

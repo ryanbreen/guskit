@@ -559,7 +559,7 @@ impl App {
             return std::iter::once(DrawOp::Veil { gesture: 0, by: veil.by, names }).chain(ops).collect();
         }
         let (Some(group), Some(next)) = (self.layers.target().filter(|_| self.layout.layers.w > 0), self.next_id()) else { return ops };
-        let new = |op: &DrawOp| matches!(op, DrawOp::Shape { .. } | DrawOp::Letters { part: 0, .. } | DrawOp::Stroke { part: 0, .. }) && !takes_away(op);
+        let new = |op: &DrawOp| matches!(op, DrawOp::Shape { .. } | DrawOp::Letters { part: 0, .. } | DrawOp::Text { part: 0, of: None, .. } | DrawOp::Stroke { part: 0, .. }) && !takes_away(op);
         let made: Vec<Id> = ops.iter().zip(next.local..).filter(|(op, _)| new(op)).map(|(_, local)| Id { local, ..next }).collect();
         let lay = (!made.is_empty()).then(|| DrawOp::Rows { gesture: 0, rows: made.into(), row: Row::Lay(Place::Into(group)) });
         ops.into_iter().chain(lay).collect()

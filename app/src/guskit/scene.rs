@@ -19,7 +19,7 @@
 //! Each thing is also a row of a tree of layers, with groups, names, and who made it (`tree`). What somebody hid is there and
 //! paints nothing, and what somebody locked stays as it is.
 use super::canvas::{brew, materials::alike, recipe::Recipe, BARE, shape::{self, along, Path, Row, Within}, textures::Paint, Canvas, Color, Kept};
-use libcollab::wire::{self, Area, Change, DrawOp, Id, Look, Point, Rest, BEFORE};
+use libcollab::wire::{self, Area, Change, DrawOp, Id, Look, Point, Rest, Words, BEFORE};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
@@ -307,6 +307,9 @@ pub struct Thing {
     /// How far it was moved in all.
     shift: Point,
     marks: Vec<Mark>,
+    /// What a text says, for its letters to be set again, where it lay when it was drawn. They say nothing once it has marks,
+    /// which lie where letters were, or another size (`Thing::kept_words`).
+    words: Option<Arc<Words>>,
     /// What it is as a row of the tree.
     note: Note,
     /// What a thing with marks paints, unless it is larger than `WHOLE`, and where its box lay when that was found.
@@ -346,9 +349,34 @@ impl Thing {
         if look.line.is_none() && inside.is_none() && !matches!(form, Form::Picture(_)) { return None; }
         Some(Self {
             form, width: look.width, line: look.line.map(ink), whole: false, inside, edge: look.edge.map(|(by, paint)| (by, ink(paint))),
-            from, to: from, shift: (0, 0), marks: Vec::new(), note: Note::default(), made: OnceLock::new(), extent: OnceLock::new(), small: OnceLock::new(), digest: OnceLock::new(),
+            from, to: from, shift: (0, 0), marks: Vec::new(), words: None, note: Note::default(), made: OnceLock::new(), extent: OnceLock::new(), small: OnceLock::new(), digest: OnceLock::new(),
         })
     }
+    /// Letters in some parts, with their words.
+    fn text(parts: Arc<[written::Part]>, paint: wire::Paint, words: &Arc<Words>) -> Option<Self> {
+        Some(Self { words: Some(words.clone()), ..Self::new(Form::Letters(parts), &Look { width: 1, line: Some(paint), inside: None, edge: None })? })
+    }
+    /// The same text with other letters, other words, or another paint. It is the same thing: in its place in the order, and
+    /// with a texture that goes on from where it was.
+    fn with_letters(&self, parts: Arc<[written::Part]>, paint: wire::Paint, words: &Arc<Words>) -> Option<Self> {
+        let old = self.line.filter(|_| matches!(self.form, Form::Letters(_)))?;
+        let line = if old.paint == paint.into() { old } else { Ink { paint: paint.into(), since: self.shift } };
+        Some(Self { line: Some(line), shift: self.shift, note: self.note.clone(), ..Self::text(parts, paint, words)? })
+    }
+    /// The same after all the operations that `letters::Ink::text` gave for it.
+    pub fn rewritten(&self, ops: &[DrawOp]) -> Option<Self> {
+        let Some(DrawOp::Text { paint, words: Some(words), .. }) = ops.last() else { return None };
+        self.with_letters(ops.iter().filter_map(|op| if let DrawOp::Text { area, coverage, .. } = op { Some(written::Part::new(*area, coverage.clone())) } else { None }).collect(), *paint, words)
+    }
+    /// The words of a text whose letters are as they were set, where it was drawn first.
+    pub fn kept_words(&self) -> Option<&Arc<Words>> { self.words.as_ref().filter(|_| self.marks.is_empty() && size(self.from) == size(self.to)) }
+    /// The same where it lies now.
+    pub fn words(&self) -> Option<Words> {
+        let words = self.kept_words()?;
+        Some(Words { area: words.area.moved((self.to.x - self.from.x, self.to.y - self.from.y)), ..(**words).clone() })
+    }
+    /// The box that somebody sees round it: that of the lines of a text, and of all that anything else paints.
+    pub fn frame(&self) -> Area { self.kept_words().map_or_else(|| self.bounds(), |words| words.area.moved((self.to.x - self.from.x, self.to.y - self.from.y))) }
     /// A picture that lies in a box.
     fn picture(image: Image, to: Area) -> Option<Self> {
         let thing = Self::new(Form::Picture(image.into()), &Look { width: 1, line: None, inside: None, edge: None })?;
@@ -363,6 +391,8 @@ impl Thing {
     /// The number of the tool that draws such a thing: 1 for every stroke, and none for a picture from elsewhere or a group.
     pub fn tool(&self) -> Option<usize> { match &self.form { Form::Stroke(_) => Some(1), Form::Shape(tool, _) => Some(usize::from(*tool)), Form::Letters(_) => Some(7), Form::Picture(_) | Form::Group => None } }
     /// The box round its points, which a resize changes.
+    /// Whether it is letters, with their words or without.
+    pub fn is_letters(&self) -> bool { matches!(self.form, Form::Letters(_)) }
     pub fn place(&self) -> Area { self.to }
     pub fn shift(&self) -> Point { self.shift }
     fn is_dot(&self) -> bool { matches!(&self.form, Form::Stroke(points) if points.iter().all(|p| *p == points[0])) }
@@ -432,7 +462,7 @@ impl Thing {
             (What::Pour { rows: a, ink, .. }, What::Pour { rows: b, ink: other, .. }) => ink == other && (Arc::ptr_eq(a, b) || a == b),
             _ => false,
         });
-        form && marks && (self.from, self.to, self.shift, self.width, self.whole) == (other.from, other.to, other.shift, other.width, other.whole)
+        form && marks && self.kept_words() == other.kept_words() && (self.from, self.to, self.shift, self.width, self.whole) == (other.from, other.to, other.shift, other.width, other.whole)
             && (self.line, self.inside, self.edge) == (other.line, other.inside, other.edge)
     }
     fn now(&self, p: Point) -> Point { moved(p, self.from, self.to) }
@@ -459,7 +489,7 @@ impl Thing {
             Form::Letters(parts) => parts.iter().map(|p| 40 + p.bytes.len()).sum(),
             // As large as a file may be, and none comes to it. A history counts it (`Scene::beside`).
             Form::Picture(_) | Form::Group => 0,
-        } + self.marks.iter().map(|mark| 64 + match &mark.what { What::Cut { points, .. } => points.len() * 8, What::Pour { rows, .. } => rows.len() * 12 }).sum::<usize>()
+        } + self.words.as_ref().map_or(0, |words| 64 + words.text.len()) + self.marks.iter().map(|mark| 64 + match &mark.what { What::Cut { points, .. } => points.len() * 8, What::Pour { rows, .. } => rows.len() * 12 }).sum::<usize>()
     }
 
     /// Its outline as the paint that starts at `anchor` meets it.
@@ -776,7 +806,8 @@ impl Thing {
                 new.marks.retain(|mark| match mark.what { What::Pour { over, .. } => !(if over { line } else { inside }), What::Cut { .. } => true });
                 new = new.renewed();
             }
-            Change::Remove => return None,
+            // Whoever has the font does that (`super::text::Setter`).
+            Change::Box { .. } | Change::Remove => return None,
         }
         Some(new)
     }
@@ -822,7 +853,7 @@ impl Thing {
             width: less(i32::from(self.width) + half).max(least.into()) as u8,
             edge: self.edge.map(|(by, of)| (less(i32::from(by) + half) as u8, ink(of))).filter(|(by, _)| *by > 0),
             marks: self.marks.iter().map(|mark| Mark { base: mark.base, what: match &mark.what { What::Pour { rows, ink: of, over } => What::Pour { rows: rows.clone(), ink: ink(*of), over: *over }, cut => cut.clone() } }).collect(),
-            note: Note::default(), made: OnceLock::new(), extent: OnceLock::new(), small: OnceLock::new(), digest: OnceLock::new(),
+            words: None, note: Note::default(), made: OnceLock::new(), extent: OnceLock::new(), small: OnceLock::new(), digest: OnceLock::new(),
         }
     }
 }
@@ -991,6 +1022,8 @@ pub struct Scene {
     /// The parts of a drawing that is put under this one, while not all of them are here: the thing that they would be,
     /// by the number of the first, and their bytes.
     coming: Option<(Id, Arc<Vec<Arc<[u8]>>>)>,
+    /// The parts of a text that each person writes, while not all of them are here, by the number of the first.
+    texts: BTreeMap<u8, (u32, Arc<Vec<written::Part>>)>,
     /// Who each person is, and when that was said last (`DrawOp::Sign`).
     signed: BTreeMap<u8, Who>,
     /// Who does what is being done to the drawing now, if that is to be remembered.
@@ -1008,7 +1041,7 @@ pub struct Scene {
 impl Default for Scene {
     fn default() -> Self {
         Self {
-            base: WHITE, paper: Arc::default(), back: Arc::default(), chunks: Vec::new(), hides: false, count: 0, weight: 0, last: 0, open: BTreeMap::new(), coming: None,
+            base: WHITE, paper: Arc::default(), back: Arc::default(), chunks: Vec::new(), hides: false, count: 0, weight: 0, last: 0, open: BTreeMap::new(), coming: None, texts: BTreeMap::new(),
             signed: BTreeMap::new(), hand: None, veils: BTreeMap::new(), veil: None, met: Arc::default(), gestures: BTreeMap::new(),
         }
     }
@@ -1029,6 +1062,7 @@ impl Scene {
     pub fn thing(&self, id: Id) -> Option<&Arc<Thing>> { let (c, i) = self.find(id)?; Some(&self.chunks[c].things[i].2) }
     fn push(&mut self, id: Id, mut thing: Thing) {
         thing.digest.take();
+        if thing.kept_words().is_none() { thing.words = None; }
         if thing.note.made.is_none() { thing.note.made = self.hand.clone(); }
         if self.chunks.last().is_none_or(|chunk| chunk.things.len() >= CHUNK) { self.chunks.push(Arc::default()); }
         let chunk = Arc::make_mut(self.chunks.last_mut().expect("just made"));
@@ -1039,6 +1073,7 @@ impl Scene {
     }
     fn set(&mut self, (c, i): Spot, mut thing: Thing) {
         thing.digest.take();
+        if thing.kept_words().is_none() { thing.words = None; }
         if let Some(who) = &self.hand { thing.note.touch(who); }
         let chunk = Arc::make_mut(&mut self.chunks[c]);
         self.weight = self.weight + thing.weight() - chunk.things[i].2.weight();
@@ -1362,14 +1397,16 @@ impl Drawing {
     }
     /// Whether anything is hidden. Without that all that is too much becomes paper, and there is always room.
     pub fn hides(&self) -> bool { self.scene.hides }
-    /// Whether there is so many `times` too much on it, and more than there was `before`.
+    /// Whether there is so many `times` too much on it, and more than there was `before`. The parts of a text that are here
+    /// count before the last one is.
     pub fn outgrows(&self, before: &Self, times: usize) -> bool {
-        let (now, before) = (&self.scene, &before.scene);
-        now.is_over(times * MOST, times * ROOM) && (now.count > before.count || now.weight > before.weight)
+        let all = |scene: &Scene| (scene.count, scene.weight + scene.texts.values().flat_map(|text| &*text.1).map(|part| 40 + part.bytes.len()).sum::<usize>());
+        let ((count, weight), before) = (all(&self.scene), all(&before.scene));
+        (count > times * MOST || weight > times * ROOM && count > 1) && (count > before.0 || weight > before.1)
     }
     fn do_it(&mut self, id: Id, op: &DrawOp) {
         // The number of the operation that began what this one goes on with.
-        let begins = id.local.wrapping_sub(match op { DrawOp::Stroke { part, .. } | DrawOp::Letters { part, .. } => *part, _ => 0 });
+        let begins = id.local.wrapping_sub(match op { DrawOp::Stroke { part, .. } | DrawOp::Letters { part, .. } | DrawOp::Text { part, .. } => *part, _ => 0 });
         if self.scene.open.get(&id.peer).is_none_or(|open| open.0 != begins) { self.scene.open.insert(id.peer, (begins, false)); }
         match op {
             DrawOp::Stroke { tool: 6, look, points, .. } => self.erase(points, look.width),
@@ -1384,6 +1421,7 @@ impl Drawing {
                 Some((id, None)) => self.add(id, Thing::new(Form::Letters([written::Part::new(*area, coverage.clone())].into()), &Look { width: 1, line: Some(*paint), inside: None, edge: None })),
                 None => {}
             },
+            DrawOp::Text { part, of, paint, words, area, coverage, .. } => self.write(id, *part, *of, *paint, words.as_ref(), written::Part::new(*area, coverage.clone())),
             DrawOp::Fill { at, paint, .. } => self.pour(*at, (*paint).into()),
             DrawOp::Change { thing, change: Change::Remove } => self.scene.take_away(&[*thing]),
             DrawOp::Change { thing, change } => {
@@ -1452,6 +1490,7 @@ impl Drawing {
         let old = &self.scene.chunks[spot.0].things[spot.1].2;
         let Form::Letters(parts) = &old.form else { return };
         let mut new = Thing { form: Form::Letters(parts.iter().cloned().chain([written::Part::new(area, coverage.clone())]).collect()), ..(**old).clone() }.renewed();
+        new.words = None;
         new.from = old.from.with(area);
         // The new part is as much larger as the first ones are by now.
         let (first, last) = (moved((new.from.x, new.from.y), old.from, old.to), moved((new.from.x + new.from.w - 1, new.from.y + new.from.h - 1), old.from, old.to));
@@ -1460,6 +1499,20 @@ impl Drawing {
         let hand = self.scene.hand.take();
         if fits(new.to) { self.scene.set(spot, new); }
         self.scene.hand = hand;
+    }
+    /// Whether the letters of a thing can be others: it is there, it is a text, and nobody locked it.
+    pub fn takes_text(&self, id: Id) -> bool { self.scene.thing(id).is_some_and(|thing| matches!(thing.form, Form::Letters(_)) && !thing.note.fast) }
+    /// Take a part of a text, and with the last one, which has the words, draw it, or put it in the place of the one `of`.
+    fn write(&mut self, id: Id, part: u32, of: Option<Id>, paint: wire::Paint, words: Option<&Arc<Words>>, new: written::Part) {
+        let Some(local) = id.local.checked_sub(part) else { return };
+        let mut parts = match self.scene.texts.remove(&id.peer) { Some((first, parts)) if first == local && parts.len() == part as usize => parts, _ if part == 0 => Arc::default(), _ => return };
+        if parts.iter().map(|part| part.bytes.len()).sum::<usize>() + new.bytes.len() > wire::MAX_COVERAGE { return; }
+        Arc::make_mut(&mut parts).push(new);
+        let Some(words) = words else { self.scene.texts.insert(id.peer, (local, parts)); return };
+        let parts = parts.iter().cloned().collect();
+        let Some(of) = of else { return self.add(Id { local, ..id }, Thing::text(parts, paint, words)) };
+        let Some(spot) = self.scene.find(of).filter(|_| self.takes_text(of)) else { return };
+        if let Some(new) = self.scene.chunks[spot.0].things[spot.1].2.with_letters(parts, paint, words) { self.scene.set(spot, new); }
     }
     /// Bare the paper along a path, or show its background, and take that from every thing there that can be changed.
     fn erase(&mut self, points: &Arc<[Point]>, width: u8) {
@@ -1483,6 +1536,12 @@ impl Drawing {
             if let Some((_, (id, ..))) = self.scene.each_free(spot(r)).rev().find(|(_, (_, _, thing))| thing.covers(spot(r))) { return Some(*id); }
         }
         None
+    }
+    /// The text whose box a place is in, if nothing that shows there lies over it.
+    pub fn text_at(&self, at: Point) -> Option<Id> {
+        let spot = Area::new(at.0, at.1, 1, 1);
+        let is_text = |thing: &Thing| thing.kept_words().is_some() && thing.frame().has(at);
+        self.scene.each_free(spot).rev().find(|(_, (_, _, thing))| is_text(thing) || thing.covers(spot)).filter(|(_, (_, _, thing))| is_text(thing)).map(|(_, (id, ..))| *id)
     }
     /// The topmost shape or text round a place, which need not show there.
     pub fn around(&self, at: Point) -> Option<Id> {
@@ -1517,6 +1576,7 @@ impl Drawing {
         }
         self.scene.last = group;
         self.scene.open.clear();
+        self.scene.texts.clear();
         self.scene.signed.clear();
         self.scene.veils.clear();
         self.scene.gestures.clear();

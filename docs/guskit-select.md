@@ -9,8 +9,10 @@ circles, polygons, texts, and the strokes of the pen and the brush.
 | Move it | Drag it, or use the arrow keys: one pixel, or ten with Shift |
 | Resize it | Drag a handle, the line of the box, or the outline of the shape. The nearest side or corner goes with the hand, and the opposite one stays |
 | Keep its proportions | Hold Shift while resizing |
+| Break the lines of a text elsewhere | Drag a handle at its left, its right, or a corner. Its letters stay as they are ([Text in Gus Kit](guskit-text.md#change-it-later)) |
+| Go on writing a text | Double-click on it |
 | Move one corner of a polygon, or one end of a line | Drag the round mark on it |
-| Change its color, texture, size, or style | Choose another in the side panel, whose Color and Texture show which of the two it has. Your own color comes back when you let go of the shape |
+| Change its color, texture, size, or style, or the font of a text | Choose another in the side panel, whose Color and Texture show which of the two it has. Your own color comes back when you let go of the shape |
 | Remove it | Delete or Backspace |
 | Put it back in the middle of a drag | Escape |
 | Let go of it | Press on nothing, press Escape, or choose another tool |
@@ -55,7 +57,7 @@ flow at once.
 
 `guskit/scene.rs` keeps the things of a drawing in their order. A thing is a recipe: the points it was drawn with, its
 paint, the box it is in now, and marks for what was poured into it and erased from it. It has no pixels of its own but
-the coverage of a text's letters. Places are signed numbers on a drawing that has no size and no edge, and the picture in
+the coverage of a text's letters, beside which it has the text's words. Places are signed numbers on a drawing that has no size and no edge, and the picture in
 the window is one part of it. So neither a thing, nor an operation of a session, nor a file goes by a
 picture's width and height. What a session takes is decided
 in one place (`DrawOp::valid` in `libs/libcollab/src/wire.rs`): everything on [the endless canvas](guskit-canvas.md).
@@ -69,7 +71,7 @@ what lies under the thing there, and what lies over it. A frame paints the thing
 another size only the pieces where it looks otherwise than before.
 
 What is only moved keeps its pixels, so it is painted once, alone, on a surface of its own. Where nothing else lies, the
-graphics card copies it from there, and a move paints nothing again, however large a text is. A text that is resized gets such a picture
+graphics card copies it from there, and a move paints nothing again, however large a text is. A text that keeps its proportions gets such a picture
 in each size, and shows in that size once all that is seen of it is made. So it is always whole and sharp. From far off, where a pixel of the
 window is several of the drawing, a moving thing goes by whole pixels of the window, and lies exactly where it is once the
 hand has rested for 80 ms. `guskit/written.rs` has a text's letters with an index by place, so that a part of them is found without

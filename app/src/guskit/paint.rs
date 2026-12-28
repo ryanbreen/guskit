@@ -111,7 +111,7 @@ impl App {
             }
         };
         let near = |(x, y): Point| { let (w, r) = (self.view.window, 2 * select::HANDLE * s); x >= w.x - r && y >= w.y - r && x <= w.x + w.w + r && y <= w.y + w.h + r };
-        for (at, of) in select::handles(thing, f, s).into_iter().filter(|(at, _)| near(*at)) { mark(at, select::HANDLE, false, grip == Some(of)); }
+        for (at, of) in select::handles(thing, f, s, self.select.sets).into_iter().filter(|(at, _)| near(*at)) { mark(at, select::HANDLE, false, grip == Some(of)); }
         for (i, at) in thing.points().unwrap_or_default().into_iter().map(|p| self.view.spot(p)).enumerate().filter(|(_, at)| near(*at)) { mark(at, select::POINT, true, grip == Some(select::Grip::Point(i))); }
     }
     /// Draw what shows that a text is being written: the frame round it, what is selected, and the caret.
