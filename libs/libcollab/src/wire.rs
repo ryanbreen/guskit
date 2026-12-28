@@ -64,13 +64,48 @@ pub const BEFORE: u8 = 255;
 /// thing, the last in the host's order has it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Change {
-    /// It lies in that box, and what it is painted with has moved so far since it was drawn: a move takes the paint
-    /// along, and a resize shows more of it.
+    /// It fills that box, and what it is painted with has moved so far since it was drawn: a resize shows more of the paint.
     Place { to: Area, shift: Point },
+    /// It lies there with the upper left corner of its box, and its paint has moved so far. It is as large as it was: it can
+    /// have got another size, or other letters, since the hand took it.
+    Move { to: Point, shift: Point },
     /// A line or a polygon with these points.
     Points(Arc<[Point]>),
     Look(Look),
     Remove,
+    /// A text whose box has its upper left corner there and is so wide, while a hand pulls at that: its letters go to other
+    /// lines, in the size that they have. Only a `Presence` has it. What comes of it for the drawing is a `DrawOp::Text`,
+    /// from the machine of the hand, for not every other one has the font.
+    Box { at: Point, width: i32 },
+}
+
+/// What a text says, and how its letters were set: with these a machine that has the font sets them again, in lines of
+/// another length, in another size, or with other words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Words {
+    pub text: Arc<str>,
+    /// The font by its name, and the size of the letters in pixels.
+    pub font: Arc<str>,
+    pub size: u16,
+    /// How long a line gets. The box is as wide once somebody chose its width, and until then as wide as the longest line.
+    pub room: i32,
+    /// The box round the lines.
+    pub area: Area,
+}
+/// The most characters of a text, and the most bytes that they take.
+pub const MAX_LETTERS: usize = 2000;
+pub const MAX_TEXT: usize = 4 * MAX_LETTERS;
+/// The largest letters that a text can say it has, and the longest line. Whoever sets it draws each of its letters once.
+pub const MAX_SIZE: u16 = 256;
+pub const MAX_ROOM: i32 = 16_000;
+/// The most bytes of letters in all parts of a text.
+pub const MAX_COVERAGE: usize = 8 << 20;
+impl Words {
+    pub fn valid(&self) -> bool {
+        !self.text.is_empty() && self.text.len() <= MAX_TEXT && self.text.chars().count() <= MAX_LETTERS && self.text.chars().all(|c| c == '\n' || !c.is_control())
+            && (1..=MAX_NAME).contains(&self.font.len()) && (1..=MAX_SIZE).contains(&self.size) && (1..=MAX_ROOM).contains(&self.room)
+            && !self.area.is_empty() && self.area.w <= self.room && is_near(self.area)
+    }
 }
 
 /// What becomes of some rows of the tree of layers: of things, and of groups, which are things that paint nothing.
@@ -122,6 +157,9 @@ pub enum DrawOp {
     /// of each pixel of `area` they cover (`crate::coverage`), which every copy of the operation shares. `part` is as
     /// a stroke's.
     Letters { gesture: u32, part: u32, paint: Paint, area: Area, coverage: Arc<[u8]> },
+    /// The same for a text that can be set again. With its last part come its `words`, and nothing of it is there before
+    /// that. It is a new thing, or takes the place of the letters and the words that the text `of` has.
+    Text { gesture: u32, part: u32, of: Option<Id>, paint: Paint, words: Option<Arc<Words>>, area: Area, coverage: Arc<[u8]> },
     Change { thing: Id, change: Change },
     /// It draws nothing: what stays in the log of an operation that an undo took back (`crate::forget`).
     Begin { gesture: u32 },
@@ -147,13 +185,13 @@ impl DrawOp {
     /// What everything that one Undo takes back shares: the parts of a stroke or of a text, or all of a picture.
     pub fn gesture(&self) -> Option<u32> {
         match self {
-            Self::Stroke { gesture, .. } | Self::Shape { gesture, .. } | Self::Fill { gesture, .. } | Self::Letters { gesture, .. } | Self::Begin { gesture } | Self::Put { gesture, .. } | Self::Rows { gesture, .. } | Self::Veil { gesture, .. } | Self::Swap { gesture, .. } => Some(*gesture),
+            Self::Stroke { gesture, .. } | Self::Shape { gesture, .. } | Self::Fill { gesture, .. } | Self::Letters { gesture, .. } | Self::Text { gesture, .. } | Self::Begin { gesture } | Self::Put { gesture, .. } | Self::Rows { gesture, .. } | Self::Veil { gesture, .. } | Self::Swap { gesture, .. } => Some(*gesture),
             _ => None,
         }
     }
     /// The same operation as a part of that gesture.
     pub fn of(mut self, of: u32) -> Self {
-        if let Self::Stroke { gesture, .. } | Self::Shape { gesture, .. } | Self::Fill { gesture, .. } | Self::Letters { gesture, .. } | Self::Begin { gesture } | Self::Put { gesture, .. } | Self::Rows { gesture, .. } | Self::Veil { gesture, .. } | Self::Swap { gesture, .. } = &mut self { *gesture = of; }
+        if let Self::Stroke { gesture, .. } | Self::Shape { gesture, .. } | Self::Fill { gesture, .. } | Self::Letters { gesture, .. } | Self::Text { gesture, .. } | Self::Begin { gesture } | Self::Put { gesture, .. } | Self::Rows { gesture, .. } | Self::Veil { gesture, .. } | Self::Swap { gesture, .. } = &mut self { *gesture = of; }
         self
     }
 }
@@ -222,9 +260,11 @@ impl Change {
     pub fn valid(&self) -> bool {
         match self {
             Self::Place { to, .. } => !to.is_empty() && is_near(*to),
+            Self::Move { to, .. } => is_near(Area::new(to.0, to.1, 1, 1)),
             Self::Points(points) => points.len() >= 2 && Area::round(points.iter().copied()).is_some_and(is_near),
             Self::Look(look) => look.valid(),
             Self::Remove => true,
+            Self::Box { at, width } => (1..=MAX_ROOM).contains(width) && is_near(Area::new(at.0, at.1, *width, 1)),
         }
     }
 }
@@ -241,11 +281,13 @@ impl DrawOp {
                     _ => true,
                 }
             }
-            Self::Letters { gesture, area, coverage, .. } => {
+            Self::Letters { gesture, area, coverage, .. } | Self::Text { gesture, area, coverage, .. } => {
                 let size = |n: i32| u16::try_from(n).unwrap_or(0);
                 *gesture != 0 && crate::coverage::fits(coverage, size(area.w), size(area.h)) && is_near(*area)
+                    && !matches!(self, Self::Text { words: Some(words), .. } if !words.valid())
             }
             Self::Fill { gesture, at, .. } => *gesture != 0 && near(&[*at]),
+            Self::Change { change: Change::Box { .. }, .. } => false,
             Self::Change { change, .. } => change.valid(),
             Self::Begin { gesture } => *gesture != 0,
             // What the bytes say is looked at once all of them are there.
@@ -335,10 +377,12 @@ pub enum Message {
         peer: u8,
     },
     /// What is open there? It makes a line (`crate::line`) of the connection: whoever asks joins nothing by it, and each
-    /// side then tells the other what is open. `key` is a number that each running Gus Kit chose for itself. What another
-    /// version has after its number is left out, here and in the answer, so that the two learn at least that.
+    /// side then tells the other what is open. `key` is a number that each running Gus Kit chose for itself. `ready` says that
+    /// a new Gus Kit lies there already, so that this one has only to be reopened. What another version has after these two
+    /// is left out, here and in the answer, so that both sides learn at least that.
     Ask {
         version: u16,
+        ready: bool,
         key: u64,
         name: Vec<u8>,
     },
@@ -346,6 +390,7 @@ pub enum Message {
     /// changes.
     Answer {
         version: u16,
+        ready: bool,
         key: u64,
         looks: Looks,
         drawings: Vec<Open>,
@@ -413,7 +458,18 @@ fn put_change(v: &Change, b: &mut Vec<u8>) {
         Change::Points(points) => { b.push(2); put_points(points, b); }
         Change::Look(look) => { b.push(3); put_look(look, b); }
         Change::Remove => b.push(4),
+        Change::Box { at, width } => { b.push(5); put_point(*at, b); put_count(*width as u32, b); }
+        Change::Move { to, shift } => { b.push(6); put_point(*to, b); put_point(*shift, b); }
     }
+}
+/// A text's words, as a file has them too.
+pub fn put_words(words: &Words, b: &mut Vec<u8>) {
+    put_count(words.text.len() as u32, b);
+    b.extend_from_slice(words.text.as_bytes());
+    put_name(words.font.as_bytes(), b);
+    put_count(words.size.into(), b);
+    put_count(words.room as u32, b);
+    put_area(words.area, b);
 }
 fn put_drawop(v: &DrawOp, b: &mut Vec<u8>) {
     match v {
@@ -438,6 +494,17 @@ fn put_drawop(v: &DrawOp, b: &mut Vec<u8>) {
             put_count(*gesture, b);
             put_count(*part, b);
             put_paint(*paint, b);
+            put_area(*area, b);
+            b.extend_from_slice(coverage);
+        }
+        DrawOp::Text { gesture, part, of, paint, words, area, coverage } => {
+            b.push(13);
+            put_count(*gesture, b);
+            put_count(*part, b);
+            b.push(u8::from(of.is_some()) | u8::from(words.is_some()) << 1);
+            if let Some(of) = of { put_id(*of, b); }
+            put_paint(*paint, b);
+            if let Some(words) = words { put_words(words, b); }
             put_area(*area, b);
             b.extend_from_slice(coverage);
         }
@@ -556,14 +623,16 @@ fn put_message(v: &Message, b: &mut Vec<u8>) -> u8 {
             b.push(*peer);
             14
         }
-        Message::Ask { version, key, name } => {
+        Message::Ask { version, ready, key, name } => {
             b.extend_from_slice(&version.to_le_bytes());
+            b.push(u8::from(*ready));
             b.extend_from_slice(&key.to_le_bytes());
             put_name(name, b);
             15
         }
-        Message::Answer { version, key, looks, drawings } => {
+        Message::Answer { version, ready, key, looks, drawings } => {
             b.extend_from_slice(&version.to_le_bytes());
+            b.push(u8::from(*ready));
             b.extend_from_slice(&key.to_le_bytes());
             match looks {
                 Looks::Nowhere => b.push(0),
@@ -658,8 +727,27 @@ impl<'a> Reader<'a> {
             2 => Change::Points(self.points(MAX_POINTS)?.into()),
             3 => Change::Look(self.look()?),
             4 => Change::Remove,
+            5 => Change::Box { at: self.point()?, width: self.count()?.min(i32::MAX as u32) as i32 },
+            6 => Change::Move { to: self.point()?, shift: self.point()? },
             tag => return Err(DecodeError::UnknownType(tag)),
         })
+    }
+    pub fn words(&mut self) -> Result<Words, DecodeError> {
+        let long = self.count()? as usize;
+        if long > MAX_TEXT { return Err(DecodeError::BadValue); }
+        let text = |bytes: &[u8]| core::str::from_utf8(bytes).map(Arc::from).map_err(|_| DecodeError::BadValue);
+        let words = Words {
+            text: text(self.take(long)?)?, font: text(&get_name(self)?)?, size: self.count()?.try_into().map_err(|_| DecodeError::BadValue)?,
+            room: self.count()?.try_into().map_err(|_| DecodeError::BadValue)?, area: self.area()?,
+        };
+        Some(words).filter(Words::valid).ok_or(DecodeError::BadValue)
+    }
+    /// The rest of a message: how much letters cover of each pixel of an area.
+    fn coverage(&mut self, area: Area) -> Result<Arc<[u8]>, DecodeError> {
+        let coverage = self.rest();
+        let size = |n: i32| u16::try_from(n).map_err(|_| DecodeError::BadValue);
+        if !crate::coverage::fits(coverage, size(area.w)?, size(area.h)?) { return Err(DecodeError::BadValue); }
+        Ok(coverage.into())
     }
     pub fn take(&mut self, n: usize) -> Result<&'a [u8], DecodeError> {
         let part = self.bytes[self.pos..].get(..n).ok_or(DecodeError::BadLength)?;
@@ -694,10 +782,16 @@ fn get_drawop(r: &mut Reader<'_>) -> Result<DrawOp, DecodeError> {
         3 => DrawOp::Fill { gesture: r.count()?, at: r.point()?, paint: r.paint()? },
         4 => {
             let (gesture, part, paint, area) = (r.count()?, r.count()?, r.paint()?, r.area()?);
-            let coverage = r.rest();
-            let size = |n: i32| u16::try_from(n).map_err(|_| DecodeError::BadValue);
-            if !crate::coverage::fits(coverage, size(area.w)?, size(area.h)?) { return Err(DecodeError::BadValue); }
-            DrawOp::Letters { gesture, part, paint, area, coverage: coverage.into() }
+            DrawOp::Letters { gesture, part, paint, area, coverage: r.coverage(area)? }
+        }
+        13 => {
+            let (gesture, part, has) = (r.count()?, r.count()?, r.u8()?);
+            if has > 3 { return Err(DecodeError::BadValue); }
+            let of = if has & 1 != 0 { Some(r.id()?) } else { None };
+            let paint = r.paint()?;
+            let words = if has & 2 != 0 { Some(r.words()?.into()) } else { None };
+            let area = r.area()?;
+            DrawOp::Text { gesture, part, of, paint, words, area, coverage: r.coverage(area)? }
         }
         5 => DrawOp::Change { thing: r.id()?, change: r.change()? },
         6 => DrawOp::Begin { gesture: r.count()? },
@@ -788,13 +882,13 @@ fn get_message(tag: u8, r: &mut Reader<'_>) -> Result<Message, DecodeError> {
         },
         14 => Message::Seen { peer: r.u8()? },
         15 => {
-            let version = u16::from_le_bytes(r.array()?);
-            if version != crate::host::VERSION { r.rest(); return Ok(Message::Ask { version, key: 0, name: Vec::new() }); }
-            Message::Ask { version, key: u64::from_le_bytes(r.array()?), name: get_name(r)? }
+            let (version, ready) = get_version(r)?;
+            if version != crate::host::VERSION { r.rest(); return Ok(Message::Ask { version, ready, key: 0, name: Vec::new() }); }
+            Message::Ask { version, ready, key: u64::from_le_bytes(r.array()?), name: get_name(r)? }
         }
         16 => {
-            let version = u16::from_le_bytes(r.array()?);
-            if version != crate::host::VERSION { r.rest(); return Ok(Message::Answer { version, key: 0, looks: Looks::Nowhere, drawings: Vec::new() }); }
+            let (version, ready) = get_version(r)?;
+            if version != crate::host::VERSION { r.rest(); return Ok(Message::Answer { version, ready, key: 0, looks: Looks::Nowhere, drawings: Vec::new() }); }
             let key = u64::from_le_bytes(r.array()?);
             let looks = match r.u8()? {
                 0 => Looks::Nowhere,
@@ -803,13 +897,20 @@ fn get_message(tag: u8, r: &mut Reader<'_>) -> Result<Message, DecodeError> {
                 3 => Looks::Of(get_name(r)?, r.count()?),
                 _ => return Err(DecodeError::BadValue),
             };
-            Message::Answer { version, key, looks, drawings: get_open(r)? }
+            Message::Answer { version, ready, key, looks, drawings: get_open(r)? }
         }
         17 => Message::On { own: match r.u8()? { 0 => false, 1 => true, _ => return Err(DecodeError::BadValue) }, visit: r.count()?, drawing: r.count()? },
         _ => return Err(DecodeError::UnknownType(tag)),
     })
 }
 
+/// The first version that says whether a new Gus Kit lies there.
+pub const TELLS: u16 = 15;
+/// The version of a question or an answer, and whether a new Gus Kit lies there, which every version from `TELLS` on has next.
+fn get_version(r: &mut Reader<'_>) -> Result<(u16, bool), DecodeError> {
+    let version = u16::from_le_bytes(r.array()?);
+    Ok((version, version >= TELLS && r.u8()? & 1 != 0))
+}
 fn get_name(r: &mut Reader<'_>) -> Result<Vec<u8>, DecodeError> {
     let len = usize::from(r.u8()?);
     if len > MAX_NAME { return Err(DecodeError::BadValue); }

@@ -111,7 +111,7 @@ impl App {
             }
         };
         let near = |(x, y): Point| { let (w, r) = (self.view.window, 2 * select::HANDLE * s); x >= w.x - r && y >= w.y - r && x <= w.x + w.w + r && y <= w.y + w.h + r };
-        for (at, of) in select::handles(thing, f, s).into_iter().filter(|(at, _)| near(*at)) { mark(at, select::HANDLE, false, grip == Some(of)); }
+        for (at, of) in select::handles(thing, f, s, self.select.sets).into_iter().filter(|(at, _)| near(*at)) { mark(at, select::HANDLE, false, grip == Some(of)); }
         for (i, at) in thing.points().unwrap_or_default().into_iter().map(|p| self.view.spot(p)).enumerate().filter(|(_, at)| near(*at)) { mark(at, select::POINT, true, grip == Some(select::Grip::Point(i))); }
     }
     /// Draw what shows that a text is being written: the frame round it, what is selected, and the caret.
@@ -257,6 +257,24 @@ fn framed(fb: &mut Surface, r: Rect, radius: i32, line: i32, fill: Color, edge: 
     libgfx::smooth::rounded_rect(fb, r.x + line, r.y + line, r.w - 2 * line, r.h - 2 * line, (radius - line).max(0), fill);
 }
 
+/// The parts of the square with one color each, for a hue. At twice the scale there are no more of them, for four times the
+/// pixels.
+fn square(l: &super::layout::Layout, hue: u16, mut part: impl FnMut(Rect, [u8; 3])) {
+    let r = l.sv;
+    let mut y = 0;
+    while y < r.h {
+        let val = l.sv_at(r.x, r.y + y).1;
+        let h = (y..r.h).take_while(|y| l.sv_at(r.x, r.y + y).1 == val).count() as i32;
+        let row: Vec<[u8; 3]> = (0..r.w).map(|x| node::hsv_to_rgb(hue, l.sv_at(r.x + x, r.y).0, val)).collect();
+        let mut x = 0;
+        for run in row.chunk_by(|a, b| a == b) {
+            part(Rect::new(r.x + x, r.y + y, run.len() as i32, h), run[0]);
+            x += run.len() as i32;
+        }
+        y += h;
+    }
+}
+
 /// A round knob in `color` that fills the square `r`: a white ring, dark outside, that shows on
 /// any colour.
 fn knob(fb: &mut Surface, r: Rect, unit: i32, color: [u8; 3]) {
@@ -287,7 +305,7 @@ pub(super) fn render(fb: &mut Surface, app: &mut App, menu: &MenuBar, font: &mut
         palette.batch(|fb| {
             fb.clear(theme.group.back);
             for x in 0..l.hue.w { let c = node::hsv_to_rgb(l.hue_at(l.hue.x + x), 255, 255); shapes::fill_rect(fb, x, l.hue.y - l.palette.y, 1, l.hue.h, rgb(c)); }
-            for y in 0..l.sv.h { for x in 0..l.sv.w { let (s,v) = l.sv_at(l.sv.x + x, l.sv.y + y); let c = node::hsv_to_rgb(app.hue,s,v); fb.put_pixel((x + l.sv.x - l.palette.x) as usize, (y + l.sv.y - l.palette.y) as usize, rgb(c)); } }
+            square(&l, app.hue, |r, color| shapes::fill_rect(fb, r.x - l.palette.x, r.y - l.palette.y, r.w, r.h, rgb(color)));
         });
         palette.wait().map_err(|e| format!("picker rendering: {e}"))?;
         app.palette = Some((app.hue, palette));
@@ -377,6 +395,7 @@ pub(super) fn render(fb: &mut Surface, app: &mut App, menu: &MenuBar, font: &mut
     fb.push_clip(app.view.window);
     app.jiggle.draw_drops(fb, &app.view, std::time::Instant::now(), |owner| if owner == OWN { accent } else { rgb(app.cursors.color(owner)) });
     app.draw_selection(fb, accent);
+    app.hold.dents.draw(fb);
     app.draw_text_marks(fb, accent);
     app.draw_corners(fb, accent);
     app.draw_way_back(fb, accent);
@@ -384,7 +403,6 @@ pub(super) fn render(fb: &mut Surface, app: &mut App, menu: &MenuBar, font: &mut
     let seen_now = app.seen(app.canvas());
     let under = |(x, y): Point| seen_now.part_from(app.view.texels(Clip::new(app.view.spot((x, y)).0, app.view.spot((x, y)).1, 32 * s, 32 * s)), app.view.level());
     app.cursors.draw(fb, &app.hold.rack, under, |fb, name, x, row, color| { draw_label(fb, font.as_mut(), LABEL_SIZE, name, x, row, color); });
-    app.hold.typing.draw(fb, &app.hold.rack);
     app.hold.own.draw(fb, &app.hold.rack);
     fb.pop_clip();
     let r = Rect::new(l.view.x, l.view.y - line, l.view.w, line);

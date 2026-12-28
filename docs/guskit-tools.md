@@ -4,17 +4,21 @@ Over the drawing Gus Kit shows what you hold, in place of the pointer, and you h
 
 | Tool | What you see | What it does |
 | --- | --- | --- |
-| [Pull](guskit-jiggle.md) | An open hand with its arm, in a sleeve | It closes on the slime, stretches with it, strains when you pull far, and springs open when you let go |
+| [Pull](guskit-jiggle.md) | An open hand and its forearm, in a sleeve that comes out of a little black hole | It closes on the slime, stretches with it, strains when you pull far, and springs open when you let go |
 | Eraser | The back end of a pencil | It rubs |
 | Pencil, line, rectangle, ellipse, polygon | A pencil, its lead in your color | It writes with its point, and leans with the stroke |
 | Brush | A brush, its hairs wet with your color or texture | The hairs bend behind the stroke |
 | Fill | A bucket of your color or texture | It tips and pours |
 | [Select](guskit-select.md) | A hand that points | It takes hold of what you drag |
 | Drag with the space bar | A flat hand | It pushes the paper |
-| [Text](guskit-text.md) | The bar of a typewriter, at each letter | It strikes, and falls back within a tenth of a second |
+| [Text](guskit-text.md) | A dent round each letter, as metal type leaves it | The paper comes up again within a third of a second |
 
-The work happens at the tool's tip, which is exactly where the pointer is. The tool lies to the lower right of it and never covers it. The arm of a hand
-comes in from the lower edge or the right one, whichever it hides less on its way to. A tool is as large at every zoom.
+The work happens at the tool's tip, which is exactly where the pointer is. The tool lies to the lower right of it and never covers it. A tool is as large at every zoom.
+
+The arm of a hand is as long as a forearm. It reaches out of a small black hole that floats over the paper, with some stars in it and a rim of
+light in the color of the sleeve. The hole opens as the hand comes, stays a little behind when the hand moves, and closes after the hand has slipped
+back into it. Either way takes less than a sixth of a second, and the hand works from the first moment on. The arm points to the lower edge or to the
+right one, whichever is nearer that way.
 
 The plain pointer is there wherever a tool would be in the way: over the panels, the menus, the dialogs, and the bars,
 over the handles and the points of what Select has chosen, and outside the window. It is there, too, at the lower and the right edge

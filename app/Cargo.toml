@@ -9,7 +9,7 @@ publish = false
 description = "A drawing app for Breenix"
 
 # The oldest Breenix whose kernel Gus Kit runs on. `bdev sync-userland` stops at an older machine. To build it takes a
-# Breenix of at least af4a3885, for libbui's `Shape::Hidden`. A desktop from before that shows its arrow over the tool.
+# Breenix of at least 145d55c1, whose linker takes `strip`. A desktop from before af4a3885 shows its arrow over the tool.
 [package.metadata]
 breenix = "9a4de8fe9c446a632b0d4defd8138e16dbe4ddf5"
 
@@ -45,11 +45,13 @@ libjson = { path = "../../libs/libjson" }
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("breenix"))'] }
 
-# As Breenix builds the rest of its desktop.
+# As Breenix builds the rest of its desktop, without the names of symbols, which only a profiler or a debugger reads. Cargo
+# forgets `strip` for a package with settings of its own, so the one below that builds the programs says it again.
 [profile.release]
 panic = "abort"
 lto = "thin"
 opt-level = "z"
+strip = "symbols"
 
 [profile.release.package.gus-image]
 opt-level = 3
@@ -66,6 +68,7 @@ opt-level = 3
 # A frame of a large piece that is pulled bends tens of thousands of blocks of pixels, and sends thousands of copies.
 [profile.release.package.guskit]
 opt-level = 3
+strip = "symbols"
 
 [profile.release.package.libgfx]
 opt-level = 3

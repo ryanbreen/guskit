@@ -10,9 +10,9 @@ use alloc::{collections::BTreeMap, vec::Vec};
 /// a session of its own, on one connection between two computers (`crate::line`). Version 9 is for the night sky as a
 /// texture, which an older copy would draw as another one, version 10 for a background that stays under what is erased, and version 11 for what a
 /// fill of a background goes over and what it goes along with. Version 12 is for the tree of layers, with who made and
-/// changed each of them, version 13 for textures that people make, and
-/// version 14 for the tool in the hand of somebody and what it strikes.
-pub const VERSION: u16 = 14;
+/// changed each of them, version 13 for textures that people make, version 14 for the tool in the hand of somebody and what
+/// it strikes, and version 15 for a text that keeps its words, and for a side that says whether a new Gus Kit lies there already.
+pub const VERSION: u16 = 15;
 /// Why an operation is refused that the drawing has no room for.
 pub const NO_ROOM: &[u8] = b"no-room";
 /// How many seconds the time of what somebody does can be behind (`DrawOp::Sign`).

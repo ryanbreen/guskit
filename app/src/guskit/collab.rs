@@ -320,7 +320,7 @@ fn paints(op: &DrawOp) -> Vec<Paint> {
     let look = |look: &Look| look.line.into_iter().chain(look.inside).chain(look.edge.map(|(_, paint)| paint)).map(Paint::from).collect();
     match op {
         DrawOp::Stroke { look: of, .. } | DrawOp::Shape { look: of, .. } | DrawOp::Change { change: wire::Change::Look(of), .. } => look(of),
-        DrawOp::Fill { paint, .. } | DrawOp::Letters { paint, .. } | DrawOp::Swap { to: paint, .. } => vec![(*paint).into()],
+        DrawOp::Fill { paint, .. } | DrawOp::Letters { paint, .. } | DrawOp::Text { paint, .. } | DrawOp::Swap { to: paint, .. } => vec![(*paint).into()],
         _ => Vec::new(),
     }
 }

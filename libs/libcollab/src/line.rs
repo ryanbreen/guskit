@@ -53,8 +53,8 @@ impl Line {
                 return self.from.map(|visit| Some(Heard::Frame(visit, frame))).ok_or(DecodeError::BadValue);
             }
             match wire::decode(&frame)? {
-                Some((Message::Ask { version, key, name }, _)) => return Ok(Some(Heard::Ask { version, key, name })),
-                Some((Message::Answer { version, key, looks, drawings }, _)) => return Ok(Some(Heard::Answer { version, key, looks, drawings })),
+                Some((Message::Ask { version, key, name, .. }, _)) => return Ok(Some(Heard::Ask { version, key, name })),
+                Some((Message::Answer { version, key, looks, drawings, .. }, _)) => return Ok(Some(Heard::Answer { version, key, looks, drawings })),
                 Some((Message::On { own, visit, drawing }, _)) => self.from = Some(Visit { mine: !own, visit, drawing }),
                 _ => return Err(DecodeError::BadValue),
             }

@@ -1,5 +1,5 @@
-//! What a hand in Gus Kit holds, as pictures: the hand itself with its arm and its sleeve, a pencil and its rubber end,
-//! a brush, a bucket, and the bar of a typewriter. All of it is shapes and light, worked out for the screen it is for,
+//! What a hand in Gus Kit holds, as pictures: the hand itself, its arm in a sleeve and the hole that this comes from,
+//! a pencil and its rubber end, a brush, a bucket, the bar of a typewriter, and the dent that a letter leaves. All of it is shapes and light, worked out for the screen it is for,
 //! and none of it a picture that somebody made. It needs no Breenix, so a host can look at it too (`tests/look.rs`).
 //!
 //! `make` takes some tens of milliseconds, so the program does that on a thread of its own and keeps what comes out.
@@ -7,18 +7,21 @@
 mod clay;
 mod gear;
 mod hand;
+mod press;
 mod sleeve;
 
 pub use clay::Picture;
-pub use gear::{Paint, LEANS, SWINGS, TIPS};
+pub use gear::{Paint, LEANS, TIPS};
+pub use press::{Mark, Type, DEPTHS, PALETTE, TABLE};
+pub use sleeve::{Hole, OPENS};
 use clay::V;
 use hand::{At, Pose};
 
-/// The edge of the view that an arm comes from. Both arms lie to the lower right of the hand.
+/// The edge of the view that an arm points to, away from its hand. Both arms lie to the lower right of the hand.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Side { Below, Right }
 impl Side {
-    /// How far one length of the sleeve goes, to the right and down, on a screen with `s` pixels to a unit.
+    /// The way that the arm goes, to the right and down, on a screen with `s` pixels to a unit.
     pub fn step(self, s: i32) -> (i32, i32) { match self { Self::Below => (84 * s, 215 * s), Self::Right => (170 * s, 150 * s) } }
 }
 /// What a hand does. A pull goes from `Hovers` through `Closes` to `Holds`, on to `Pulls` and `Strains` the farther it goes, and over
@@ -42,26 +45,30 @@ impl Grasp {
     }
 }
 
-/// One picture. `lean` goes from `-LEANS` to `LEANS`, `tip` from 0 to `TIPS`, and `swing` from 0 to `SWINGS`.
+/// One picture. `lean` goes from `-LEANS` to `LEANS`, and `tip` from 0 to `TIPS`.
 #[derive(Clone, Copy)]
 pub enum Piece<'a> {
     Hand { grasp: Grasp, side: Side },
-    /// The cuff of a sleeve in a color, and one length of its cloth. Both begin at the hand's `wrist`, and the next length a `Side::step` on.
-    Cuff { color: [u8; 3], side: Side },
-    Cloth { color: [u8; 3], side: Side },
+    /// The arm in a sleeve of a color, which begins at the hand's `wrist`.
+    Arm { color: [u8; 3], side: Side },
+    /// The hole that it comes from, as far open as `OPENS` has it: what is behind the arm, and to the right of that what is
+    /// before it. `Hole` says where it goes.
+    Hole { color: [u8; 3], side: Side, open: usize },
     Pencil { lean: i32, lead: [u8; 3], lacquer: [u8; 3] },
     Eraser { lean: i32, lacquer: [u8; 3] },
     Brush { lean: i32, paint: Paint<'a>, lacquer: [u8; 3] },
     Bucket { tip: i32, paint: Paint<'a> },
-    Typebar { swing: i32 },
+    /// The bar of a typewriter, as it strikes.
+    Typebar,
 }
+/// How many pixels a millimeter of a hand has: it is as large as a small one that lies on the screen.
+fn own(s: i32) -> f32 { 1.1 * s as f32 }
 /// A picture whose point of work is `picture.at`, and how far from that the wrist of a hand is.
 pub struct Made { pub picture: Picture, pub wrist: (i32, i32) }
 impl Piece<'_> {
-    /// Draw it for a screen with `s` pixels to a unit. A hand is as large as a small one that lies on the screen, and the
-    /// things are larger than they are, as from nearer.
+    /// Draw it for a screen with `s` pixels to a unit. The things are larger than they are, as from nearer.
     pub fn make(&self, s: i32) -> Made {
-        let (own, near) = (1.1 * s as f32, 2.2 * s as f32);
+        let (own, near) = (own(s), 2.2 * s as f32);
         let picture = match *self {
             Self::Hand { grasp, side } => {
                 let step = side.step(s);
@@ -70,13 +77,13 @@ impl Piece<'_> {
                 let (picture, wrist) = hand::picture(&grasp.pose(), way, own, size, at);
                 return Made { picture: picture.trimmed(), wrist };
             }
-            Self::Cuff { color, side } => sleeve::cuff(color, side.step(s), own),
-            Self::Cloth { color, side } => sleeve::cloth(color, side.step(s), own),
+            Self::Arm { color, side } => sleeve::arm(color, side, s),
+            Self::Hole { color, side, open } => sleeve::hole(color, side, s, OPENS[open]),
             Self::Pencil { lean, lead, lacquer } => gear::pencil(near, lean, lead, lacquer),
             Self::Eraser { lean, lacquer } => gear::eraser(near, lean, lacquer),
             Self::Brush { lean, paint, lacquer } => gear::brush(near, lean, paint, lacquer),
             Self::Bucket { tip, paint } => gear::bucket(near, tip, paint),
-            Self::Typebar { swing } => gear::typebar(near, swing),
+            Self::Typebar => gear::typebar(near),
         };
         Made { picture, wrist: (0, 0) }
     }

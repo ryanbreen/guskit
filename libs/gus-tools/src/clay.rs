@@ -72,11 +72,8 @@ pub fn angle(y: f32, x: f32) -> f32 {
 }
 
 /// Noise that is the same at a place each time: from -1 to 1, soft from one whole number to the next.
-pub fn noise(x: f32, y: f32) -> f32 { noise_round(x, y, i32::MAX) }
-/// The same, which begins again after `round` whole numbers of x.
-pub fn noise_round(x: f32, y: f32, round: i32) -> f32 {
+pub fn noise(x: f32, y: f32) -> f32 {
     let at = |i: i32, j: i32| {
-        let i = i.rem_euclid(round);
         let mut n = (i.wrapping_mul(0x1F35_7A2D) ^ j.wrapping_mul(0x5F2C_1E95)) as u32;
         n ^= n >> 15;
         n = n.wrapping_mul(0x9E37_79B1);

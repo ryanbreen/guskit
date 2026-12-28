@@ -38,12 +38,15 @@ A part is packed when that makes it shorter. The parts are, in this order:
 | `BACK` | no | The background as it was before somebody drew on it, below, for the eraser. Without it a drawing looks the same, and the eraser bares the paper there |
 | `THNG` | yes | Some of the things, below. A part ends with the thing that brings it to 1 MiB or more, so a large drawing has several, and damage in one leaves the others |
 | `TREE` | see below | The groups, the names, and who made and changed each thing, [below](#the-tree). An older Gus Kit does not know it. It must be known if there is a group, a name for a layer, or something hidden or locked, for that Gus Kit would show what is hidden and lose the rest when it saves. With only people in it, the file opens there without them |
+| `WORD` | no | What the texts say, with their fonts and sizes, [below](#the-words-of-the-texts). An older Gus Kit does not know it. The drawing looks the same there, and once that Gus Kit has saved it, its texts have no words |
+| `SIZE` | no | The proportions of letters whose boxes say others, [below](#the-proportions-of-letters). An older Gus Kit does not know it, and the drawing looks the same there |
 | `ROOM` | no | Zeros, which only make the file longer ([Memory](#memory)) |
 | `DONE` | yes | 4 bytes: how many things the drawing has. It is the last part, and nothing follows it |
 
 `COPY`, `VIEW`, `TINY`, and `ROOM` can be missing, a drawing without a background has no `BACK`, one without things has
-no `THNG`, one without a texture that somebody made has no `TXTR`, and one in which nobody is known and nothing has a
-group, a name, an eye that is shut, or a lock has no `TREE`.
+no `THNG`, one without a texture that somebody made has no `TXTR`, one in which nobody is known and nothing has a
+group, a name, an eye that is shut, or a lock has no `TREE`, one without a text that has words has no `WORD`, and few
+have a `SIZE`.
 
 ## What a reader does
 
@@ -67,7 +70,7 @@ unpacks the part. Few drawings need more, such as several large pictures of one 
 long as it takes, so whatever is saved opens again.
 
 A drawing has at most 20,000 things, and if there is more than one, they take at most 25,165,824 bytes in memory. A thing takes
-160 bytes there, and 8 for each of its points, 40 for each part of its letters and the bytes of that, 64 for each mark, 8
+160 bytes there, and 8 for each of its points, 40 for each part of its letters and the bytes of that, 64 for its words and the bytes of those, 64 for each mark, 8
 for each point of an eraser, and 12 for each stretch that was poured. Gus Kit itself makes the lowest things a part of
 the paper before there is more, so it writes no such file, and it refuses one. Otherwise somebody who joins a session would have
 fewer things than the one who opened the file. Only a drawing with something hidden can have up to three times of both, for what lies over that
@@ -125,7 +128,35 @@ A mark begins with the box that the thing lay in at that time, and 1 byte:
 | 0, erased | 1 byte for how thick the eraser was, and points |
 | 1, poured into what is bare of it, or 2, poured over its line | An ink, a count, and as many stretches of pixels, by rows: for each a place, by how far it lies from the one before, and a count for its length |
 
-Letters are pixels, and not a text with a font, so a drawing looks the same where the font is another.
+Letters are pixels, so a drawing looks the same where the font is another. What they say is in `WORD`.
+
+## The words of the texts
+
+`WORD` has the number of things in the file as a count, without the groups, and how many of them have words, as another. Then come these, in the
+order of the things, each with a count for how many things without words lie between it and the one before, a count of bytes, and those bytes:
+
+| | |
+|---|---|
+| a count, and as many bytes | The text in UTF-8, at most 2,000 characters and 8,000 bytes. A new line is byte 10, and no other control character is allowed |
+| 1, and as many as it says | The name of the font, such as `Poppins` |
+| a count | The size of the letters in pixels, 1 to 256 |
+| a count | How long a line gets, in pixels, 1 to 16,000 |
+| a box | The box round the lines, where the text was set first. It is as wide as a line gets if somebody chose that, and otherwise as wide as the longest line |
+
+A text has words only while its letters are as they were set. One that was poured into, that somebody erased a part of, or that has another size than it was
+set in has none, and neither has one from before Gus Kit wrote them.
+
+The pixels of the letters stay what counts: a reader shows them, and goes by the words only when somebody changes the text. Words beyond these limits, words of
+something that is no text, and words with more after them than this are passed over, so a newer Gus Kit can say more here.
+
+## The proportions of letters
+
+A handle makes letters that cannot be set again larger or smaller and keeps their proportions. A reader finds these from the two boxes of the
+thing: the one round its parts, if the box where it lies now is that one in another size, as near as whole pixels come to it, and else
+the box where it lies now. Sometimes that is wrong: letters of 400 by 100 pixels that an older Gus Kit stretched to 300 by 100, and that somebody then
+made 6 by 2, could be either. `SIZE` has the width and the height as a place for each of those, in the same way as `WORD` has the
+words: how many things there are, how many of them it has, and for each a count for how many lie between, a count of bytes, and those bytes. One
+that does not fit the box where the letters lie, or that has more after it, is passed over.
 
 ## Textures that people made
 

@@ -96,6 +96,89 @@ fn a_drawing_comes_back_thing_by_thing_and_pixel_by_pixel() {
     assert_same(&opened, &drawn);
 }
 
+/// A text keeps its words in a file and for a guest, where it was moved to as well, unless somebody poured into it. They take
+/// little beside its letters. A file from before has none, and so has what another Gus Kit would make of this one: there it is
+/// the same drawing. Words that make no sense give a drawing without them, or none.
+#[test]
+fn a_file_has_the_words_of_its_texts_and_does_without() {
+    use libcollab::wire::{Change, DrawOp, Words};
+    let words = |text: &str, at: i32| Words { text: text.into(), font: "Ubuntu Mono".into(), size: 24, room: 400, area: Area::new(at, 5, 400, 90) };
+    let write = |text: &str, at: i32| {
+        let levels: Vec<u8> = (0..400 * 80).map(|i| if i / 7 % 5 == 0 { 15 } else { 0 }).collect();
+        DrawOp::Text { gesture: 1, part: 0, of: None, paint: SLIME.into(), words: Some(words(text, at).into()), area: Area::new(at, 10, 400, 80), coverage: libcollab::coverage::pack(&levels).into() }
+    };
+    let mut drawn = moving();
+    for op in [write("first", 100), write("poured over", 600), ops::stroke(5, RED, &[(5, 200), (9, 300)]), write("last\none", 1100)] { drawn.act_alone(&op); }
+    let ids: Vec<_> = [100, 600, 1100].map(|x| drawn.shows((x, 10), 0).unwrap()).into();
+    drawn.act_alone(&ops::fill((600, 10), RED));
+    drawn.act_alone(&ops::place(ids[0], Area::new(130, -40, 400, 80), (30, -50)));
+    let says = |drawing: &Drawing| [(130, -40), (600, 10), (1100, 10)].map(|at| drawing.thing(drawing.shows(at, 0).unwrap()).unwrap().words());
+    let expected = [Some(Words { area: Area::new(130, -45, 400, 90), ..words("first", 100) }), None, Some(words("last\none", 1100))];
+    assert_eq!(says(&drawn), expected);
+    let file = encode(&drawn);
+    let all = parts(&file);
+    let (at, word) = all.iter().enumerate().find(|(_, part)| part.0 == *b"WORD").unwrap();
+    println!("words of {} bytes in a file of {}", word.2.len(), file.len());
+    assert!(word.1 & MUST == 0 && word.2.len() < 90);
+    let opened = decode(&file);
+    assert_same(&opened, &drawn);
+    assert_eq!(says(&opened), expected);
+    assert_eq!(Drawing::from_bytes(&drawn.to_bytes()).map(|guest| says(&guest)), Some(expected));
+
+    let with = |body: Option<&[u8]>| file_of(all.iter().enumerate().filter_map(|(i, part)| if i == at { Some((&part.0, part.1, body?)) } else { Some((&part.0, part.1, &part.2[..])) }));
+    let before = decode(&with(None));
+    assert_eq!(says(&before), [None, None, None]);
+    assert!(before.part(before.used().unwrap()).same(&drawn.part(drawn.used().unwrap())) && !parts(&encode(&before)).iter().any(|part| part.0 == *b"WORD"));
+    let mut change = |to: &dyn Fn(&mut Vec<u8>)| { let mut body = word.2.clone(); to(&mut body); files::decode(&with(Some(&body))) };
+    // A newer one says more of a text than this one knows, and that text alone does without.
+    let extra = change(&|body| { body[3] += 1; let end = 4 + usize::from(word.2[3]); body.insert(end, 7); });
+    assert_eq!(says(&extra.unwrap_or_else(|why| panic!("{why}")).drawing), [None, None, Some(words("last\none", 1100))]);
+    for i in 0..word.2.len() { for flip in [1, 0x40, 0x80, 0xff] { if let Ok(opened) = change(&|body| body[i] ^= flip) { assert_eq!(opened.drawing.count(), drawn.count()); } } }
+    // And it can go on without them by being pulled, which leaves none that would be wrong.
+    drawn.act_alone(&DrawOp::Change { thing: ids[2], change: Change::Place { to: Area::new(1100, 10, 500, 100), shift: (0, 0) } });
+    assert_eq!(says(&drawn)[2], None);
+}
+
+/// Letters that an older Gus Kit stretched keep the proportions that they had then, also when they were saved so small that whole
+/// pixels say those that they were drawn with as well. An older file, and one that says it wrong, is the same drawing.
+#[test]
+fn a_file_has_the_proportions_of_letters_that_are_too_small_to_say_them() {
+    use libcollab::wire::{DrawOp, Words};
+    let levels = vec![15; 400 * 100];
+    let words = Words { text: "Gus".into(), font: "Ubuntu Mono".into(), size: 100, room: 400, area: Area::new(100, 10, 400, 100) };
+    let write = DrawOp::Text { gesture: 1, part: 0, of: None, paint: SLIME.into(), words: Some(words.into()), area: Area::new(100, 10, 400, 100), coverage: libcollab::coverage::pack(&levels).into() };
+    let mut drawn = drawing([ops::stroke(5, RED, &[(5, 200), (9, 300)]), write]);
+    let letters = |d: &Drawing| d.rows().map(|(id, thing)| (id, thing.clone())).find(|(_, thing)| thing.is_letters()).unwrap();
+    let place = |d: &mut Drawing, w: i32, h: i32| { let id = letters(d).0; d.act_alone(&ops::place(id, Area::new(100, 10, w, h), (0, 0))); };
+    let has = |file: &[u8]| parts(file).iter().position(|part| part.0 == *b"SIZE");
+    place(&mut drawn, 300, 100);
+    // As an older one wrote it: the two boxes say all.
+    let file = encode(&drawn);
+    assert!(has(&file).is_none());
+    let mut drawn = decode(&file);
+    place(&mut drawn, 6, 2);
+    let file = encode(&drawn);
+    for mut opened in [decode(&file), Drawing::from_bytes(&drawn.to_bytes()).unwrap()] {
+        assert_same(&opened, &drawn);
+        let (across, down) = letters(&opened).1.proportions();
+        assert_eq!(((across, down), scene::beside(300, across, down)), ((300, 100), 100));
+        // And they have them for good.
+        place(&mut opened, 300, 100);
+        assert_eq!(letters(&decode(&encode(&opened))).1.proportions(), (300, 100));
+    }
+    let (all, at) = (parts(&file), has(&file).unwrap());
+    assert!(all[at].1 & MUST == 0);
+    let with = |body: Option<&[u8]>| files::decode(&file_of(all.iter().enumerate().filter_map(|(i, part)| if i == at { Some((&part.0, part.1, body?)) } else { Some((&part.0, part.1, &part.2[..])) })));
+    let seen = |d: &Drawing| d.part(d.used().unwrap());
+    assert!(seen(&with(None).unwrap_or_else(|why| panic!("{why}")).drawing).same(&seen(&drawn)));
+    for i in 0..all[at].2.len() { for flip in [1, 0x40, 0x80, 0xff] {
+        let mut body = all[at].2.clone();
+        body[i] ^= flip;
+        // Whatever it says, they are proportions of the box that the letters have.
+        if let Ok(opened) = with(Some(&body)) { let (w, h) = letters(&opened.drawing).1.proportions(); assert!(w > 0 && h > 0 && (scene::beside(6, w, h) == 2 || scene::beside(2, h, w) == 6), "{w} by {h}"); }
+    } }
+}
+
 /// A file that was cut off or changed anywhere is refused, and what is whole in it is there to be offered.
 #[test]
 fn a_cut_or_changed_drawing_is_refused_and_what_is_whole_in_it_is_offered() {

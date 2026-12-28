@@ -98,12 +98,12 @@ impl Keeper {
         let (queue, job) = (&self.queue, &self.job);
         self.kept.retain(|drawing, kept| !kept.closed || queue.iter().map(|(copy, _)| copy).chain(job.iter().map(|(copy, _)| copy)).any(|copy| copy.drawing == *drawing));
     }
-    /// Keep `image`, the unsaved state of the drawing saved as `file`, on which its user looks there. An empty canvas, and a
-    /// state already kept, leave nothing.
+    /// Keep `image`, the unsaved state of the drawing saved as `file`, on which its user looks there. A state already kept leaves
+    /// nothing, and neither does an empty canvas without a file. With one, that all of it was removed is work, too.
     pub fn keep(&mut self, drawing: u32, image: &Drawing, look: Look, file: Option<&Path>, now: Instant) {
         if self.folder.is_none() { return; }
         let kept = self.kept.entry(drawing).or_default();
-        if kept.last.replace(image.state()) == Some(image.state()) || image.is_bare() { return; }
+        if kept.last.replace(image.state()) == Some(image.state()) || file.is_none() && image.is_bare() { return; }
         kept.at = Some(now);
         // A newer state takes the place of one still waiting.
         self.queue.retain(|(copy, _)| copy.drawing != drawing);

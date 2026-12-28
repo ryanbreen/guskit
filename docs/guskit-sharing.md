@@ -56,7 +56,8 @@ drawings.
 - When the owner saves a drawing under another name, the tab, the window's title,
   and the sidebar have that name on every side.
 - When a member's Gus Kit has another version of the session protocol, the line
-  says which side needs the newer one.
+  says which side needs the newer one, or, where the new one is on the
+  computer already, that Gus Kit has only to be reopened there.
 - **View → Sidebar** hides it and shows it again. `sidebar=off` in
   `~/.config/breenix/guskit` remembers that. In a window where it would leave
   the image too little room, it does not show.
@@ -185,7 +186,7 @@ the paper, and one that takes more is not laid down. The largest window's takes 
 Who joins begins where the host looks at that moment, at the host's zoom. From then on each person looks where they like
 ([The endless canvas](guskit-canvas.md)), and the size of one window means nothing to another.
 
-Both sides need the same version of the session protocol, which is 14
+Both sides need the same version of the session protocol, which is 15
 (`libs/libcollab/src/host.rs`). When one of them is older, the join is refused
 and the joining Gus Kit says which side needs the newer one.
 
@@ -216,7 +217,8 @@ resize, and remove what is on the drawing, whoever drew it, and the others see i
 ([Selecting, moving, and resizing](guskit-select.md#in-a-session)).
 Everybody sees the same textures, also those that one of you made ([Make your own slime](guskit-own-textures.md)), and lava and slime move on every side
 ([Textures in Gus Kit](guskit-textures.md)). A text goes to the others as
-painted letters, so they need none of its fonts ([Text in Gus Kit](guskit-text.md)).
+painted letters, so they need none of its fonts, and with its words, so whoever has the font can go on writing it
+([Text in Gus Kit](guskit-text.md#in-a-session)).
 
 Everybody also has the same [tree of layers](guskit-layers.md): the groups, their order, the names, the eyes, the locks, and who
 made and changed what. The host's order decides, as it does for strokes. When two people drag the same row, the

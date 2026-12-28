@@ -9,7 +9,7 @@
 //! and words can be taken with Select. A session sends these as it does any others, and one Undo takes all of them back.
 //! The ground alone is the paper's own color, everywhere, for it lies under every place where somebody means the paper, and
 //! all of a background is pressed onto the paper, and goes as one picture (`press`).
-use super::{canvas::{shape::{self, CIRCLE, POLYGON}, textures::{self, Paint}, Color, Point}, collab, letters::{self, Glyphs, Setting}, scene::Drawing, text::Faces};
+use super::{canvas::{shape::{self, CIRCLE, POLYGON}, textures::{self, Paint}, Color, Point}, collab, letters::{Cast, Glyphs, Setting}, scene::Drawing, text::Faces};
 use libcollab::wire::{self, Area, DrawOp, Look};
 
 /// The stage's width and height.
@@ -199,11 +199,11 @@ impl<'a> Easel<'a> {
         // The pixel font's em is eight pixels, and only a whole number of them is sharp.
         if font == PIXEL { size = (size / 8).max(1) * 8; }
         let chars: Vec<char> = words.chars().collect();
-        let setting = Setting::new(&chars, &fonts, size, i32::MAX / 128);
+        let cast = Cast::new(&chars, &fonts, size, Glyphs::new());
+        let setting = Setting::new(&cast, i32::MAX / 128);
         let (x, y) = self.spot((x as f32, y as f32));
         let at = (x - setting.width / 2, y - setting.height / 2);
-        let drawn = setting.draw(&fonts, size, at, &mut Glyphs::new());
-        if let Some((area, levels)) = drawn { self.ops.extend(letters::ops(area, &levels, paint)); }
+        if let Some(ink) = setting.draw(&cast, at, usize::MAX) { self.ops.extend(ink.ops(paint)); }
         self
     }
 
@@ -279,8 +279,10 @@ mod tests {
         let spot = |(x, y): Spot| (area.x + x * area.w / 1000, area.y + y * area.h / 600);
         // Where to press, what gets the paint, and what does not.
         // The last one is on paper in a shade of that sky.
-        let all: [(&str, Spot, &[Spot], &[Spot]); 4] = [
-            ("Saturn Night", (560, 480), &[(300, 500), (700, 520), (500, 300), (900, 480)], &[(500, 590), (790, 180)]),
+        let all: [(&str, Spot, &[Spot], &[Spot]); 5] = [
+            // All of the sky on the stage, up to its corners and with the dark lane in the faint band, and none of the hills.
+            ("Saturn Night", (560, 480), &[(300, 500), (700, 520), (500, 300), (900, 480), (4, 4), (996, 4), (331, 231)], &[(500, 590), (790, 180), (500, 566)]),
+            ("Saturn Night", (300, 60), &[(560, 480), (4, 4), (996, 4), (331, 231)], &[(500, 590), (790, 180), (500, 566)]),
             ("Mars", (480, 60), &[(330, 200), (600, 90), (900, 40), (60, 60), (440, 230)], &[(196, 118), (768, 92), (600, 330), (500, 560), (100, 500)]),
             ("Mars", (500, 520), &[(420, 560), (380, 470)], &[(480, 60), (600, 330)]),
             ("Mars", (480, 60), &[(330, 200), (600, 90), (900, 40), (60, 60), (440, 230)], &[(196, 118), (768, 92), (600, 330), (500, 560), (100, 500)]),
@@ -290,7 +292,7 @@ mod tests {
             for op in TEMPLATES.iter().find(|t| t.name == name).unwrap().ops(area, &faces) { drawing.act_alone(&op); }
             let (x, y) = spot((440, 230));
             let shade = drawing.part(Area::new(x, y, 1, 1)).color(0, 0);
-            if n == 3 { drawing.act_alone(&DrawOp::Fill { gesture: 0, at: (-90_000, 7), paint: Paint::plain(shade).into() }); }
+            if n == 4 { drawing.act_alone(&DrawOp::Fill { gesture: 0, at: (-90_000, 7), paint: Paint::plain(shade).into() }); }
             let before = drawing.part(area);
             let color = |canvas: &Canvas, at: Spot| { let (x, y) = spot(at); canvas.color((x - area.x) as usize, (y - area.y) as usize) };
             drawing.act_alone(&DrawOp::Fill { gesture: 0, at: spot(press), paint: pink.into() });

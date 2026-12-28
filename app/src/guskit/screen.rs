@@ -138,6 +138,9 @@ pub struct Screen {
     /// Whether some of what the view shows is not made yet, and whether something in hand has gone on since.
     behind: bool,
     waits: bool,
+    /// How long this frame has already worked on what is in hand, as on a text that gets other lines: the pieces have that
+    /// much less time.
+    pub spent: Duration,
 }
 impl Screen {
     /// Another drawing comes: nothing of the one before it is left, but for the room that it had on the graphics card.
@@ -184,7 +187,8 @@ impl Screen {
         let mut due: Vec<Point> = sheet.slots.iter().flatten().map(|slot| slot.at).filter(|at| !self.tiles.is_ready(*at) && (moves || is_seen(*at))).collect();
         let far = |(i, j): Point| { let (x, y) = (2 * i - first.0 - last.0, 2 * j - first.1 - last.1); (!is_seen((i, j)), x * x + y * y) };
         due.sort_by_key(|at| far(*at));
-        let budget = if moves { MOVING } else if self.given.is_empty() { STILL } else { HANDS };
+        let spent = std::mem::take(&mut self.spent);
+        let budget = if moves { MOVING } else if self.given.is_empty() { STILL } else { HANDS.saturating_sub(spent).max(LEAST) };
         let (mut made, mut pictured, mut taken): (Vec<(Point, Patch)>, Vec<(Point, Patch)>, Vec<(Area, Point)>) = Default::default();
         // First all that is seen of the picture, however many frames that takes: until then the one before it stays.
         let mut whole = true;

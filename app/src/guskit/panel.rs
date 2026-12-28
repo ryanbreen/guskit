@@ -1,6 +1,6 @@
 //! Gus Kit's palette of tools: the toolkit's icon buttons for the tools and the line's sizes, its slider
 //! for every size between them, the choice between color and texture with the well of each, for a shape its styles, and while
-//! the Text tool is chosen a well for its letters in the sizes' place, the popover each of them opens,
+//! the Text tool is chosen, or a text is selected, a well for its letters in the sizes' place, the popover each of them opens,
 //! and the tooltip that names what the pointer rests on. While the pointer is on a size, a card beside
 //! the palette shows how wide the line is.
 //!
@@ -170,6 +170,7 @@ impl Panel {
     pub fn set_letters(&mut self, letters: Option<(usize, usize)>) {
         // What goes has the pointer no more.
         if letters.is_some() != self.letters.is_some() { self.leave(); }
+        if letters.is_none() && self.shows(Well::Letters) { self.close(); }
         self.letters = letters;
     }
 

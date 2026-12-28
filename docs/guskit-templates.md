@@ -75,13 +75,14 @@ The eraser takes off what was drawn or filled on a background, and shows the pic
 a second time (`guskit/back.rs`), which takes memory and room in the file only where somebody drew over it.
 
 Fill beside the picture colors all of the paper and leaves the picture. Where the picture goes over into the old paper, what looks like
-that goes with it, from the edge on. The same color farther in is the picture's own: the middle of the sun on Mars stays white on every
+that goes with it, from the edge on: what differs from it by no more than 4 of 255 in red, green, or blue. The same color farther in is the picture's own: the middle of the sun on Mars stays white on every
 paper.
 
 On the picture Fill colors all that belongs together: it goes
 on from pixel to pixel as long as no part of their colors, red, green, or blue, differs by more than 8 of 255, and it takes
-stars of up to 24 pixels along. So one press colors the whole sky of Mars and leaves its sun, its moons, and the land, and one press on
-the light over the horizon of Saturn Night colors that and the faint band, and leaves Saturn, the brightest stars, and the hills. On
+stars of up to 24 pixels along. So one press colors the whole sky of Mars and leaves its sun, its moons, and the land. The light of
+Saturn Night reaches beyond the stage on every side but the lowest, so one press anywhere in the sky colors all of it with the faint band,
+and leaves Saturn, the brightest stars, and the hills. On a stage of 2,056 by 1,230 pixels that takes about 0.05 s, and on Mars 0.03 s. On
 the ground of Mars it leaves the ripples, the stones, and the craters. It ends where the picture goes over into the paper's color, and the same
 color farther in is no edge. What is
 poured inside a loop of the pen or a letter on the picture goes along when you move that, as on bare paper.

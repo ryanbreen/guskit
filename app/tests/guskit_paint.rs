@@ -63,7 +63,6 @@ mod paint;
 thread_local! {
     static PRIMITIVES: Cell<usize> = const { Cell::new(0) };
     static BLITS: Cell<usize> = const { Cell::new(0) };
-    static PIXELS: Cell<usize> = const { Cell::new(0) };
 }
 
 /// What a transparent pixel holds here, a color that nothing in these tests has.
@@ -131,16 +130,11 @@ impl Surface {
             }
         }
     }
-
-    fn put_pixel(&mut self, x: usize, y: usize, color: Color) {
-        PRIMITIVES.with(|n| n.set(n.get() + 1));
-        PIXELS.with(|n| n.set(n.get() + 1));
-        self.store(x as i32, y as i32, color);
-    }
 }
 
 mod libgfx {
     pub use ::libgfx::surface;
+    pub(crate) use crate::shapes;
     pub mod smooth {
         use crate::{Color, Surface};
 
@@ -161,9 +155,16 @@ mod libgfx {
     pub mod blit {
         use crate::{Surface, BLITS, PRIMITIVES};
 
+        /// What a picture shows at a place.
+        pub trait Source { fn shows(&self, x: i32, y: i32) -> Option<crate::Color>; }
+        impl Source for Surface { fn shows(&self, x: i32, y: i32) -> Option<crate::Color> { Some(self.pixels[y as usize * self.width + x as usize]).filter(|color| *color != crate::CLEAR) } }
+        impl Source for Texture { fn shows(&self, x: i32, y: i32) -> Option<crate::Color> { self.1[y as usize * self.0 + x as usize] } }
+
         /// A picture as it is on the graphics card, with what covers half of a pixel or more.
         pub struct Texture(usize, Vec<Option<crate::Color>>);
         impl Texture {
+            /// Nobody writes here, so no letter leaves a dent.
+            pub fn from_fixture<T>(_: T, _: usize, _: usize, _: libgfx::surface::Format) -> Result<Self, String> { unreachable!() }
             pub fn from_decoded(image: libimg::Decoded) -> Result<Self, String> {
                 let gus = image;
                 Ok(Self(gus.width() as usize, gus.pixels().chunks_exact(4).map(|p| (p[3] > 127).then(|| crate::Color::rgb(p[2], p[1], p[0]))).collect()))
@@ -204,23 +205,22 @@ mod libgfx {
             }
         }
 
-        pub fn blit_over_parts(dst: &mut Surface, src: &Surface, parts: &[(crate::Clip, (i32, i32))]) {
+        pub fn blit_over_parts(dst: &mut Surface, src: &impl Source, parts: &[(crate::Clip, (i32, i32))]) {
             PRIMITIVES.with(|n| n.set(n.get() + 1));
             for &(r, (sx, sy)) in parts {
                 for (x, y) in (0..r.h).flat_map(|y| (0..r.w).map(move |x| (x, y))) {
-                    let color = src.pixels[(sy + y) as usize * src.width + (sx + x) as usize];
-                    if color != crate::CLEAR { dst.store(r.x + x, r.y + y, color); }
+                    if let Some(color) = src.shows(sx + x, sy + y) { dst.store(r.x + x, r.y + y, color); }
                 }
             }
         }
 
-        pub fn blit_parts(dst: &mut Surface, src: &Surface, parts: &[(crate::Clip, (i32, i32))], n: i32) {
+        pub fn blit_parts(dst: &mut Surface, src: &impl Source, parts: &[(crate::Clip, (i32, i32))], n: i32) {
             PRIMITIVES.with(|n| n.set(n.get() + 1));
             for &(r, (sx, sy)) in parts {
                 for y in r.y..r.y + r.h {
                     for x in r.x..r.x + r.w {
                         let (px, py) = (sx + (x - r.x) / n, sy + (y - r.y) / n);
-                        dst.store(x, y, src.pixels[py as usize * src.width + px as usize]);
+                        dst.store(x, y, src.shows(px, py).unwrap_or(crate::CLEAR));
                     }
                 }
             }
@@ -262,6 +262,7 @@ fn union(a: Clip, b: Clip) -> Clip {
     Clip::new(x, y, (a.x + a.w).max(b.x + b.w) - x, (a.y + a.h).max(b.y + b.h) - y)
 }
 
+use text::Text;
 struct CachedFont;
 impl CachedFont {
     fn metrics(&self, size: f32) -> Metrics { Metrics { ascender: size } }
@@ -273,15 +274,19 @@ mod ttf_font {
     pub fn text_width(_: &mut CachedFont, _: &str, _: f32) -> i32 { 0 }
 }
 /// No text is being written here, and there are no fonts to write one in.
-#[derive(Clone, Copy)]
-struct Text;
-impl Text {
-    fn bounds(&self, _: i32) -> Clip { unreachable!() }
-    fn frame(&self, _: i32) -> Clip { unreachable!() }
-    fn caret(&self) -> Option<Clip> { unreachable!() }
-    fn selected(&self) -> Vec<Clip> { unreachable!() }
-}
 mod text {
+    use super::Clip;
+    #[derive(Clone, Copy)]
+    pub struct Text;
+    pub struct Set { pub name: (usize, u16), pub place: Clip, pub levels: &'static [u8], pub ink: [i32; 4] }
+    impl Text {
+        pub fn bounds(&self, _: i32) -> Clip { unreachable!() }
+        pub fn frame(&self, _: i32) -> Clip { unreachable!() }
+        pub fn caret(&self) -> Option<Clip> { unreachable!() }
+        pub fn selected(&self) -> Vec<Clip> { unreachable!() }
+        pub fn letter(&self, _: usize) -> Option<Set> { unreachable!() }
+        pub fn letter_size(&self) -> i32 { unreachable!() }
+    }
     pub const PAD: i32 = 6;
     pub struct Face { pub name: &'static str, pub drawn: std::cell::RefCell<super::CachedFont> }
     #[derive(Default)]
@@ -566,7 +571,7 @@ fn a_thing_in_hand_and_its_marks_redraw_what_they_cover() {
                     let thing = app.image.thing(star).unwrap();
                     let grip = [select::Grip::Move, select::Grip::Pull(1, 1), select::Grip::Pull(-1, 0), select::Grip::Point(2)][step / 3];
                     let by = (step as i32 * 37 - 60, step as i32 * 11 - 20);
-                    vec![(star, thing.changed(&select::moved(thing, grip, by, step % 2 == 0)).unwrap())]
+                    vec![(star, thing.changed(&select::moved(thing, grip, by, step % 2 == 0, 1)).unwrap())]
                 }
             };
             // The last step moves it for good.
@@ -605,7 +610,7 @@ fn a_text_in_hand_shows_as_at_first_sight() {
             let before = app.marks_bounds();
             let thing = app.image.thing(text).unwrap();
             let grip = if (6..10).contains(&step) { select::Grip::Pull(1, 1) } else { select::Grip::Move };
-            let change = select::moved(thing, grip, (step * 29 - 90, step * 13 - 40), false);
+            let change = select::moved(thing, grip, (step * 29 - 90, step * 13 - 40), false, 1);
             app.hands = vec![(text, thing.changed(&change).unwrap())];
             // In the middle of a drag the graphics card runs out of room.
             if among && step == 3 { app.screen = app.screen.again(); }
@@ -773,7 +778,9 @@ fn picker_pixels_and_reuse_cover_every_bar_and_square_pixel() {
 
     for hue in [0, 120, 241] {
         app.hue = hue;
+        PRIMITIVES.with(|n| n.set(0));
         render(&mut surface, &mut app);
+        let new = PRIMITIVES.with(Cell::get);
         surface.wait().unwrap();
         let Layout { hue: bar, sv, .. } = app.layout;
         // A knob covers its square of each.
@@ -800,14 +807,12 @@ fn picker_pixels_and_reuse_cover_every_bar_and_square_pixel() {
             }
         }
         let saved = surface.pixels.clone();
-        PIXELS.with(|n| n.set(0));
+        PRIMITIVES.with(|n| n.set(0));
         render(&mut surface, &mut app);
         assert_eq!(surface.pixels, saved, "cached redraw changed the picture");
-        assert_eq!(
-            PIXELS.with(Cell::get),
-            0,
-            "unchanged picker was rasterized before the input commit"
-        );
+        // The bar alone takes one for each hue, and the square many more.
+        let again = PRIMITIVES.with(Cell::get);
+        assert!(again < 360 && new > again + 360, "unchanged picker was rasterized before the input commit: {new}, then {again}");
     }
 }
 
@@ -975,7 +980,7 @@ fn a_tool_redraws_what_it_covers_and_leaves_nothing_behind() {
                     damage = damage.into_iter().chain(app.hold.own.step(now, doing, &mut app.hold.rack, view)).reduce(union);
                     if damage.is_some() { app.damage = damage; render(&mut kept, &mut app); }
                     assert!(kept.pixels == from_scratch(&mut app).pixels, "tool {hold}, step {i}, {ms} ms: a frame that redraws {damage:?} misses a change");
-                    app.hold.order(now, app.cursors.things(), false, Vec::new());
+                    app.hold.order(now, app.cursors.things(), Vec::new());
                     if !app.hold.rack.working() && damage.is_none() { break; }
                     while app.hold.rack.working() { app.hold.rack.take(&[]); std::thread::sleep(Duration::from_millis(1)); }
                     now += Duration::from_millis(17);
@@ -1024,7 +1029,7 @@ fn a_bucket_that_faded_out_tips_and_what_is_over_does_not_come_again() {
     let tips = |app: &mut App, host: &mut collab::Core, now: &mut Instant| {
         for _ in 0..2 {
             app.cursors.step(*now, &mut host.model, &app.view, &mut app.hold.rack, |_| 9);
-            app.hold.order(*now, app.cursors.things(), false, Vec::new());
+            app.hold.order(*now, app.cursors.things(), Vec::new());
             while app.hold.rack.working() { app.hold.rack.take(&[]); std::thread::sleep(Duration::from_millis(1)); }
             *now += Duration::from_millis(50);
         }
@@ -1067,10 +1072,12 @@ fn no_tool_hides_the_pointer_where_nothing_of_it_is_seen() {
             loop {
                 now += Duration::from_millis(17);
                 hold.own.step(now, Some(doing), &mut hold.rack, view);
-                hold.order(now, std::iter::empty(), false, Vec::new());
+                hold.order(now, std::iter::empty(), Vec::new());
                 if !hold.rack.working() { break; }
                 while hold.rack.working() && !hold.rack.take(&[]) { std::thread::sleep(Duration::from_millis(1)); }
             }
+            // A hand that has nowhere to be slips back into its hole first, over the plain pointer.
+            for _ in 0..60 { if hold.own.shows() { break; } now += Duration::from_millis(17); hold.own.step(now, Some(doing), &mut hold.rack, view); }
             let mut fb = Surface::new(view.w as usize, view.h as usize, libgfx::surface::Format::BGRX).unwrap();
             fb.pixels.fill(CLEAR);
             hold.own.draw(&mut fb, &hold.rack);
@@ -1098,7 +1105,7 @@ fn colors_that_nobody_holds_any_more_are_not_made() {
     for i in 0..2000u32 {
         now += Duration::from_millis(17);
         theirs.step(now, doing(if i % 2 == 0 { Tool::Brush } else { Tool::Bucket }, [i as u8, (i >> 8) as u8, 9], true), &mut hold.rack, view);
-        hold.order(now, [(&theirs, &typing)].into_iter(), false, Vec::new());
+        hold.order(now, [(&theirs, &typing)].into_iter(), Vec::new());
         most = most.max(hold.rack.waiting());
     }
     // One picture and the eight that may follow it, and those that were made or begun meanwhile.
@@ -1110,7 +1117,7 @@ fn colors_that_nobody_holds_any_more_are_not_made() {
         hold.own.step(now, doing(Tool::Pencil, [1, 2, 3], false), &mut hold.rack, view);
         if hold.own.shows() { break; }
         theirs.step(now, doing(Tool::Brush, [i as u8, (i >> 8) as u8, 200], true), &mut hold.rack, view);
-        hold.order(now, [(&theirs, &typing)].into_iter(), false, Vec::new());
+        hold.order(now, [(&theirs, &typing)].into_iter(), Vec::new());
         std::thread::sleep(Duration::from_millis(5));
         hold.rack.take(&[]);
     }
@@ -1119,7 +1126,7 @@ fn colors_that_nobody_holds_any_more_are_not_made() {
     theirs.step(now, None, &mut hold.rack, view);
     hold.own.step(now, None, &mut hold.rack, view);
     hold.rack.take(&[]);
-    hold.order(now, [(&theirs, &typing)].into_iter(), false, Vec::new());
+    hold.order(now, [(&theirs, &typing)].into_iter(), Vec::new());
     assert!(hold.rack.waiting() <= 1);
 }
 

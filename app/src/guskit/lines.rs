@@ -230,7 +230,7 @@ impl App {
         for link in lines.links.values_mut() {
             let looks = self.looks_for(link.member);
             if link.told.as_ref().is_some_and(|(was, had, at)| *was == looks && *had == drawings && now.duration_since(*at) < EVERY) { continue; }
-            link.line.say(&Message::Answer { version: VERSION, key: lines.key, looks: looks.clone(), drawings: drawings.clone() });
+            link.line.say(&Message::Answer { version: VERSION, ready: false, key: lines.key, looks: looks.clone(), drawings: drawings.clone() });
             link.told = Some((looks, drawings.clone(), now));
         }
     }

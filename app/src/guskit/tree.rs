@@ -109,7 +109,7 @@ type Entry = (Id, Area, Arc<Thing>);
 impl Thing {
     fn group() -> Self {
         let none = OnceLock::new;
-        Self { form: Form::Group, width: 1, line: None, whole: false, inside: None, edge: None, from: Area::default(), to: Area::default(), shift: (0, 0), marks: Vec::new(), note: Note::default(), made: none(), extent: OnceLock::new(), small: OnceLock::new(), digest: OnceLock::new() }
+        Self { form: Form::Group, width: 1, line: None, whole: false, inside: None, edge: None, from: Area::default(), to: Area::default(), shift: (0, 0), shape: (0, 0), marks: Vec::new(), words: None, note: Note::default(), made: none(), extent: OnceLock::new(), small: OnceLock::new(), digest: OnceLock::new() }
     }
     pub fn is_group(&self) -> bool { matches!(self.form, Form::Group) }
     pub fn note(&self) -> &Note { &self.note }

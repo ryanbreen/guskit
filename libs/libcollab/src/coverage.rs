@@ -8,10 +8,24 @@ pub const FULL: u8 = 15;
 /// The most bytes of coverage that an operation carries.
 pub const MAX_BYTES: usize = 32 << 10;
 
+/// How many bytes from the first on are the same as that. Most of a text is empty, so it looks at eight at a time.
+fn same(levels: &[u8]) -> usize {
+    let Some(&value) = levels.first() else { return 0 };
+    let all = u64::from_le_bytes([value; 8]);
+    let mut n = 0;
+    while let Some(eight) = levels.get(n..n + 8).and_then(|b| <[u8; 8]>::try_from(b).ok()) {
+        let other = u64::from_le_bytes(eight) ^ all;
+        if other != 0 { return n + (other.trailing_zeros() / 8) as usize; }
+        n += 8;
+    }
+    n + levels[n..].iter().take_while(|v| **v == value).count()
+}
 /// Pack values from 0 to `FULL`.
 pub fn pack(levels: &[u8]) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    for run in levels.chunk_by(|a, b| a == b) {
+    let (mut bytes, mut rest) = (Vec::new(), levels);
+    while !rest.is_empty() {
+        let (run, after) = rest.split_at(same(rest));
+        rest = after;
         for part in run.chunks(16 + 255) {
             let value = part[0].min(FULL) << 4;
             match part.len() {

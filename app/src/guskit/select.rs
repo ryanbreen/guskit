@@ -5,14 +5,18 @@
 //! own points. A handle, the box's line, and the outline of a shape pull at the box: the side or the corner that is
 //! nearest goes with the hand, and the opposite one stays. Any other part of it moves it.
 //!
+//! No handle changes the shape of a letter. A text with its words has handles at its left and its right side and at its
+//! corners, and they say how wide its box is: its letters go into lines of that length, and the box is as high as those. Any
+//! other letters keep their proportions while they grow.
+//!
 //! What a hand does is one `Change`, which says how the thing is afterwards, reckoned from how it was at the press. So
 //! pulling back and forth loses nothing, and all of a drag is one step of undo. It is no part of the drawing until the
 //! hand lets go (`App::commit`); until then the screen shows it (`Screen::follow`).
 //!
 //! The box, the handles, and the marks are in the window's device pixels, so they are as large at every zoom, and a press
 //! is held against them where the window shows them. What becomes of the thing is in the drawing's pixels.
-use super::{canvas::{shape::Style, textures::{edge, Paint}, Point}, collab, scene::{Drawing, Thing}, view::View, Clip};
-use libcollab::wire::{Area, Change, DrawOp, Id, Look, Row, MAX_ROWS};
+use super::{canvas::{shape::Style, textures::{edge, Paint}, Point}, collab, scene::{beside, Drawing, Thing}, view::View, Clip};
+use libcollab::wire::{Area, Change, DrawOp, Id, Look, Row, MAX_ROOM, MAX_ROWS};
 
 /// How far a handle reaches from its middle, and how far from it a press still takes it, in logical units like all of
 /// these: a child's hand is not exact.
@@ -56,21 +60,26 @@ impl Grip {
 
 /// The box round a thing where the window shows it.
 pub fn frame(thing: &Thing, view: &View) -> Area {
-    let b = thing.bounds();
+    let b = thing.frame();
     let part = view.part(Clip::new(b.x, b.y, b.w, b.h));
     let room = view.scale * if thing.points().is_some() { ROOM.1 } else { ROOM.0 };
     let grow = |size: i32| (LEAST * view.scale - size - 2 * room).max(0);
     let (across, down) = (grow(part.w), grow(part.h));
     Area::new(part.x - room - across / 2, part.y - room - down / 2, part.w + 2 * room + across, part.h + 2 * room + down)
 }
+/// Whether the letters of a thing go into other lines when somebody pulls at it.
+fn flows(thing: &Thing) -> bool { thing.kept_words().is_some() }
+/// Whether a hand can pull at the sides of a thing's box, and at its top and its foot. The lines of a text say how high it
+/// is, and one that cannot be set here (`Select::sets`) is only moved.
+fn pulls(thing: &Thing, sets: bool) -> (bool, bool) { if flows(thing) { (sets, false) } else { thing.stretches() } }
 /// The middles of the handles of a thing's box, each with what it pulls. A side too short for one between those of its
 /// corners has none.
-pub fn handles(thing: &Thing, frame: Area, scale: i32) -> Vec<(Point, Grip)> {
-    let (wide, high) = thing.stretches();
+pub fn handles(thing: &Thing, frame: Area, scale: i32, sets: bool) -> Vec<(Point, Grip)> {
+    let (wide, high) = pulls(thing, sets);
     let mut all = Vec::new();
     for (gx, gy) in [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)] {
-        // A line that is level has nothing to pull up or down.
-        if gx != 0 && !wide || gy != 0 && !high { continue; }
+        // A line that is level has nothing to pull up or down. The corners of a text make it wider, too.
+        if gx != 0 && !wide || gy != 0 && !high && (gx == 0 || !flows(thing)) { continue; }
         if gx == 0 && frame.w < 6 * HANDLE * scale || gy == 0 && frame.h < 6 * HANDLE * scale { continue; }
         all.push(((frame.x + (frame.w - 1) * (gx + 1) / 2, frame.y + (frame.h - 1) * (gy + 1) / 2), Grip::Pull(gx, gy)));
     }
@@ -104,11 +113,11 @@ fn outline(thing: &Thing, view: &View, at: Point) -> Option<Grip> { (thing.is_cl
 fn covers(thing: &Thing, view: &View, at: Point) -> bool { thing.covers(Area::new(at.0, at.1, 1 << view.level(), 1 << view.level())) }
 /// What a press at a place of the window takes hold of on a chosen thing, without regard to what lies over it: a mark or a
 /// handle, its outline, or the line of its box.
-pub fn grip(thing: &Thing, view: &View, at: Point) -> Option<Grip> {
+pub fn grip(thing: &Thing, view: &View, at: Point, sets: bool) -> Option<Grip> {
     let (frame, scale, place) = (frame(thing, view), view.scale, view.place(at.0, at.1));
     let away = |p: Point| { let (x, y) = (i64::from(p.0 - at.0), i64::from(p.1 - at.1)); x * x + y * y };
     let points = thing.points().unwrap_or_default().into_iter().enumerate().map(|(i, p)| (view.spot(p), Grip::Point(i)));
-    let near = points.chain(handles(thing, frame, scale)).map(|(p, grip)| (away(p), grip)).min_by_key(|(away, _)| *away);
+    let near = points.chain(handles(thing, frame, scale, sets)).map(|(p, grip)| (away(p), grip)).min_by_key(|(away, _)| *away);
     // On the thing itself only the mark is taken where the thing is small, for the rest of it to move it.
     let small = view.long(thing.place().w.min(thing.place().h));
     let takes = if covers(thing, view, place) { (TAKES * scale).min((small / 5).max(POINT * scale)) } else { TAKES * scale };
@@ -116,7 +125,7 @@ pub fn grip(thing: &Thing, view: &View, at: Point) -> Option<Grip> {
     outline(thing, view, place).or_else(|| {
         let on = |v: i32, side: i32| (v - side).abs() <= NEAR * scale;
         let (left, right, top, foot) = (on(at.0, frame.x), on(at.0, frame.x + frame.w - 1), on(at.1, frame.y), on(at.1, frame.y + frame.h - 1));
-        let (wide, high) = thing.stretches();
+        let (wide, high) = pulls(thing, sets);
         let beside = frame.wider(NEAR * scale).has(at);
         if beside && wide && (left || right) { Some(Grip::Pull(if left { -1 } else { 1 }, 0)) }
         else if beside && high && (top || foot) { Some(Grip::Pull(0, if top { -1 } else { 1 })) } else { None }
@@ -124,24 +133,31 @@ pub fn grip(thing: &Thing, view: &View, at: Point) -> Option<Grip> {
 }
 
 /// What becomes of a thing that was as `start` when the hand took it by `grip` and moved by `by` since: with `even`,
-/// it keeps its proportions.
-pub fn moved(start: &Thing, grip: Grip, by: Point, even: bool) -> Change {
+/// it keeps its proportions, as letters always do. A text whose lines can be others gets a box as wide as that, and no less
+/// than `least`.
+pub fn moved(start: &Thing, grip: Grip, by: Point, even: bool, least: i32) -> Change {
     let (place, shift) = (start.place(), start.shift());
+    if let (Grip::Pull(gx, _), Some(words)) = (grip, start.words()) {
+        let (at, wide) = ((words.area.x, words.area.y), words.area.w);
+        let width = (wide + gx * by.0).clamp(least, MAX_ROOM.max(least));
+        return Change::Box { at: (if gx < 0 { at.0 + wide - width } else { at.0 }, at.1), width };
+    }
+    let even = even || start.is_letters();
     match grip {
         Grip::Point(n) => {
             let mut points = start.points().unwrap_or_default();
             if let Some(p) = points.get_mut(n) { *p = (p.0 + by.0, p.1 + by.1); }
             Change::Points(points.into())
         }
-        Grip::Move => Change::Place { to: place.moved(by), shift: (shift.0 + by.0, shift.1 + by.1) },
+        Grip::Move => Change::Move { to: (place.x + by.0, place.y + by.1), shift: (shift.0 + by.0, shift.1 + by.1) },
         Grip::Pull(gx, gy) => {
             let (wide, high) = start.stretches();
             let size = |size: i32, g: i32, by: i32| (size + g * by).clamp(size.min(SMALLEST), LARGEST.max(size));
             let (mut w, mut h) = (size(place.w, gx, by.0), size(place.h, gy, by.1));
-            if even && wide && high {
-                let of = |a: i32, b: i32, c: i32| ((i64::from(a) * i64::from(b) + i64::from(c) / 2) / i64::from(c).max(1)).clamp(1, LARGEST.max(a).into()) as i32;
+            if even && wide && high && (w, h) != (place.w, place.h) {
+                let (across, down) = start.proportions();
                 // The larger of the two goes with the hand, and the other one after it.
-                if gy == 0 || gx != 0 && i64::from(w) * i64::from(place.h) >= i64::from(h) * i64::from(place.w) { h = of(place.h, w, place.w); } else { w = of(place.w, h, place.h); }
+                if gy == 0 || gx != 0 && i64::from(w) * i64::from(place.h) >= i64::from(h) * i64::from(place.w) { h = beside(w, across, down).min(LARGEST.max(place.h)); } else { w = beside(h, down, across).min(LARGEST.max(place.w)); }
             }
             // The opposite side stays; one that only follows grows to both sides.
             let at = |at: i32, old: i32, new: i32, g: i32| match g { 1 => at, 0 => at - (new - old) / 2, _ => at + old - new };
@@ -151,7 +167,8 @@ pub fn moved(start: &Thing, grip: Grip, by: Point, even: bool) -> Change {
 }
 
 /// Whether a hand can make that of a thing: a session takes it, and some of it still shows, for the hand to take again.
-fn is_good(start: &Thing, change: &Change) -> bool { change.valid() && start.changed(change).is_some_and(|new| new.shows() || !start.shows()) }
+/// `new` is the thing then.
+fn is_good(start: &Thing, change: &Change, new: Option<Thing>) -> bool { change.valid() && new.is_some_and(|new| new.shows() || !start.shows()) }
 
 /// The style of a thing as the palette shows it.
 pub fn style(thing: &Thing) -> Style { if thing.look().line.is_none() { Style::Filled } else if thing.is_full() { Style::Both } else { Style::Outline } }
@@ -180,13 +197,20 @@ pub struct Select {
     pub pack: Option<Pack>,
     /// The arrow key that moved it last: its release ends that step, and no other key's does.
     pub arrow: u32,
-    /// The color and the texture that this user painted with before a chosen thing showed its own in the palette.
+    /// The color and the texture that this user painted with before a chosen thing showed its own in the palette, and the font
+    /// and the size of the letters.
     pub own: Option<(u16, u8, u8, Option<[u8; 3]>, u8, [u8; 3])>,
+    pub letters: Option<(usize, usize)>,
+    /// Whether the letters of the chosen thing can be set again: it has its words, and their font is here.
+    pub sets: bool,
+    /// The last press on a thing: when, where in the window, and on which one. A second one soon after it writes on a text.
+    pub pressed: Option<(u64, Point, Id)>,
     /// The part of the window that the box and the marks took on the last frame.
     pub marked: Option<Clip>,
 }
-/// The hand, since a press. `over` is another thing that shows where it took hold of this one.
-struct Drag { grip: Grip, from: Point, start: Thing, moves: bool, over: Option<Id> }
+/// The hand, since a press. `over` is another thing that shows where it took hold of this one, and `least` is how narrow the
+/// box of a text can be.
+struct Drag { grip: Grip, from: Point, start: Thing, moves: bool, over: Option<Id>, least: i32 }
 /// A change that is not on the drawing yet.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Hold {
@@ -244,19 +268,19 @@ impl Select {
     /// last what is round there. `chosen` is the chosen thing as the window shows it.
     pub fn take(&self, drawing: &Drawing, chosen: Option<&Thing>, view: &View, at: Point) -> Option<(Id, Grip)> {
         let (mine, place) = (self.id.zip(chosen), view.place(at.0, at.1));
-        if let Some((id, thing)) = mine { if let Some(grip) = grip(thing, view, at) { return Some((id, grip)); } }
+        if let Some((id, thing)) = mine { if let Some(grip) = grip(thing, view, at, self.sets) { return Some((id, grip)); } }
         let shows = drawing.shows(place, view.units(NEAR));
         if let Some((id, _)) = mine.filter(|(id, thing)| shows == Some(*id) || covers(thing, view, place) || shows.is_none() && frame(thing, view).has(at)) { return Some((id, Grip::Move)); }
         let id = shows.or_else(|| drawing.around(place))?;
         Some((id, drawing.thing(id).and_then(|thing| outline(thing, view, place)).unwrap_or(Grip::Move)))
     }
     /// The hand takes hold of a thing at a place of the drawing. `shows` is the one that shows there.
-    pub fn press(&mut self, id: Id, grip: Grip, from: Point, start: Thing, shows: Option<Id>) {
+    pub fn press(&mut self, id: Id, grip: Grip, from: Point, start: Thing, shows: Option<Id>, least: i32) {
         self.id = Some(id);
-        self.drag = Some(Drag { grip, from, start, moves: false, over: shows.filter(|&over| over != id && grip == Grip::Move) });
+        self.drag = Some(Drag { grip, from, start, moves: false, over: shows.filter(|&over| over != id && grip == Grip::Move), least });
     }
-    /// The hand is at a place of the drawing.
-    pub fn go(&mut self, at: Point, even: bool, view: &View) {
+    /// The hand is at a place of the drawing. `changed` says how a thing is after a change.
+    pub fn go(&mut self, at: Point, even: bool, view: &View, changed: impl FnOnce(Id, &Thing, &Change) -> Option<Thing>) {
         if let Some(pack) = self.pack.as_mut().filter(|pack| pack.down) {
             let by = (at.0 - pack.from.0, at.1 - pack.from.1);
             pack.moves |= by.0.abs().max(by.1.abs()) >= view.units(DRAG);
@@ -267,9 +291,9 @@ impl Select {
         let by = (at.0 - drag.from.0, at.1 - drag.from.1);
         drag.moves |= by.0.abs().max(by.1.abs()) >= view.units(DRAG);
         if !drag.moves { return; }
-        let change = moved(&drag.start, drag.grip, by, even);
+        let change = moved(&drag.start, drag.grip, by, even, drag.least);
         // What a session would refuse, and what nobody could take again, goes no farther than it was.
-        if is_good(&drag.start, &change) { self.hold = Some(Hold { id, change, sent: None }); }
+        if is_good(&drag.start, &change, changed(id, &drag.start, &change)) { self.hold = Some(Hold { id, change, sent: None }); }
     }
     /// The hand lets go. What it did stays in `hold`. A press that moved nothing was meant for the thing that shows
     /// there: it returns that one, if it is another.
@@ -289,8 +313,8 @@ impl Select {
     /// A step with the arrow keys, from how the thing is now.
     pub fn nudge(&mut self, thing: &Thing, by: Point) {
         let Some(id) = self.id else { return };
-        let change = moved(thing, Grip::Move, by, false);
-        if is_good(thing, &change) { self.hold = Some(Hold { id, change, sent: None }); }
+        let change = moved(thing, Grip::Move, by, false, 0);
+        if is_good(thing, &change, thing.changed(&change)) { self.hold = Some(Hold { id, change, sent: None }); }
     }
     /// Another look, for as long as the hand is on the palette.
     pub fn dress(&mut self, look: Look) { if let Some(id) = self.id { self.hold = Some(Hold { id, change: Change::Look(look), sent: None }); } }

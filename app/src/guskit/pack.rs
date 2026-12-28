@@ -10,6 +10,8 @@
 //! | the pieces of the paper on which something else is | how many, and for each its place in 64ths, and runs of pixels, each as 8 times its length and its kind: 0 the paper's paint, 2 one color, 3 a material with its color and the anchor of its pattern, and 4 a color for each, or 5 for a piece that is all one paint, with that and its anchor |
 //! | the things, the lowest first | how many, and for each its form with its points, its letters, or its picture's size and pieces, its paints with how far it had moved when it got each, its box and how far it moved, and its marks |
 //! | the tree of layers | 1 before what `super::tree` says of it, or 0 if there is no more of it than the things in their order |
+//! | the words of the texts | 1 before how many things there are, how many of them have words, and for each how much farther on in their order it is than the last one, how many bytes follow, and what `wire::put_words` gives; or 0 if none has |
+//! | the proportions of letters whose boxes say others, as when they were stretched and then made tiny | the same with a width and a height for each |
 //! | the background, if there is one | the same as the pieces of the paper, and 6 for a piece that the paper has, too |
 //! | zeros, which a file has not | as many as the drawing's memory asks for (`room`), after a background of 0 pieces if there is none |
 //!
@@ -89,6 +91,10 @@ impl Gathered {
         self.scene = scene;
         Some(())
     }
+    /// The same for what `Drawing::words_to_bytes` gave, after the tree. Without them the texts are there and cannot be set again.
+    pub fn words(&mut self, bytes: &[u8]) -> Option<()> { let mut r = Reader::new(bytes); self.scene.take_words(&mut r)?; r.is_done().then_some(()) }
+    /// The same for what `Drawing::shapes_to_bytes` gave. Without them letters have the proportions that their boxes say.
+    pub fn shapes(&mut self, bytes: &[u8]) -> Option<()> { let mut r = Reader::new(bytes); self.scene.take_shapes(&mut r)?; r.is_done().then_some(()) }
     pub fn count(&self) -> usize { self.scene.things().count() }
     pub fn fits(&self) -> bool { self.scene.fits() }
     pub fn drawing(self) -> Drawing { Drawing { scene: self.scene, ..Drawing::default() } }
@@ -106,6 +112,29 @@ impl Scene {
             self.push(Id { peer: BEFORE, local: self.last }, Thing::take(r, shown, room)?);
             // With something hidden there can be more than `MOST` (`Scene::fits`), but not so much.
             if self.is_over(ENDS * MOST, ENDS * ROOM) { *room = -1; return None; }
+        }
+        Some(())
+    }
+    /// The words of the texts among the things.
+    fn take_words(&mut self, r: &mut Reader<'_>) -> Option<()> { self.take_some(r, |thing, of| { thing.words = Some(of.words().ok()?.into()); Some(()) }) }
+    /// The proportions of some letters, unless their box has others.
+    fn take_shapes(&mut self, r: &mut Reader<'_>) -> Option<()> {
+        self.take_some(r, |thing, of| { thing.shape = of.point().ok().filter(|shape| shape.0 > 0 && shape.1 > 0 && is_like(*shape, size(thing.to)))?; Some(()) })
+    }
+    /// What `Drawing::some_to_bytes` gave of some letters, which `take` puts there. What a newer Gus Kit wrote in a way that this one
+    /// does not know is left out.
+    fn take_some(&mut self, r: &mut Reader<'_>, take: impl Fn(&mut Thing, &mut Reader<'_>) -> Option<()>) -> Option<()> {
+        let spots: Vec<Spot> = self.chunks.iter().enumerate().flat_map(|(c, chunk)| chunk.things.iter().enumerate().filter(|(_, row)| !row.2.is_group()).map(move |(i, _)| (c, i))).collect();
+        if r.count().ok()? as usize != spots.len() { return None; }
+        let mut next = 0usize;
+        for _ in 0..r.count().ok()? {
+            next = next.checked_add(r.count().ok()? as usize)?;
+            let long = r.count().ok()? as usize;
+            let mut of = Reader::new(r.take(long).ok()?);
+            let &(c, i) = spots.get(next)?;
+            next += 1;
+            let mut thing = (*self.chunks[c].things[i].2).clone();
+            if thing.is_letters() && take(&mut thing, &mut of).is_some() && of.is_done() { self.set((c, i), thing); }
         }
         Some(())
     }
@@ -156,6 +185,8 @@ impl Drawing {
         put_count(self.count() as u32, &mut b);
         for (_, _, thing) in self.scene.things() { thing.put(&mut b); }
         match self.tree_to_bytes() { Some((tree, _)) => { b.push(1); b.extend_from_slice(&tree); } None => b.push(0) }
+        match self.words_to_bytes() { Some(words) => { b.push(1); b.extend_from_slice(&words); } None => b.push(0) }
+        match self.shapes_to_bytes() { Some(shapes) => { b.push(1); b.extend_from_slice(&shapes); } None => b.push(0) }
         let back = self.back_to_bytes();
         if let Some(back) = &back { b.extend_from_slice(back); }
         let missing = self.pixels() - room(b.len());
@@ -205,6 +236,26 @@ impl Drawing {
             (count > 0).then_some(all)
         })
     }
+    /// What its texts say, if there are any that can be set again.
+    pub fn words_to_bytes(&self) -> Option<Vec<u8>> { self.some_to_bytes(|thing, b| { wire::put_words(thing.kept_words()?, b); Some(()) }) }
+    /// The proportions of its letters whose boxes say others, if there are any.
+    pub fn shapes_to_bytes(&self) -> Option<Vec<u8>> { self.some_to_bytes(|thing, b| { put_place(thing.kept_shape()?, b); Some(()) }) }
+    /// What `put` gives of some of the things, if it gives any.
+    fn some_to_bytes(&self, put: impl Fn(&Thing, &mut Vec<u8>) -> Option<()>) -> Option<Vec<u8>> {
+        let (mut all, mut count, mut next) = (Vec::new(), 0, 0);
+        for (at, mut b) in self.scene.things().zip(0u32..).filter_map(|((_, _, thing), at)| { let mut b = Vec::new(); put(thing, &mut b)?; Some((at, b)) }) {
+            put_count(at - next, &mut all);
+            put_count(b.len() as u32, &mut all);
+            all.append(&mut b);
+            (count, next) = (count + 1, at + 1);
+        }
+        if count == 0 { return None; }
+        let mut b = Vec::new();
+        put_count(self.count() as u32, &mut b);
+        put_count(count, &mut b);
+        b.append(&mut all);
+        Some(b)
+    }
     /// How many things it has, without the groups.
     pub fn count(&self) -> usize { self.scene.things().count() }
     /// How many of its pixels have a color for each in memory: those of its pictures, of the paper on which something is, and
@@ -243,6 +294,8 @@ impl Drawing {
         all.scene.take_paper(LAYOUT, &mut r, None, &mut all.room)?;
         all.scene.take_things(&mut r, None, &mut all.room)?;
         match r.u8().ok()? { 0 => {} 1 => all.scene.take_tree(&mut r)?, _ => return None }
+        match r.u8().ok()? { 0 => {} 1 => all.scene.take_words(&mut r)?, _ => return None }
+        match r.u8().ok()? { 0 => {} 1 => all.scene.take_shapes(&mut r)?, _ => return None }
         if !all.fits() { return None; }
         if r.is_done() { return Some(all.drawing()); }
         all.scene.back = Arc::new(take_pieces(&mut r, None, Some(&all.scene.paper), &mut all.room)?.into());
@@ -362,6 +415,8 @@ impl Thing {
                 b.extend_from_slice(&image.pixels().digest());
             } else { self.put_form(&mut b); }
             self.put_rest(&mut b);
+            if let Some(words) = self.kept_words() { wire::put_words(words, &mut b); }
+            if let Some(shape) = self.kept_shape() { put_place(shape, &mut b); }
             self.note.put_all(&mut b);
             gus_image::sha256::sha256(&b)
         })
@@ -475,6 +530,7 @@ impl Thing {
         let ink = |r: &mut Reader<'_>| Some(Ink { paint: r.paint().ok()?.into(), since: r.point().ok()? });
         let thing = &mut self;
         (thing.to, thing.shift) = (r.area().ok()?, r.point().ok()?);
+        thing.find_shape();
         for _ in 0..r.count().ok()? {
             let base = r.area().ok()?;
             let what = match r.u8().ok()? {

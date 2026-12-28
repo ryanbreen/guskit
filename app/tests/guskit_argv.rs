@@ -32,6 +32,7 @@ fn canvas_limits_follow_the_largest_window_content_and_startup_uses_the_work_are
     let default=parse(&[]).unwrap();
     assert!(!default.explicit_canvas && default.file.is_none() && default.session.is_none());
     assert_eq!((default.width,default.height),(800,424));
+    assert!(!default.again && parse(&["--again"]).unwrap().again);
     for scale in [1,2] {
         let (w,h)=dimensions::initial_window(2560,1600,scale,room::chrome_room(bwm_look::active()));
         assert!(w/scale>=800 && h/scale>=600);

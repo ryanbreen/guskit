@@ -208,7 +208,7 @@ impl App {
         if !repaint { return self.choose(super::Choice::Own(paint)); }
         if !self.whole().others_of(paint).is_empty() { self.put(vec![DrawOp::Swap { gesture: 0, to: paint.into() }]); }
         // While something is selected, the palette shows what that has, and the tools' own comes back after it.
-        if self.select.id.is_some() { self.select.own.get_or_insert((self.hue, self.sat, self.val, self.selected_color, self.texture, self.key)); }
+        if self.select.id.is_some() || self.text.as_ref().is_some_and(|text| text.of.is_some()) { self.select.own.get_or_insert((self.hue, self.sat, self.val, self.selected_color, self.texture, self.key)); }
         self.take_up(paint);
     }
     /// Give the tools a paint, and leave what is selected as it is.

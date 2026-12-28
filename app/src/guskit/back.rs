@@ -13,6 +13,9 @@ use super::*;
 /// How much the color of two pixels side by side can differ, of 255, in each of its parts, for a fill to go on from one to
 /// the other.
 const GENTLE: u8 = 8;
+/// How much they can differ from the paper to look like it: half as much, so that what goes over into the paper from two sides,
+/// as the sky and the ground of Mars do, does not meet there.
+const PAPER: u8 = GENTLE / 2;
 /// The most pixels of a star that a fill all round it takes along.
 const STAR: usize = 24;
 const SIDE: usize = TILE as usize;
@@ -33,6 +36,65 @@ fn most() -> usize {
 type Bits = [u64; SIDE];
 fn bits(is: impl Fn(usize) -> bool) -> Bits { std::array::from_fn(|y| (0..SIDE).filter(|x| is(y * SIDE + x)).fold(0, |row, x| row | 1 << x)) }
 fn has(bits: &Bits, i: usize) -> bool { bits[i / SIDE] >> (i % SIDE) & 1 != 0 }
+/// Go on in a piece from its `new` pixels to those that are open and differ little from the one before, a row at a time.
+fn spread(canvas: &Canvas, by: u8, open: &Bits, seen: &mut Bits, mut new: Bits) {
+    // Whether one goes from a pixel to the one at its right, and to the one below it.
+    let pixels = canvas.pixels();
+    let goes = |to: usize| -> Bits {
+        let mut all = [0; SIDE];
+        for (y, row) in all.iter_mut().enumerate() {
+            let from = y * SIDE * 3;
+            let Some(next) = pixels.get(from + to * 3..from + (to + SIDE) * 3).or_else(|| (to == 1).then(|| &pixels[from + 3..])) else { continue };
+            *row = pixels[from..].chunks_exact(3).zip(next.chunks_exact(3)).enumerate().fold(0, |row, (x, (a, b))| row | u64::from(a[0].abs_diff(b[0]) <= by && a[1].abs_diff(b[1]) <= by && a[2].abs_diff(b[2]) <= by) << x);
+        }
+        all
+    };
+    let (right, down) = if by == u8::MAX { ([!0; SIDE], [!0; SIDE]) } else { (goes(1), goes(SIDE)) };
+    let mut next: Vec<usize> = (0..SIDE).filter(|&y| new[y] != 0).collect();
+    while let Some(y) = next.pop() {
+        let mut row = std::mem::take(&mut new[y]) & open[y] & !seen[y];
+        if row == 0 { continue; }
+        // As far as it goes to both sides, twice as far each time.
+        let (mut to_right, mut to_left) = (open[y] & right[y] << 1, open[y] & right[y] & !(1 << (SIDE - 1)));
+        let mut far = 1;
+        while far < SIDE {
+            row |= to_right & row << far | to_left & row >> far;
+            to_right &= to_right << far;
+            to_left &= to_left >> far;
+            far *= 2;
+        }
+        let row = row & !seen[y];
+        seen[y] |= row;
+        if y > 0 && row & down[y - 1] & open[y - 1] & !seen[y - 1] != 0 { new[y - 1] |= row & down[y - 1]; next.push(y - 1); }
+        if y + 1 < SIDE && row & down[y] & open[y + 1] & !seen[y + 1] != 0 { new[y + 1] |= row & down[y]; next.push(y + 1); }
+    }
+}
+/// The pixels of a canvas with a color that is so, but none that move or are bare.
+fn colored(canvas: &Canvas, is: impl Fn(Color) -> bool) -> Bits {
+    let mut all = [0; SIDE];
+    for (row, colors) in all.iter_mut().zip(canvas.pixels().chunks_exact(SIDE * 3)) {
+        *row = colors.chunks_exact(3).enumerate().fold(0, |row, (x, c)| row | u64::from(is([c[0], c[1], c[2]])) << x);
+    }
+    let Some(cells) = canvas.materials() else { return all };
+    let still = bits(|i| cells[i] == 0);
+    std::array::from_fn(|y| all[y] & still[y])
+}
+/// The rows of those pixels of a piece.
+fn rows_at(at: Point, bits: &Bits) -> Vec<Row> {
+    let (area, mut rows) = (Piece::area(at), Vec::new());
+    for (y, row) in (area.y..).zip(bits) {
+        let (mut rest, mut x) = (*row, area.x);
+        while rest != 0 {
+            let from = rest.trailing_zeros();
+            rest >>= from;
+            let many = rest.trailing_ones();
+            rows.push((y, x + from as i32..x + (from + many) as i32));
+            x += (from + many) as i32;
+            rest = rest.checked_shr(many).unwrap_or(0);
+        }
+    }
+    rows
+}
 /// A piece of a background in a search.
 enum Part {
     /// The search does not go there.
@@ -77,7 +139,15 @@ fn place(at: Point, i: usize) -> Point { (at.0 * TILE + (i % SIDE) as i32, at.1 
 fn beside((x, y): Point) -> [Point; 4] { [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)] }
 fn color(canvas: &Canvas, i: usize) -> Color { canvas.color(i % SIDE, i / SIDE) }
 /// The pixels that are as the background has them.
-fn alike(back: &Canvas, paper: &Canvas) -> Bits { bits(|i| back.cell(i).0 == 0 && paper.cell(i).0 == 0 && color(back, i) == color(paper, i)) }
+fn alike(back: &Canvas, paper: &Canvas) -> Bits {
+    let (mut all, other) = (colored(back, |_| true), colored(paper, |_| true));
+    let colors = back.pixels().chunks_exact(SIDE * 3).zip(paper.pixels().chunks_exact(SIDE * 3));
+    for (y, (a, b)) in colors.enumerate() {
+        all[y] &= other[y];
+        if a != b { all[y] &= a.chunks_exact(3).zip(b.chunks_exact(3)).enumerate().fold(0, |row, (x, (a, b))| row | u64::from(a == b) << x); }
+    }
+    all
+}
 
 impl Piece {
     /// A canvas with its pixels.
@@ -125,21 +195,21 @@ impl Scene {
                 }
                 Part::Each(of) => &mut **of,
             };
-            let mut stack: Vec<(usize, Color)> = stack.into_iter().flat_map(|(at, from)| cells(at).map(move |i| (i, from))).filter(|(i, _)| has(open, *i) && !has(seen, *i)).collect();
+            let stack: Vec<(usize, Color)> = stack.into_iter().flat_map(|(at, from)| cells(at).map(move |i| (i, from))).filter(|(i, _)| has(open, *i) && !has(seen, *i)).collect();
             let (Some(back), false) = (self.back.get(&here), stack.is_empty()) else { continue };
             let canvas = back.canvas(here);
-            let mut to = |i: i32, j: i32, cell: usize, from: Color| starts.entry((here.0 + i, here.1 + j)).or_default().push((cell as u16, from));
-            while let Some((i, from)) = stack.pop() {
-                if !has(open, i) || has(seen, i) { continue; }
-                let now = color(&canvas, i);
-                if !near(now, from, by) { continue; }
-                let (x, y) = (i % SIDE, i / SIDE);
-                seen[y] |= 1 << x;
-                if x > 0 { stack.push((i - 1, now)); } else { to(-1, 0, i + SIDE - 1, now); }
-                if x + 1 < SIDE { stack.push((i + 1, now)); } else { to(1, 0, i + 1 - SIDE, now); }
-                if y > 0 { stack.push((i - SIDE, now)); } else { to(0, -1, i + SIDE * (SIDE - 1), now); }
-                if y + 1 < SIDE { stack.push((i + SIDE, now)); } else { to(0, 1, i - SIDE * (SIDE - 1), now); }
-            }
+            let mut new = [0; SIDE];
+            for (i, from) in stack { if near(color(&canvas, i), from, by) { new[i / SIDE] |= 1 << (i % SIDE); } }
+            if new == [0; SIDE] { continue; }
+            let before = *seen;
+            spread(&canvas, by, open, seen, new);
+            // The pieces beside it go on from the pixels at its sides.
+            let fresh = |i: usize| has(seen, i) && !has(&before, i);
+            let mut to = |at: Point, side: u16, over: u16| {
+                let from: Starts = cells(side).zip(cells(over)).filter(|(i, _)| fresh(*i)).map(|(i, next)| (next as u16, color(&canvas, i))).collect();
+                if !from.is_empty() { starts.entry(at).or_default().extend(from); }
+            };
+            for (at, (side, over)) in beside(here).into_iter().zip([(LEFT, RIGHT), (RIGHT, LEFT), (TOP, FOOT), (FOOT, TOP)]) { to(at, side, over); }
         }
         Some(parts)
     }
@@ -149,12 +219,14 @@ impl Scene {
     fn verge(&self, paper: Color) -> Option<Parts> {
         let look = |at: Point| {
             let Some(back) = self.back.get(&at) else { return Part::Out };
-            if let Some(all) = back.color() { return if near(all, paper, GENTLE) { Part::One(all, false) } else { Part::Out }; }
+            if let Some(all) = back.color() { return if near(all, paper, PAPER) { Part::One(all, false) } else { Part::Out }; }
             let canvas = back.canvas(at);
-            Part::of(bits(|i| canvas.cell(i).0 == 0 && near(color(&canvas, i), paper, GENTLE)))
+            Part::of(colored(&canvas, |color| near(color, paper, PAPER)))
         };
+        // Whether no pixel of a piece is bare. One with only such pieces beside it has no rim.
+        let full = |at: Point| self.back.get(&at).is_some_and(|back| match &**back { Piece::One(..) => true, Piece::Each(canvas) => canvas.materials().is_none_or(|cells| !cells.contains(&BARE)) });
         let bare = |at: Point| { let (at, i) = split(at); self.back.get(&at).is_none_or(|back| back.is_bare_at(i)) };
-        let rims = self.back.iter().filter_map(|(at, back)| {
+        let rims = self.back.iter().filter(|(at, _)| !full(**at) || !beside(**at).into_iter().all(full)).filter_map(|(at, back)| {
             let part = look(*at);
             let edge = |i: usize| i < SIDE || i >= SIDE * (SIDE - 1) || i % SIDE == 0 || i % SIDE == SIDE - 1;
             // One pixel of a piece in one color stands for all of it.
@@ -219,10 +291,10 @@ impl Scene {
             if over.is_empty() { return Part::One(all, false); }
         }
         let canvas = back.canvas(at);
-        let same = if same { alike(&canvas, &canvas) } else { alike(&canvas, &paper.canvas(at)) };
-        let mut free = [true; SIDE * SIDE];
-        each_part(area, &over, |part| free[part].fill(false));
-        Part::of(bits(|i| free[i] && has(&same, i) && !has(verge, i)))
+        let same = if same { colored(&canvas, |_| true) } else { alike(&canvas, &paper.canvas(at)) };
+        let mut free = [!0; SIDE];
+        for (y, x) in over { for x in x { free[(y - area.y) as usize] &= !(1 << (x - area.x)); } }
+        Part::of(std::array::from_fn(|y| free[y] & same[y] & !verge[y]))
     }
     /// The rows of the region of a background round a place, if that shows one: none if it is too large to look through.
     fn region(&self, at: Point) -> Option<Vec<Row>> {
@@ -236,14 +308,14 @@ impl Scene {
         // The pieces lie column by column, and all of their rows at once would be many times those of the whole.
         let mut lines: BTreeMap<i32, Vec<(i32, &Part)>> = BTreeMap::new();
         for ((i, j), part) in &parts { lines.entry(*j).or_default().push((*i, part)); }
-        let rows = |at: Point, part: &Part| match part { Part::Out | Part::One(_, false) => Vec::new(), Part::One(_, true) => all_rows(Piece::area(at)), Part::Each(of) => rows_of(Piece::area(at), |i| has(&of[1], i)) };
+        let rows = |at: Point, part: &Part| match part { Part::Out | Part::One(_, false) => Vec::new(), Part::One(_, true) => all_rows(Piece::area(at)), Part::Each(of) => rows_at(at, &of[1]) };
         Some(lines.into_iter().flat_map(|(j, parts)| shape::joined(parts.into_iter().flat_map(|(i, part)| rows((i, j), part)).collect())).collect())
     }
     /// Add what is small and has the region all round it.
     fn take_stars(parts: &mut Parts) {
         let is = |parts: &Parts, p: Point| { let (at, i) = split(p); parts.get(&at).map_or(0, |part| part.cell(i)) };
         let edges: Vec<Point> = parts.iter().filter_map(|(at, part)| if let Part::Each(of) = part { Some((at, of)) } else { None })
-            .flat_map(|(at, of)| (0..SIDE * SIDE).filter(|&i| has(&of[0], i) && !has(&of[1], i)).map(|i| place(*at, i)))
+            .flat_map(|(at, of)| (0..SIDE).filter(|&y| of[0][y] & !of[1][y] != 0).flat_map(move |y| (y * SIDE..(y + 1) * SIDE).filter(|&i| has(&of[0], i) && !has(&of[1], i))).map(|i| place(*at, i)))
             .filter(|&(x, y)| is(parts, (x - 1, y)) & HERE != 0).collect();
         for edge in edges {
             if is(parts, edge) != BACK { continue; }

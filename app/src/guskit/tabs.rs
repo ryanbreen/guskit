@@ -151,6 +151,8 @@ impl App {
     pub fn guests_at(&self, i: usize) -> Vec<String> {
         self.session_at(i).filter(|s| s.core.model.role == "host" && s.core.model.state != "disconnected").map_or_else(Vec::new, |s| s.core.model.peers.values().cloned().collect())
     }
+    /// Whether anybody draws together with this user, or waits to: what an end of Gus Kit takes from them.
+    pub fn is_together(&self) -> bool { self.joining.is_some() || self.tabs.hosted.is_some() || (0..self.tabs.pages.len()).any(|i| self.is_visit(i) || !self.guests_at(i).is_empty()) }
     pub fn session_of(&mut self, id: u32) -> Option<&mut Session> { let i = self.tabs.at(id)?; self.parts(i).session.as_mut() }
     /// The session of a visit over a line, also of one that is on its way.
     pub fn visit_on(&mut self, link: u32, number: u32) -> Option<&mut Session> {
@@ -288,8 +290,10 @@ impl App {
         let (id, visit) = (self.tabs.pages[i].id, self.tabs.pages[i].visit.take());
         let parts = self.parts(i);
         if let Some(mut session) = parts.session.take() {
-            // Another's drawing goes with its session, but for work that may be nowhere else.
+            // Another's drawing goes with its session, but for work that may be nowhere else. If this user saved it, the file has
+            // what was saved, and what is left here is no change to that.
             if session.core.model.role == "host" || unanswered { *parts.history = History::new(session.core.model.whole().clone()); }
+            else { *parts.clean = parts.history.canvas().state(); }
             session.finish();
             self.say_goodbye(id, visit.as_ref(), &mut session.core);
         }

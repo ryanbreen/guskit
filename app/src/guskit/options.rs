@@ -1,13 +1,16 @@
 pub struct Options {
+    /// This one takes the place of the Gus Kit at the other end of its standard input (`super::update`).
+    pub again:bool,
     pub explicit_canvas:bool, pub width:usize, pub height:usize, pub file:Option<String>, pub session:Option<(bool,[u8;4],u16,String)>,
 }
 impl Options {
     pub fn parse(args:impl Iterator<Item=String>)->Result<Self,&'static str> {
-        let mut options=Self {explicit_canvas:false,width:800,height:424,file:None,session:None};
+        let mut options=Self {again:false,explicit_canvas:false,width:800,height:424,file:None,session:None};
         let mut mode=None; let mut name=None; let mut args=args;
         let usage="usage: guskit [--canvas WxH] [--host PORT|ADDR:PORT | --join PORT|ADDR[:PORT]] [--name NAME] [FILE]";
         while let Some(arg)=args.next() {
             match arg.as_str() {
+                "--again"=>options.again=true,
                 "--canvas"=>{
                     options.explicit_canvas=true;
                     let value=args.next().ok_or(usage)?;
