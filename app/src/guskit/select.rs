@@ -15,7 +15,7 @@
 //!
 //! The box, the handles, and the marks are in the window's device pixels, so they are as large at every zoom, and a press
 //! is held against them where the window shows them. What becomes of the thing is in the drawing's pixels.
-use super::{canvas::{shape::Style, textures::{edge, Paint}, Point}, collab, scene::{Drawing, Thing}, view::View, Clip};
+use super::{canvas::{shape::Style, textures::{edge, Paint}, Point}, collab, scene::{beside, Drawing, Thing}, view::View, Clip};
 use libcollab::wire::{Area, Change, DrawOp, Id, Look, Row, MAX_ROOM, MAX_ROWS};
 
 /// How far a handle reaches from its middle, and how far from it a press still takes it, in logical units like all of
@@ -149,15 +149,15 @@ pub fn moved(start: &Thing, grip: Grip, by: Point, even: bool, least: i32) -> Ch
             if let Some(p) = points.get_mut(n) { *p = (p.0 + by.0, p.1 + by.1); }
             Change::Points(points.into())
         }
-        Grip::Move => Change::Place { to: place.moved(by), shift: (shift.0 + by.0, shift.1 + by.1) },
+        Grip::Move => Change::Move { to: (place.x + by.0, place.y + by.1), shift: (shift.0 + by.0, shift.1 + by.1) },
         Grip::Pull(gx, gy) => {
             let (wide, high) = start.stretches();
             let size = |size: i32, g: i32, by: i32| (size + g * by).clamp(size.min(SMALLEST), LARGEST.max(size));
             let (mut w, mut h) = (size(place.w, gx, by.0), size(place.h, gy, by.1));
-            if even && wide && high {
-                let of = |a: i32, b: i32, c: i32| ((i64::from(a) * i64::from(b) + i64::from(c) / 2) / i64::from(c).max(1)).clamp(1, LARGEST.max(a).into()) as i32;
+            if even && wide && high && (w, h) != (place.w, place.h) {
+                let (across, down) = start.proportions();
                 // The larger of the two goes with the hand, and the other one after it.
-                if gy == 0 || gx != 0 && i64::from(w) * i64::from(place.h) >= i64::from(h) * i64::from(place.w) { h = of(place.h, w, place.w); } else { w = of(place.w, h, place.h); }
+                if gy == 0 || gx != 0 && i64::from(w) * i64::from(place.h) >= i64::from(h) * i64::from(place.w) { h = beside(w, across, down).min(LARGEST.max(place.h)); } else { w = beside(h, down, across).min(LARGEST.max(place.w)); }
             }
             // The opposite side stays; one that only follows grows to both sides.
             let at = |at: i32, old: i32, new: i32, g: i32| match g { 1 => at, 0 => at - (new - old) / 2, _ => at + old - new };

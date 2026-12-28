@@ -4,6 +4,8 @@
 //! unsaved work, and where its user looked. It is written when it changed, a few seconds later at most. One Gus Kit of a
 //! user has it, by a lock that ends with the program; a second one starts with an empty drawing and leaves it alone.
 //!
+//! A tab with nothing on it is not worth a place there, unless a new Gus Kit takes this one's place (`App::write_book`).
+//!
 //! The one that was in front comes first, and then the others behind it, one after another. One that cannot be opened, as from
 //! a share that does not answer, keeps its tab with the reason in the status line, and is tried again when it is chosen.
 //!
@@ -29,6 +31,8 @@ pub struct Entry {
     known: Option<Known>,
     /// The copy with what is not saved.
     copy: Option<PathBuf>,
+    /// There is nothing on it.
+    bare: bool,
     name: String,
     look: Look,
     front: bool,
@@ -55,7 +59,7 @@ fn write(entries: &[Entry]) -> String {
         let path = |path: &Path| escaped(path.as_os_str().as_bytes());
         text += "tab\n";
         let lines = [("file", e.file.as_deref().map(path)), ("known", e.known.map(|known| known.to_text())), ("copy", e.copy.as_deref().map(path)), ("name", Some(escaped(e.name.as_bytes()))),
-            ("look", Some(format!("{} {} {}", e.look.at.0, e.look.at.1, e.look.zoom))), ("front", e.front.then(|| "yes".into()))];
+            ("look", Some(format!("{} {} {}", e.look.at.0, e.look.at.1, e.look.zoom))), ("bare", e.bare.then(|| "yes".into())), ("front", e.front.then(|| "yes".into()))];
         for (key, value) in lines { if let Some(value) = value { text += &format!("{key}={value}\n"); } }
     }
     text
@@ -72,11 +76,12 @@ fn read(text: &str) -> Vec<Entry> {
             "known" => e.known = Known::from_text(value),
             "name" => e.name = super::group::plain(&String::from_utf8_lossy(&plain(value))),
             "look" => if let [x, y, zoom] = value.split(' ').filter_map(|n| n.parse::<i64>().ok()).collect::<Vec<_>>()[..] { e.look = Look { at: (x as i32, y as i32), zoom: zoom as u32 }; },
+            "bare" => e.bare = true,
             "front" => e.front = true,
             _ => {}
         }
     }
-    entries.retain(|e| e.file.is_some() || e.copy.is_some());
+    entries.retain(|e| e.file.is_some() || e.copy.is_some() || e.bare);
     entries
 }
 
@@ -139,6 +144,7 @@ impl App {
         for (n, e) in entries.into_iter().enumerate() {
             let i = if n == 0 { 0 } else { self.add_page(String::new()) };
             self.tabs.pages[i].name = if n == 0 { e.name.clone() } else { self.free_name(&e.name) };
+            if e.bare { self.look_at(i, Sight { at: e.look.at, zoom: e.look.zoom }); continue; }
             self.set_file(i, e.file.clone());
             self.tabs.pages[i].load = Load::Waits(e);
         }
@@ -179,7 +185,7 @@ impl App {
         if done.is_some() { book.reads = None; }
         if book.looked.is_none_or(|at| now.duration_since(at) >= EVERY) && !book.writes.as_ref().is_some_and(Job::running) {
             book.looked = Some(now);
-            let text = write(&self.entries());
+            let text = write(&self.entries(false));
             if let Some(book) = self.book.as_mut().filter(|book| book.text != text) {
                 let path = book.path.clone();
                 book.text.clone_from(&text);
@@ -218,23 +224,24 @@ impl App {
         self.look_at(i, sight);
         self.set_message(i, message);
     }
-    /// This user's own drawings, as the next run has to have them.
-    fn entries(&self) -> Vec<Entry> {
+    /// This user's own drawings, as the next run has to have them, and with `all` also the tabs with nothing on them.
+    fn entries(&self, all: bool) -> Vec<Entry> {
         if self.tabs.closed { return Vec::new(); }
         (0..self.tabs.pages.len()).filter(|&i| !self.is_visit(i)).filter_map(|i| {
             let (page, front) = (&self.tabs.pages[i], i == self.tabs.front);
             if let Load::Waits(e) | Load::Failed(e) = &page.load { return Some(Entry { front, ..e.clone() }); }
             let file = self.file_at(i).map(Path::to_path_buf);
             let copy = self.keeper.copy(page.id).filter(|_| self.unsaved_at(i)).map(Path::to_path_buf);
-            if file.is_none() && copy.is_none() { return None; }
+            let bare = all && file.is_none() && self.whole_at(i).is_bare();
+            if file.is_none() && copy.is_none() && !bare { return None; }
             // The next run can begin in another folder.
             let file = file.map(|file| std::path::absolute(&file).unwrap_or(file));
-            Some(Entry { file, known: self.known_at(i), copy, name: page.name.clone(), look: self.look_kept_at(i), front })
+            Some(Entry { file, known: self.known_at(i), copy, bare, name: page.name.clone(), look: self.look_kept_at(i), front })
         }).collect()
     }
     /// Note what is open on the disk now, for the Gus Kit that takes this one's place. The list stays this one's.
     pub fn write_book(&mut self) -> Result<(), String> {
-        let text = write(&self.entries());
+        let text = write(&self.entries(true));
         let Some(book) = &mut self.book else { return Ok(()) };
         book.settle();
         match atomic_file::save(&book.path, text.as_bytes()) {
@@ -244,7 +251,7 @@ impl App {
     }
     /// Note what is open for the last time, once the copies are written.
     pub fn close_book(&mut self) {
-        let text = write(&self.entries());
+        let text = write(&self.entries(self.update.hands_over()));
         let Some(mut book) = self.book.take() else { return };
         book.settle();
         if text != book.text { if let Err(e) = put(&book.path, &text) { eprintln!("Gus Kit: {}: {e}", book.path.display()); } }
@@ -257,8 +264,8 @@ mod tests {
 
     #[test]
     fn the_list_comes_back_as_it_was_written() {
-        let entry = |file: &str, copy: Option<&str>, name: &str, front| Entry { file: (!file.is_empty()).then(|| file.into()), known: Known::from_text(&format!("{}1", "0a".repeat(32))), copy: copy.map(Into::into), name: name.into(), look: Look { at: (-70_000, 3), zoom: 512 }, front };
-        let entries = vec![entry("/home/a b/50% \u{e9}\n=.gus", None, "Untitled", false), entry("", Some("/v/x.gus"), "fish.gus (copy)", true)];
+        let entry = |file: &str, copy: Option<&str>, name: &str, front| Entry { bare: file.is_empty() && copy.is_none(), file: (!file.is_empty()).then(|| file.into()), known: Known::from_text(&format!("{}1", "0a".repeat(32))), copy: copy.map(Into::into), name: name.into(), look: Look { at: (-70_000, 3), zoom: 512 }, front };
+        let entries = vec![entry("/home/a b/50% \u{e9}\n=.gus", None, "Untitled", false), entry("", None, "Untitled 2", false), entry("", Some("/v/x.gus"), "fish.gus (copy)", true)];
         assert_eq!(read(&write(&entries)), entries);
         // What a line does not say is left as it is, and a drawing of which nothing is left is none.
         assert!(read("copy=/a\ntab\nname=x\nlook=1 2\nwhat\n").is_empty());

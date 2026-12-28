@@ -6,7 +6,7 @@
 //! letters can be set in lines of another length or in another size (`Setter`), where this machine has the font.
 use super::{canvas::{textures::Paint, Point}, layout::SIZES, letters::{self, Cast, Glyphs, Ink, Setting}, scene::{Drawing, Thing}, ttf_font::{CachedFont, Font}, union, Clip};
 use libbui::{shortcut::standard, Key, KeyInput};
-use libcollab::wire::{Area, Change, DrawOp, Id, Words, MAX_LETTERS, MAX_ROOM};
+use libcollab::wire::{Area, Change, DrawOp, Id, Words, BEFORE, MAX_LETTERS, MAX_ROOM};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -74,8 +74,8 @@ impl Faces {
 /// that for each frame, so it keeps what it has measured, and what it set last.
 #[derive(Default)]
 pub struct Setter { casts: RefCell<Vec<((Arc<str>, Arc<str>, u16), Rc<Cast>)>>, set: RefCell<Vec<(From, Words, Again)>> }
-/// What a text was set from: its words, its place, how far it was moved, and its paint.
-type From = (Arc<Words>, Area, Point, Paint);
+/// What a text was set from: its number, which the operations have, and all that it was.
+type From = (Id, Thing);
 /// A text that was set again: as it is on the drawing then, and what does that to the drawing.
 pub type Again = Rc<(Thing, Vec<DrawOp>)>;
 /// How many of each it keeps: one for each hand of a few people.
@@ -96,8 +96,9 @@ impl Setter {
     /// A text with the upper left corner of its box there and lines that go on for so many pixels, as wide as those are if
     /// somebody chose that (`wide`); in a font and a size. `None` if it cannot be set, or is more than a session takes.
     fn set(&self, faces: &Faces, id: Id, thing: &Thing, new: Words, wide: bool) -> Option<Again> {
-        let from = (thing.kept_words()?.clone(), thing.place(), thing.shift(), thing.paint());
-        if let Some((.., again)) = self.set.borrow().iter().find(|all| all.0 == from && all.1 == new) { return Some(again.clone()); }
+        thing.kept_words()?;
+        let is = |of: &From| of.0 == id && of.1.note() == thing.note() && of.1.same(thing);
+        if let Some((.., again)) = self.set.borrow().iter().find(|all| all.1 == new && is(&all.0)) { return Some(again.clone()); }
         let cast = self.cast(faces, &new)?;
         let room = new.room.clamp(cast.least, MAX_ROOM.max(cast.least));
         let setting = Setting::new(&cast, room);
@@ -108,7 +109,7 @@ impl Setter {
         let again = Rc::new((thing.rewritten(&ops)?, ops));
         let mut set = self.set.borrow_mut();
         if set.len() == KEPT { set.remove(0); }
-        set.push((from, new, again.clone()));
+        set.push(((id, thing.clone()), new, again.clone()));
         Some(again)
     }
     /// A text whose box a hand made so wide.
@@ -206,6 +207,15 @@ impl Text {
         text.anchor = text.cursor;
         text.of = Some(Opened { id, words, paint: thing.paint(), selected, now: thing.paint() });
         Some(text)
+    }
+    /// The things of the drawing have other numbers from now on. Returns whether it is one that was there. One that is there no
+    /// more gets a number that no thing has.
+    pub fn renumber(&mut self, to: impl Fn(Id) -> Option<u32>) -> bool {
+        // The picture of it has the old ones.
+        self.shown = None;
+        let Some(of) = &mut self.of else { return false };
+        of.id = Id { peer: BEFORE, local: to(of.id).unwrap_or(0) };
+        true
     }
     /// The font by its number, and the size of its letters.
     pub fn style(&self) -> (usize, i32) { (self.font, self.size) }
@@ -454,8 +464,9 @@ fn in_word(c: char) -> bool { c.is_alphanumeric() || c == '_' }
 
 #[cfg(test)]
 mod tests {
-    use super::{super::{canvas::shape::Style, collab, select::{handles, Grip}, tests::{carry, drag, writing_app, Pointer}, App, Choice, ERASER, SELECT, TEXT, UNDO}, *};
+    use super::{super::{canvas::shape::Style, collab, file_io, select::{handles, moved, Grip}, tests::{carry, drag, exchange, writing_app, Pointer}, App, Choice, ERASER, SELECT, TEXT, UNDO}, *};
     use breengel::Modifiers;
+    use libcollab::wire::{Place, Row};
     use std::time::{Duration, Instant};
 
     const SAYS: &str = "Dear Gus,\nthe incomprehensibilities of it all";
@@ -621,6 +632,183 @@ mod tests {
         // One click beside every text begins another.
         pointer.click(&mut app, far);
         assert!(app.text.as_ref().unwrap().of.is_none());
+    }
+    /// However small the hand made letters that cannot be set again, and however often it lets go, they get their shape back with
+    /// their size.
+    #[test]
+    fn letters_that_were_tiny_grow_back_as_they_were() {
+        let (mut app, _, id) = text_app();
+        let area = words(&app, id).area;
+        app.put(collab::stroke(ERASER, 3, Style::Outline, app.canvas().base(), &[(area.x + 5, area.y + 9), (area.x + 9, area.y + 9)]));
+        let was = (**app.whole().thing(id).unwrap()).clone();
+        let pull = |of: &Thing, grip: (i32, i32), by: Point| of.changed(&moved(of, Grip::Pull(grip.0, grip.1), by, false, 0)).unwrap();
+        let (w, h) = (was.place().w, was.place().h);
+        let path = std::env::temp_dir().join(format!("guskit-tiny-{}.gus", std::process::id()));
+        for grip in [(1, 0), (-1, 0), (0, 1), (1, 1), (-1, -1)] {
+            let away = (-w * grip.0, -h * grip.1);
+            let tiny = pull(&was, grip, away);
+            assert!(tiny.place().h <= 6 && tiny.place().w < w / 4, "{grip:?}: {:?}", tiny.place());
+            // It lies on the drawing like that, and a file has it.
+            let mut drawing = app.whole().clone();
+            drawing.act_alone(&DrawOp::Change { thing: id, change: moved(&was, Grip::Pull(grip.0, grip.1), away, false, 0) });
+            std::fs::write(&path, file_io::pack(&drawing, file_io::Look::default()).unwrap()).unwrap();
+            let file_io::Completion::Opened { image: read, .. } = file_io::open_copy(path.clone()).unwrap().0 else { panic!() };
+            let read = read.rows().map(|row| row.1).find(|thing| thing.is_letters()).unwrap();
+            for tiny in [&tiny, drawing.thing(id).unwrap(), read] {
+                let back = (w - tiny.place().w, h - tiny.place().h);
+                let again = pull(tiny, grip, (back.0 * grip.0, back.1 * grip.1)).place();
+                assert_eq!((again.w, again.h), (w, h), "{grip:?} from {:?}", tiny.place());
+            }
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+    /// An app with two texts in one place of the tree, the first of which now lies over the second, and the numbers of both.
+    fn two_texts() -> (App, Id, Id) {
+        let (mut app, mut pointer, first) = text_app();
+        app.choose(Choice::Tool(TEXT));
+        app.selected_color = Some([200, 30, 40]);
+        let v = app.layout.view;
+        pointer.click(&mut app, (v.x + 110, v.y + 260));
+        let App { text, faces, .. } = &mut app;
+        text.as_mut().unwrap().type_in("Another one", faces);
+        app.choose(Choice::Tool(SELECT));
+        let second = app.canvas().rows().next().unwrap().0;
+        assert!(first != second);
+        (app, first, second)
+    }
+    fn lay_over(app: &mut App, first: Id, second: Id) {
+        app.put(vec![DrawOp::Rows { gesture: 1, rows: [first].into(), row: Row::Lay(Place::Over(second)) }]);
+        // What was the second one's number is the first one's in a session.
+        assert_eq!(app.canvas().number(first), Some(second.local));
+        assert_eq!(app.canvas().number(second), Some(first.local));
+    }
+    /// All that is on a drawing gets another number when its session begins. A text that somebody writes on meanwhile is still
+    /// that one, with its own paint and letters, and no other text changes.
+    #[test]
+    fn a_text_that_is_written_on_is_the_same_one_after_a_session_begins() {
+        let (mut app, first, second) = two_texts();
+        lay_over(&mut app, first, second);
+        app.choose(Choice::Tool(TEXT));
+        (app.selected_color, app.letters) = (Some([1, 2, 3]), 5);
+        app.choose(Choice::Tool(SELECT));
+        let (one, other) = (app.whole().thing(first).unwrap().clone(), app.whole().thing(second).unwrap().clone());
+        assert!(app.write_on(first, (0, 0)));
+        // It was shown already with the old number.
+        app.picture();
+        app.share(Some("Sam"));
+        let [now, beside] = [second.local, first.local].map(|local| Id { peer: BEFORE, local });
+        let App { text, faces, .. } = &mut app;
+        assert!(text.as_mut().unwrap().type_in("Oh! ", faces));
+        app.bring_up();
+        let shown = app.picture();
+        assert!(app.place_all());
+        for drawing in [&shown, app.whole()] {
+            let text = drawing.thing(now).unwrap();
+            let words = text.words().unwrap();
+            assert_eq!((words.text.get(..13), words.size, text.paint()), (Some("Oh! Dear Gus,"), 24, one.paint()));
+            assert!(drawing.thing(beside).unwrap().same(&other) && drawing.rows().count() == 2);
+        }
+        app.deselect();
+        assert_eq!((app.color(), app.letters), ([1, 2, 3], 5));
+        // One that somebody took off the drawing meanwhile is a new one, and none of those that are there.
+        assert!(app.write_on(now, (0, 0)));
+        app.text.as_mut().unwrap().renumber(|_| None);
+        let App { text, faces, .. } = &mut app;
+        assert!(text.as_mut().unwrap().type_in("Oh! ", faces));
+        assert!(app.place_all() && app.whole().thing(beside).unwrap().same(&other) && app.whole().rows().count() == 3);
+    }
+    /// What the letters of a text were set to is that text's alone, also when another one has its number.
+    #[test]
+    fn letters_that_were_set_before_a_session_are_set_again_in_it() {
+        let (mut app, first, second) = two_texts();
+        app.select_thing(first);
+        app.choose(Choice::Letters(3));
+        assert_eq!(words(&app, first).size, 48);
+        app.action(UNDO);
+        lay_over(&mut app, first, second);
+        let other = app.whole().thing(second).unwrap().clone();
+        app.share(Some("Sam"));
+        let [now, beside] = [second.local, first.local].map(|local| Id { peer: BEFORE, local });
+        app.select_thing(now);
+        app.choose(Choice::Letters(3));
+        assert_eq!((words(&app, now).size, words(&app, now).text.get(..4)), (48, Some("Dear")));
+        assert!(app.whole().thing(beside).unwrap().same(&other));
+    }
+    /// The app of a guest in the session of an app with a text, which is selected on both sides.
+    fn guest_of(father: &mut App, id: Id) -> (App, Pointer, Id) {
+        let mut drawing = father.canvas().clone();
+        drawing.settle();
+        let id = Id { peer: BEFORE, local: father.canvas().number(id).unwrap() };
+        father.session = Some(collab::session_fixture(collab::Core::host("Father", drawing)));
+        father.session.as_mut().unwrap().core.connect(7);
+        let (mut child, pointer) = writing_app();
+        child.tool = SELECT;
+        child.session = Some(collab::session_fixture(collab::Core::join("Child")));
+        exchange(&mut child, &mut father.session.as_mut().unwrap().core);
+        for app in [&mut *father, &mut child] { app.select_thing(id); app.bring_up(); }
+        (child, pointer, id)
+    }
+    /// One moves a text while another makes room in its box. Whichever comes last, the letters are whole, with their words, and
+    /// they lie where the hand put them. So they do when one of the two is taken back.
+    #[test]
+    fn a_text_that_is_moved_while_it_flows_keeps_its_letters() {
+        for last in ["move", "flow"] {
+            let (mut father, mut pointer, id) = text_app();
+            let (mut child, _, id) = guest_of(&mut father, id);
+            let was = words(&father, id).area;
+            let shape = letters(&father, id);
+            let step = |child: &mut App| { let thing = child.whole().thing(id).unwrap().clone(); child.select.nudge(&thing, (40, 9)); child.commit(); };
+            let meet = |father: &mut App, child: &mut App| { exchange(child, &mut father.session.as_mut().unwrap().core); child.bring_up(); father.bring_up(); };
+            step(&mut child);
+            if last == "flow" { meet(&mut father, &mut child); }
+            pull(&mut father, &mut pointer, (1, 0), (-180, 0));
+            meet(&mut father, &mut child);
+            for app in [&father, &child] {
+                let now = words(app, id).area;
+                assert_eq!((now.x, now.y, now.w), (was.x + 40, was.y + 9, 240), "{last}");
+                assert!(letters(app, id) == shape, "{last}: a letter is another");
+            }
+            father.action(UNDO);
+            meet(&mut father, &mut child);
+            for app in [&father, &child] { assert_eq!(words(app, id).area, was.moved((40, 9)), "{last}"); }
+        }
+    }
+    /// A guest ends a text and opens it again before the host answers: what is typed then shows as it is typed.
+    #[test]
+    fn a_text_that_is_opened_again_before_the_host_answers_shows_what_is_typed() {
+        let (mut father, _, id) = text_app();
+        let (mut child, mut pointer, id) = guest_of(&mut father, id);
+        fn write(child: &mut App, id: Id, what: &str) {
+            assert!(child.write_on(id, (0, 0)));
+            let App { text, faces, .. } = child;
+            assert!(text.as_mut().unwrap().type_in(what, faces));
+        }
+        // What the window has: what is in a hand lies over the picture.
+        let says = |child: &mut App| {
+            child.bring_up();
+            let picture = child.picture();
+            child.shown(id).filter(|_| child.hands.iter().any(|(held, _)| *held == id)).or(picture.thing(id).map(|thing| &**thing)).unwrap().words().unwrap().text.lines().next().unwrap().to_owned()
+        };
+        write(&mut child, id, "One ");
+        assert!(child.place_all());
+        assert_eq!(says(&mut child), "One Dear Gus,");
+        assert!(child.write_on(id, (0, 0)));
+        assert_eq!(says(&mut child), "One Dear Gus,", "nothing is typed yet");
+        let App { text, faces, .. } = &mut child;
+        assert!(text.as_mut().unwrap().type_in("Two ", faces));
+        assert_eq!(says(&mut child), "Two One Dear Gus,");
+        exchange(&mut child, &mut father.session.as_mut().unwrap().core);
+        assert_eq!(says(&mut child), "Two One Dear Gus,");
+        assert!(child.place_all());
+        exchange(&mut child, &mut father.session.as_mut().unwrap().core);
+        assert_eq!(words(&father, id).text.lines().next(), Some("Two One Dear Gus,"));
+        // Given up before the host answers, it is what was sent.
+        write(&mut child, id, "Three ");
+        assert!(child.place_all());
+        write(&mut child, id, "Four ");
+        pointer.key(&mut child, 1, "", Modifiers::default());
+        assert!(child.text.is_none());
+        assert_eq!(says(&mut child), "Three Two One Dear Gus,");
     }
     /// The others in a session see a text flow in somebody's hand, and have it with its words. A machine without the font has
     /// the same drawing. Of two who change it at once the last has it, on every side.

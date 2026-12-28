@@ -516,6 +516,7 @@ impl Thing {
         let ink = |r: &mut Reader<'_>| Some(Ink { paint: r.paint().ok()?.into(), since: r.point().ok()? });
         let thing = &mut self;
         (thing.to, thing.shift) = (r.area().ok()?, r.point().ok()?);
+        thing.find_shape();
         for _ in 0..r.count().ok()? {
             let base = r.area().ok()?;
             let what = match r.u8().ok()? {

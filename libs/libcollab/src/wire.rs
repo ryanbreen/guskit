@@ -64,9 +64,11 @@ pub const BEFORE: u8 = 255;
 /// thing, the last in the host's order has it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Change {
-    /// It lies in that box, and what it is painted with has moved so far since it was drawn: a move takes the paint
-    /// along, and a resize shows more of it.
+    /// It fills that box, and what it is painted with has moved so far since it was drawn: a resize shows more of the paint.
     Place { to: Area, shift: Point },
+    /// It lies there with the upper left corner of its box, and its paint has moved so far. It is as large as it was: it can
+    /// have got another size, or other letters, since the hand took it.
+    Move { to: Point, shift: Point },
     /// A line or a polygon with these points.
     Points(Arc<[Point]>),
     Look(Look),
@@ -258,6 +260,7 @@ impl Change {
     pub fn valid(&self) -> bool {
         match self {
             Self::Place { to, .. } => !to.is_empty() && is_near(*to),
+            Self::Move { to, .. } => is_near(Area::new(to.0, to.1, 1, 1)),
             Self::Points(points) => points.len() >= 2 && Area::round(points.iter().copied()).is_some_and(is_near),
             Self::Look(look) => look.valid(),
             Self::Remove => true,
@@ -456,6 +459,7 @@ fn put_change(v: &Change, b: &mut Vec<u8>) {
         Change::Look(look) => { b.push(3); put_look(look, b); }
         Change::Remove => b.push(4),
         Change::Box { at, width } => { b.push(5); put_point(*at, b); put_count(*width as u32, b); }
+        Change::Move { to, shift } => { b.push(6); put_point(*to, b); put_point(*shift, b); }
     }
 }
 /// A text's words, as a file has them too.
@@ -724,6 +728,7 @@ impl<'a> Reader<'a> {
             3 => Change::Look(self.look()?),
             4 => Change::Remove,
             5 => Change::Box { at: self.point()?, width: self.count()?.min(i32::MAX as u32) as i32 },
+            6 => Change::Move { to: self.point()?, shift: self.point()? },
             tag => return Err(DecodeError::UnknownType(tag)),
         })
     }

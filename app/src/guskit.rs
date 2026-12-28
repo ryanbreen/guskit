@@ -386,7 +386,8 @@ impl App {
             return self.seen(&shown).into_owned();
         }
         let Some(mut text) = self.text.take() else { return self.seen(self.canvas()).into_owned() };
-        let mut drawing = self.canvas().clone();
+        // One that is there already can have been changed a moment ago, which the host has not answered yet.
+        let mut drawing = if text.of.is_some() { self.whole() } else { self.canvas() }.clone();
         drawing.sign(self.me());
         let shown = text.on(&drawing, paint);
         self.text = Some(text);
@@ -427,16 +428,19 @@ impl App {
         self.hands = self.held();
     }
     /// The things that this user and the others have in hand, as they are there. On one that two hands have, this user
-    /// sees the own hand; on the drawing the last to let go wins.
+    /// sees the own hand; on the drawing the last to let go wins. A text that this user writes on shows as it is written.
     fn held(&self) -> Vec<(Id, Thing)> {
-        let mine = self.select.hold.as_ref().and_then(|hold| {
+        let written = self.written_on();
+        let mine = self.select.hold.as_ref().filter(|hold| Some(hold.id) != written).and_then(|hold| {
             let thing = self.whole().thing(hold.id)?;
             Some((hold.id, if hold.sent.is_some() { (**thing).clone() } else { self.setter.changed(&self.faces, hold.id, thing, &hold.change)? }))
         });
-        let own = mine.as_ref().map(|(id, _)| *id);
+        let own = written.or(mine.as_ref().map(|(id, _)| *id));
         let others = self.cursors.held().filter(|(id, _)| Some(*id) != own).filter_map(|(id, change)| Some((*id, self.setter.changed(&self.faces, *id, self.canvas().thing(*id)?, change)?)));
         others.chain(mine).collect()
     }
+    /// The text of the drawing that this user is writing on.
+    fn written_on(&self) -> Option<Id> { self.text.as_ref()?.of.as_ref().map(|of| of.id) }
     /// The thing that is selected, while the Select tool is chosen.
     fn selected(&self) -> Option<Id> { self.select.id.filter(|_| self.tool == SELECT) }
     /// A thing as the window shows it.
@@ -1019,8 +1023,10 @@ impl App {
     /// chosen in the panel stay so.
     fn begin_session(&mut self, session: collab::Session) {
         let selected = self.select.id.and_then(|id| self.canvas().number(id));
-        self.deselect();
         let before = self.canvas().clone();
+        // Somebody can be writing on a text that is there. The palette goes on showing that one's paint.
+        let writes = self.text.as_mut().is_some_and(|text| text.renumber(|id| before.number(id)));
+        if !writes { self.deselect(); }
         self.session = Some(session);
         self.update.look_soon();
         self.cursors = self.fresh_cursors();
@@ -3193,7 +3199,7 @@ mod tests {
         exchange(app, &mut host);
         host
     }
-    fn exchange(app: &mut App, host: &mut collab::Core) {
+    pub(super) fn exchange(app: &mut App, host: &mut collab::Core) {
         for _ in 0..3 {
             let core = &mut app.session.as_mut().unwrap().core;
             carry(core, 1, host, 7);
@@ -3921,7 +3927,8 @@ mod tests {
                 let mut app = canvas_area_app(1);
                 app.stage = None;
                 app.keeper = Keeper::new(home.join(versions::FOLDER));
-                app.book = restore::Book::of(&home);
+                // A program that another test starts has the lock, too, for a moment.
+                app.book = update::soon(|| restore::Book::of(&home));
                 assert!(app.book.is_some());
                 app.open_again();
                 app

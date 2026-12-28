@@ -23,7 +23,8 @@ A box is as high as its lines, so it has no handle at the top or at the foot. It
 is longer than the box goes on in the next line. The text keeps its color, its texture, and its place among
 [the layers](guskit-layers.md), and slime in its letters goes on moving.
 
-Some texts keep their proportions instead: a handle makes all of the picture larger or smaller, and never stretches a letter.
+Some texts keep their proportions instead: a handle makes all of the picture larger or smaller, and never stretches a letter. One
+that was made so small that whole pixels cannot say its proportions still has them when it is made larger again.
 
 - One that was poured into, or that somebody erased a part of. Such a mark is a place on the letters, and in another line
   the letters are elsewhere. Undo the mark, and the text can get other lines again.

@@ -306,6 +306,8 @@ pub struct Thing {
     to: Area,
     /// How far it was moved in all.
     shift: Point,
+    /// The width and the height whose proportions its box has. The box itself comes only near to them when it is small.
+    shape: Point,
     marks: Vec<Mark>,
     /// What a text says, for its letters to be set again, where it lay when it was drawn. They say nothing once it has marks,
     /// which lie where letters were, or another size (`Thing::kept_words`).
@@ -349,7 +351,7 @@ impl Thing {
         if look.line.is_none() && inside.is_none() && !matches!(form, Form::Picture(_)) { return None; }
         Some(Self {
             form, width: look.width, line: look.line.map(ink), whole: false, inside, edge: look.edge.map(|(by, paint)| (by, ink(paint))),
-            from, to: from, shift: (0, 0), marks: Vec::new(), words: None, note: Note::default(), made: OnceLock::new(), extent: OnceLock::new(), small: OnceLock::new(), digest: OnceLock::new(),
+            from, to: from, shift: (0, 0), shape: size(from), marks: Vec::new(), words: None, note: Note::default(), made: OnceLock::new(), extent: OnceLock::new(), small: OnceLock::new(), digest: OnceLock::new(),
         })
     }
     /// Letters in some parts, with their words.
@@ -390,9 +392,16 @@ impl Thing {
     }
     /// The number of the tool that draws such a thing: 1 for every stroke, and none for a picture from elsewhere or a group.
     pub fn tool(&self) -> Option<usize> { match &self.form { Form::Stroke(_) => Some(1), Form::Shape(tool, _) => Some(usize::from(*tool)), Form::Letters(_) => Some(7), Form::Picture(_) | Form::Group => None } }
-    /// The box round its points, which a resize changes.
     /// Whether it is letters, with their words or without.
     pub fn is_letters(&self) -> bool { matches!(self.form, Form::Letters(_)) }
+    /// The width and the height whose proportions it keeps: for letters those from before any rounding.
+    pub fn proportions(&self) -> Point { if self.is_letters() { self.shape } else { size(self.to) } }
+    /// Find them after its box became another one: they are as before, or those that it was drawn with, if the box is one of
+    /// these in another size, and else its own.
+    fn find_shape(&mut self) {
+        if !is_like(self.shape, size(self.to)) { self.shape = if is_like(size(self.from), size(self.to)) { size(self.from) } else { size(self.to) }; }
+    }
+    /// The box round its points, which a resize changes.
     pub fn place(&self) -> Area { self.to }
     pub fn shift(&self) -> Point { self.shift }
     fn is_dot(&self) -> bool { matches!(&self.form, Form::Stroke(points) if points.iter().all(|p| *p == points[0])) }
@@ -767,12 +776,9 @@ impl Thing {
         match change {
             Change::Place { to, shift } => {
                 let (wide, high) = self.stretches();
-                new.to = Area { w: if wide { to.w } else { self.to.w }, h: if high { to.h } else { self.to.h }, ..*to };
-                new.shift = *shift;
-                if !fits(new.to) { return None; }
-                let by = (new.to.x - self.to.x, new.to.y - self.to.y);
-                new = if size(new.to) != size(self.to) || by != (shift.0 - self.shift.0, shift.1 - self.shift.1) { new.renewed() } else { self.moved(by) };
+                return self.placed(Area { w: if wide { to.w } else { self.to.w }, h: if high { to.h } else { self.to.h }, ..*to }, *shift);
             }
+            Change::Move { to, shift } => return self.placed(Area { x: to.0, y: to.1, ..self.to }, *shift),
             Change::Points(points) => {
                 let Form::Shape(tool @ (2 | 9), old) = &self.form else { return None };
                 if *tool == 2 && points.len() != 2 || points.len() != old.len() { return None; }
@@ -809,6 +815,15 @@ impl Thing {
             // Whoever has the font does that (`super::text::Setter`).
             Change::Box { .. } | Change::Remove => return None,
         }
+        Some(new)
+    }
+    /// The same in another box, with its paint moved so far.
+    fn placed(&self, to: Area, shift: Point) -> Option<Self> {
+        if !fits(to) { return None; }
+        let by = (to.x - self.to.x, to.y - self.to.y);
+        if size(to) == size(self.to) && by == (shift.0 - self.shift.0, shift.1 - self.shift.1) { return Some(self.moved(by)); }
+        let mut new = Self { to, shift, ..self.clone() }.renewed();
+        new.find_shape();
         Some(new)
     }
     /// Leave the marks where they are, once the box that was `was` is another one.
@@ -849,7 +864,7 @@ impl Thing {
         let to = if matches!(self.form, Form::Stroke(_) | Form::Shape(2 | 3 | 9, _)) && !self.is_dot() { from } else { to };
         let half = (1 << far) / 2;
         Self {
-            form, from, to, shift: (0, 0), whole: true, line: self.line.map(ink), inside: self.inside.map(ink),
+            form, from, to, shift: (0, 0), shape: self.shape, whole: true, line: self.line.map(ink), inside: self.inside.map(ink),
             width: less(i32::from(self.width) + half).max(least.into()) as u8,
             edge: self.edge.map(|(by, of)| (less(i32::from(by) + half) as u8, ink(of))).filter(|(by, _)| *by > 0),
             marks: self.marks.iter().map(|mark| Mark { base: mark.base, what: match &mark.what { What::Pour { rows, ink: of, over } => What::Pour { rows: rows.clone(), ink: ink(*of), over: *over }, cut => cut.clone() } }).collect(),
@@ -887,6 +902,10 @@ impl What {
     }
 }
 fn size(a: Area) -> Point { (a.w, a.h) }
+/// The other side of a box with one side that long, for a thing with the sides `side` and `other`: rounded, and at least a pixel.
+pub fn beside(long: i32, side: i32, other: i32) -> i32 { ((i64::from(long) * i64::from(other) + i64::from(side) / 2) / i64::from(side).max(1)).clamp(1, i32::MAX.into()) as i32 }
+/// Whether a box has the proportions of a thing, as near as whole pixels come to them.
+fn is_like((w, h): Point, to: Point) -> bool { beside(to.0, w, h) == to.1 || beside(to.1, h, w) == to.0 }
 fn pair(a: Area) -> shape::Box2 { ((a.x, a.y), size(a)) }
 /// Where a point of something in one box lies once that fills another.
 fn moved((x, y): Point, from: Area, to: Area) -> Point { (along(x, (from.x, from.w), (to.x, to.w)), along(y, (from.y, from.h), (to.y, to.h))) }
@@ -1495,6 +1514,7 @@ impl Drawing {
         // The new part is as much larger as the first ones are by now.
         let (first, last) = (moved((new.from.x, new.from.y), old.from, old.to), moved((new.from.x + new.from.w - 1, new.from.y + new.from.h - 1), old.from, old.to));
         new.to = Area::new(first.0, first.1, last.0 + 1 - first.0, last.1 + 1 - first.1);
+        new.find_shape();
         new.keep_marks(old.to);
         let hand = self.scene.hand.take();
         if fits(new.to) { self.scene.set(spot, new); }

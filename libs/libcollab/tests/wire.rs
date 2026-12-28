@@ -22,7 +22,7 @@ fn ops() -> Vec<DrawOp> {
         DrawOp::Fill { gesture: 5, at: (-7, 900), paint: SLIME },
         DrawOp::Letters { gesture: 3, part: 1, paint: SLIME, area: Area::new(-1, 2, 100, 3), coverage: coverage::pack(&[[0; 98], [15; 98], [7; 98]].concat().iter().copied().chain([1, 2, 2, 0, 0, 0]).collect::<Vec<u8>>()).into() },
         text(0, None, None), text(300, Some(thing), Some(words())), text(0, None, Some(words())),
-        change(Change::Place { to: Area::new(-40, 5, 300, 1), shift: (-41, 0) }),
+        change(Change::Place { to: Area::new(-40, 5, 300, 1), shift: (-41, 0) }), change(Change::Move { to: (-FAR, 5), shift: (300, -2) }),
         change(Change::Points([(0, 0), (64, -64)].into())),
         change(Change::Look(LINE)), change(Change::Remove),
         DrawOp::Put { gesture: 9, part: 0, rest: Rest::More, bytes: [1, 2, 3].into() },

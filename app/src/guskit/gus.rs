@@ -83,9 +83,9 @@ fn put(kind: &[u8; 4], how: u8, body: &[u8], file: &mut Vec<u8>) {
     file.extend_from_slice(&sum.to_be_bytes());
 }
 
-/// The bytes of a file with all of a drawing. `copy` says that it is one of unsaved work.
+/// The bytes of a file with all of a drawing. `copy` says that it is one of unsaved work, which can be that nothing is left.
 pub fn write(drawing: &Drawing, look: Look, copy: bool) -> Result<Vec<u8>, Error> {
-    if drawing.is_bare() { return Err(Error::Empty); }
+    if drawing.is_bare() && !copy { return Err(Error::Empty); }
     let mut file = MAGIC.to_vec();
     file.push(VERSION);
     if copy { put(COPY, 0, &[], &mut file); }

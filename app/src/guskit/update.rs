@@ -135,6 +135,8 @@ impl Update {
     pub fn found() -> Self { Self { ready: true, ..Self::default() } }
     #[cfg(test)]
     pub fn is_going(&self) -> bool { self.going.is_some() }
+    /// Whether this one ends now for a new one that has begun.
+    pub fn hands_over(&self) -> bool { matches!(self.going, Some(Going::Ends(_))) }
     /// Somebody could miss a new one now.
     pub fn look_soon(&mut self) { self.looked = None; }
     pub fn comes_to_front(&mut self) { self.later = false; self.look_soon(); }
@@ -303,6 +305,7 @@ pub fn pointer(app: &mut App, menu: &MenuBar, delivered: &breengel::Delivered, r
 mod tests {
     use super::*;
     use crate::{end, keeper::Keeper, restore::{self, Book, Load}, tests::{canvas_area_app, pen, Pointer}, versions, StatusKind, NEW as NEW_TAB};
+    use libcollab::wire::{Change, DrawOp};
     use std::os::unix::fs::PermissionsExt;
 
     /// How a test calls the program that it starts: as the test below that plays the new one.
@@ -420,7 +423,8 @@ mod tests {
         assert!(!dir.join("began").exists(), "{}", app.status());
         // The folder of the copies cannot be made.
         let folder = dir.join(versions::FOLDER);
-        let _ = fs::remove_dir_all(&folder);
+        app.keeper.finish().unwrap();
+        fs::remove_dir_all(&folder).unwrap();
         fs::write(&folder, "in its place").unwrap();
         stays(&mut app, "This Gus Kit stays open");
         assert!(!dir.join("began").exists(), "nothing begins before all is written");
@@ -463,7 +467,19 @@ mod tests {
         app.save_named(home.join("boat.gus"), crate::Over::Ask);
         wait("the save", || { turn(&mut app); !app.file_busy() });
         app.put(pen(&[(9, 90), (60, 99)], [0, 0, 200]));
-        app.turn_to(1);
+        // One with a file and a copy of what was done since, of which all is gone by now.
+        app.action(NEW_TAB);
+        app.put(pen(&[(5, 5), (60, 9)], [200, 0, 0]));
+        app.save_named(home.join("gone.gus"), crate::Over::Ask);
+        wait("the save", || { turn(&mut app); !app.file_busy() });
+        app.put(pen(&[(9, 90), (60, 99)], [0, 0, 200]));
+        app.keep();
+        let gone = app.whole().rows().map(|row| DrawOp::Change { thing: row.0, change: Change::Remove }).collect();
+        app.put(gone);
+        assert!(app.whole().is_bare() && app.unsaved_at(app.tabs.front));
+        // And one with nothing on it, in front.
+        app.action(NEW_TAB);
+        assert_eq!((app.tabs.pages.len(), app.tabs.front), (5, 4));
         put(&home.join("runs"), &open(&app));
         wait("the line", || { app.update.look_soon(); turn(&mut app); app.offer().is_some() });
         let button = app.offer().unwrap().buttons[0];

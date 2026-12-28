@@ -126,7 +126,8 @@ drags over 5,000 strokes that first frame took less than 9 ms.
 ## In a session
 
 A move, a resize, another look, and a removal are one operation, `DrawOp::Change`. It names the thing and says how it is
-afterwards, not by how much it changed. Everybody has the same things under the same numbers: whoever began a thing and
+afterwards, not by how much it changed. A move says where the thing is and nothing of its size, so a text that somebody moves while
+another makes its box wider or narrower keeps its letters, whichever comes last. Everybody has the same things under the same numbers: whoever began a thing and
 that person's count, or for those from before the session their place in the order.
 
 While a hand moves something, the others see it move, about 30 times a second. This goes the way of the pointers: it is
