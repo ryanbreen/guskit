@@ -810,6 +810,42 @@ mod tests {
         assert!(child.text.is_none());
         assert_eq!(says(&mut child), "Three Two One Dear Gus,");
     }
+    /// A guest moves a group, and writes before the host has answered: on a text that is there, or a new one. What is typed shows
+    /// as it is typed, and the group stays where it was let go.
+    #[test]
+    fn what_is_typed_shows_while_a_group_that_was_moved_waits_for_the_host() {
+        for on_it in [true, false] {
+            let (mut father, _, id) = text_app();
+            father.put(collab::stroke(3, 1, Style::Filled, Paint::plain([200, 30, 40]), &[(20, 300), (60, 340)]));
+            let other = father.canvas().rows().next().unwrap().0;
+            let other = Id { peer: BEFORE, local: father.canvas().number(other).unwrap() };
+            let (mut child, mut pointer, id) = guest_of(&mut father, id);
+            let from = child.whole().thing(other).unwrap().place();
+            child.deselect();
+            child.select.pack = Some(super::super::select::Pack::new(vec![other], other, (30, 310)));
+            child.select.go((70, 330), false, &child.view, |_, _, _| None);
+            assert_eq!(child.select.release(), None);
+            child.commit();
+            assert!(child.last_waiting().is_some());
+            child.choose(Choice::Tool(TEXT));
+            if on_it { assert!(child.write_on(id, (0, 0))); } else { let v = child.layout.view; pointer.click(&mut child, (v.x + 110, v.y + 260)); }
+            let App { text, faces, .. } = &mut child;
+            assert!(text.as_mut().unwrap().type_in("Oh! ", faces));
+            let shows = |child: &mut App| {
+                child.bring_up();
+                let picture = child.picture();
+                assert!(child.hands.is_empty());
+                let texts: Vec<_> = picture.rows().filter_map(|row| Some(row.1.words()?.text.lines().next()?.trim_end().to_owned())).collect();
+                (texts, picture.thing(other).unwrap().place())
+            };
+            let expected = if on_it { vec!["Oh! Dear Gus,"] } else { vec!["Oh!", "Dear Gus,"] };
+            assert!(child.select.pack.is_some());
+            assert_eq!(shows(&mut child), (expected.iter().map(|text| text.to_string()).collect(), from.moved((40, 20))));
+            exchange(&mut child, &mut father.session.as_mut().unwrap().core);
+            assert_eq!(shows(&mut child), (expected.iter().map(|text| text.to_string()).collect(), from.moved((40, 20))));
+            assert!(child.select.pack.is_none());
+        }
+    }
     /// The others in a session see a text flow in somebody's hand, and have it with its words. A machine without the font has
     /// the same drawing. Of two who change it at once the last has it, on every side.
     #[test]

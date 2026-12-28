@@ -913,8 +913,9 @@ fn a_fill_of_a_large_background_takes_little_memory() {
 #[test]
 fn a_small_message_takes_no_large_memory() {
     let bytes = |pieces: u32| {
-        // No corner, no textures that somebody made, white paper with no pieces, no things, no more of a tree than that, and no words.
-        let mut b = vec![0, 0, 0, 0, 255, 255, 255, 0, 0, 0, 0];
+        // No corner, no textures that somebody made, white paper with no pieces, no things, no more of a tree than that, no words, and
+        // no proportions of letters.
+        let mut b = vec![0, 0, 0, 0, 255, 255, 255, 0, 0, 0, 0, 0];
         wire::put_count(pieces, &mut b);
         for i in 0..pieces as i32 { wire::put_int(i % 200, &mut b); wire::put_int(i / 200, &mut b); wire::put_count(4096 << 3 | 2, &mut b); b.extend_from_slice(&[9, 9, 9]); }
         b

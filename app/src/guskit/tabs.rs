@@ -290,8 +290,10 @@ impl App {
         let (id, visit) = (self.tabs.pages[i].id, self.tabs.pages[i].visit.take());
         let parts = self.parts(i);
         if let Some(mut session) = parts.session.take() {
-            // Another's drawing goes with its session, but for work that may be nowhere else.
+            // Another's drawing goes with its session, but for work that may be nowhere else. If this user saved it, the file has
+            // what was saved, and what is left here is no change to that.
             if session.core.model.role == "host" || unanswered { *parts.history = History::new(session.core.model.whole().clone()); }
+            else { *parts.clean = parts.history.canvas().state(); }
             session.finish();
             self.say_goodbye(id, visit.as_ref(), &mut session.core);
         }

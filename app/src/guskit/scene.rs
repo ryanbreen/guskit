@@ -396,11 +396,12 @@ impl Thing {
     pub fn is_letters(&self) -> bool { matches!(self.form, Form::Letters(_)) }
     /// The width and the height whose proportions it keeps: for letters those from before any rounding.
     pub fn proportions(&self) -> Point { if self.is_letters() { self.shape } else { size(self.to) } }
-    /// Find them after its box became another one: they are as before, or those that it was drawn with, if the box is one of
-    /// these in another size, and else its own.
-    fn find_shape(&mut self) {
-        if !is_like(self.shape, size(self.to)) { self.shape = if is_like(size(self.from), size(self.to)) { size(self.from) } else { size(self.to) }; }
-    }
+    /// Find them after its box became another one: they are as before, if the box is one of these in another size.
+    fn find_shape(&mut self) { if !is_like(self.shape, size(self.to)) { self.shape = self.likely_shape(); } }
+    /// What its two boxes say of them: those that it was drawn with, if the box is one of these in another size, and else its own.
+    fn likely_shape(&self) -> Point { if is_like(size(self.from), size(self.to)) { size(self.from) } else { size(self.to) } }
+    /// Those of letters whose boxes say others, for a file to have them.
+    fn kept_shape(&self) -> Option<Point> { Some(self.shape).filter(|shape| self.is_letters() && *shape != self.likely_shape()) }
     /// The box round its points, which a resize changes.
     pub fn place(&self) -> Area { self.to }
     pub fn shift(&self) -> Point { self.shift }

@@ -39,12 +39,14 @@ A part is packed when that makes it shorter. The parts are, in this order:
 | `THNG` | yes | Some of the things, below. A part ends with the thing that brings it to 1 MiB or more, so a large drawing has several, and damage in one leaves the others |
 | `TREE` | see below | The groups, the names, and who made and changed each thing, [below](#the-tree). An older Gus Kit does not know it. It must be known if there is a group, a name for a layer, or something hidden or locked, for that Gus Kit would show what is hidden and lose the rest when it saves. With only people in it, the file opens there without them |
 | `WORD` | no | What the texts say, with their fonts and sizes, [below](#the-words-of-the-texts). An older Gus Kit does not know it. The drawing looks the same there, and once that Gus Kit has saved it, its texts have no words |
+| `SIZE` | no | The proportions of letters whose boxes say others, [below](#the-proportions-of-letters). An older Gus Kit does not know it, and the drawing looks the same there |
 | `ROOM` | no | Zeros, which only make the file longer ([Memory](#memory)) |
 | `DONE` | yes | 4 bytes: how many things the drawing has. It is the last part, and nothing follows it |
 
 `COPY`, `VIEW`, `TINY`, and `ROOM` can be missing, a drawing without a background has no `BACK`, one without things has
 no `THNG`, one without a texture that somebody made has no `TXTR`, one in which nobody is known and nothing has a
-group, a name, an eye that is shut, or a lock has no `TREE`, and one without a text that has words has no `WORD`.
+group, a name, an eye that is shut, or a lock has no `TREE`, one without a text that has words has no `WORD`, and few
+have a `SIZE`.
 
 ## What a reader does
 
@@ -146,6 +148,15 @@ set in has none, and neither has one from before Gus Kit wrote them.
 
 The pixels of the letters stay what counts: a reader shows them, and goes by the words only when somebody changes the text. Words beyond these limits, words of
 something that is no text, and words with more after them than this are passed over, so a newer Gus Kit can say more here.
+
+## The proportions of letters
+
+A handle makes letters that cannot be set again larger or smaller and keeps their proportions. A reader finds these from the two boxes of the
+thing: the one round its parts, if the box where it lies now is that one in another size, as near as whole pixels come to it, and else
+the box where it lies now. Sometimes that is wrong: letters of 400 by 100 pixels that an older Gus Kit stretched to 300 by 100, and that somebody then
+made 6 by 2, could be either. `SIZE` has the width and the height as a place for each of those, in the same way as `WORD` has the
+words: how many things there are, how many of them it has, and for each a count for how many lie between, a count of bytes, and those bytes. One
+that does not fit the box where the letters lie, or that has more after it, is passed over.
 
 ## Textures that people made
 

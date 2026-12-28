@@ -380,14 +380,13 @@ impl App {
     /// The drawing as the window shows it, but for what is in hand: with the text that is being written.
     fn picture(&mut self) -> Drawing {
         let paint = self.paint();
-        if let Some(mut pack) = self.select.pack.take() {
-            let shown = pack.on(self.whole());
-            self.select.pack = Some(pack);
-            return self.seen(&shown).into_owned();
-        }
-        let Some(mut text) = self.text.take() else { return self.seen(self.canvas()).into_owned() };
+        // A group that was let go waits for the host, and its user can write meanwhile.
+        let mut pack = self.select.pack.take();
+        let with_pack = pack.as_mut().map(|pack| pack.on(self.whole()));
+        self.select.pack = pack;
+        let Some(mut text) = self.text.take() else { return self.seen(with_pack.as_ref().unwrap_or(self.canvas())).into_owned() };
         // One that is there already can have been changed a moment ago, which the host has not answered yet.
-        let mut drawing = if text.of.is_some() { self.whole() } else { self.canvas() }.clone();
+        let mut drawing = with_pack.unwrap_or_else(|| if text.of.is_some() { self.whole() } else { self.canvas() }.clone());
         drawing.sign(self.me());
         let shown = text.on(&drawing, paint);
         self.text = Some(text);
@@ -3898,6 +3897,43 @@ mod tests {
         let (state, i) = (app.whole().state(), app.tabs.front);
         app.leave_page(i);
         assert!(app.session.is_none() && app.canvas().state() == state && app.dirty() && app.undo_depth() == 1);
+    }
+    /// A guest saves the drawing, and Gus Kit ends, or its tab closes, once the host has answered everything. The next Gus Kit
+    /// opens the file as it was saved, and no copy of an empty drawing takes its place.
+    #[test]
+    fn a_drawing_that_a_guest_saved_is_open_again_as_it_was_saved() {
+        let home = std::env::temp_dir().join(format!("guskit-guest-saved-{}", std::process::id()));
+        for (draws_on, closes) in [(false, false), (true, false), (false, true)] {
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(&home).unwrap();
+            let begin = || {
+                let mut app = canvas_area_app(1);
+                (app.stage, app.keeper, app.book) = (None, Keeper::new(home.join(versions::FOLDER)), update::soon(|| restore::Book::of(&home)));
+                assert!(app.book.is_some());
+                app.open_again();
+                work_ends(&mut app);
+                app
+            };
+            let mut app = begin();
+            app.action(NEW);
+            let mut host = joined(&mut app);
+            app.put(pen(&[(5, 5), (60, 9)], [200, 0, 0]));
+            app.save_named(home.join("boat.gus"), Over::Ask);
+            work_ends(&mut app);
+            let saved = app.whole().state();
+            if draws_on { app.put(pen(&[(9, 90), (60, 99)], [0, 0, 200])); }
+            exchange(&mut app, &mut host);
+            assert!(app.is_visit(1) && !app.unanswered_at(1) && app.file.is_some());
+            if closes { app.close_page(1); }
+            end(app, ());
+            let copies = std::fs::read_dir(home.join(versions::FOLDER)).map_or(0, Iterator::count);
+            assert_eq!(copies, 0, "the host has all of it");
+            assert!(picture_in(&home.join("boat.gus")).state() == saved);
+            let mut app = begin();
+            if closes { assert_eq!(names(&app), ["Untitled"]); } else { assert_eq!((names(&app), app.whole().state(), app.dirty()), (vec!["boat.gus".to_owned()], saved, false)); }
+            app.close_book();
+        }
+        std::fs::remove_dir_all(home).unwrap();
     }
     /// More tabs than there is room for: the one in front shows whole, and the wheel brings the others.
     #[test]
