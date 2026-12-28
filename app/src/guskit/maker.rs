@@ -408,9 +408,9 @@ impl Maker {
     pub fn wake(&self, now: Instant) -> Option<Duration> { self.jiggle.wake(now).or(self.tug.map(|_| Duration::ZERO)) }
     pub fn go_on(&mut self, now: Instant) -> Option<Clip> { self.jiggle.go_on(now, &self.view).filter(|r| !r.is_empty()) }
     /// Make all of it again, after a frame that the graphics card refused.
-    pub fn start_over(&mut self) {
+    pub fn start_over(&mut self, lost: bool) {
         self.screen = self.screen.again();
-        self.living.yield_room();
+        self.living.start_over(lost);
         (self.face, self.starts, self.patterns) = Default::default();
     }
     /// Have all ready that the next frame copies.

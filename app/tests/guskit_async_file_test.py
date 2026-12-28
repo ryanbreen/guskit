@@ -97,7 +97,8 @@ class AsyncFiles(unittest.TestCase):
         io_module = io_module.replace('std::fs::read(file)', 'crate::check::blocked_read(file)')
         io_module = io_module.replace('#[path = "files.rs"]\nmod files;', 'use super::files;')
         frame = item(app[app.index('fn main()'):], '        let presentation_failed = if redraw') + ' else { false };'
-        frame = frame.replace(' || !shown.is_empty() || trouble.is_some() || moves && due', '').replace('trouble.map_or_else(|| present_frame', 'present_frame').replace('redraw, shown), Err)', 'redraw, Vec::new())').replace('&mut win', 'win').replace('&mut app', 'app').replace('app.start_over();', '')
+        frame = frame.replace(' || !shown.is_empty() || trouble.is_some() || moves && due', '').replace('trouble.map_or_else(|| present_frame', 'present_frame').replace('redraw, shown), Err)', 'redraw, Vec::new())').replace('&mut win', 'win').replace('&mut app', 'app').replace('if pace.refused() ', '')
+        for call in ['pace.worked();', 'pace.wait();', 'app.start_over(win.pausing() || libgfx::surface::losses() != losses);', 'losses = libgfx::surface::losses();']: frame = frame.replace(call, '')
         code = (GUSKIT / 'tests/fixtures/guskit_async_file.rs').read_text()
         code = code.replace('// FILE_IO_MODULE', nest_file_module(io_module))
         code = code.replace('// FILE_IO_FIELD', 'file_io: file_io::State, known: Option<file_io::Known>,')

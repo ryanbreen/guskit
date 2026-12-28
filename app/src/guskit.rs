@@ -400,15 +400,15 @@ impl App {
         Ok(parts)
     }
     /// After a frame that the graphics card refused: what it should have drawn may be missing, so the next one makes all
-    /// of it again, with less memory for what moves.
-    fn start_over(&mut self) {
+    /// of it again. What moves gets less memory from now on, unless the frame was only `lost`.
+    fn start_over(&mut self, lost: bool) {
         self.screen = self.screen.again();
         (self.controls, self.palette, self.grains) = Default::default();
         self.layers.drop_pictures();
-        self.living.yield_room();
+        self.living.start_over(lost);
         self.slosh.drop_pictures();
         self.hold.rack.drop_pictures();
-        if let Some(maker) = &mut self.maker { maker.start_over(); }
+        if let Some(maker) = &mut self.maker { maker.start_over(lost); }
         // Their memory is free when the work that is under way is done, and what comes after that waits for all of it.
         if let Ok(mut last) = Surface::new(1, 1, libgfx::surface::Format::BGRX) { last.clear(Color::rgb(0, 0, 0)); let _ = last.wait(); }
     }
@@ -2032,6 +2032,8 @@ fn main() {
     let mut font = win.take_display_font();
     let mut font_size = win.display_size();
     let mut redraw = true;
+    let mut pace = breengel::pace::Pace::default();
+    let mut losses = libgfx::surface::losses();
     let mut menu_width = 0;
     let mut checked = false;
     let (mut sidebar, mut layers) = (false, false);
@@ -2086,8 +2088,14 @@ fn main() {
         let due = living && app.beating().due(now) || app.wobbles(now).is_some_and(|wait| wait.is_zero());
         let presentation_failed = if redraw || !shown.is_empty() || trouble.is_some() || moves && due {
             match trouble.map_or_else(|| present_frame(&mut win, &mut app, &menu, &mut font, font_size, redraw, shown), Err) {
-                Ok(()) => { if redraw { app.tree_stale = false; } app.start_file_io() }
-                Err(e) => { eprintln!("Gus Kit presentation refused: {e}"); app.start_over(); true }
+                Ok(()) => { pace.worked(); if redraw { app.tree_stale = false; } app.start_file_io() }
+                Err(e) => {
+                    if pace.refused() { eprintln!("Gus Kit presentation refused: {e}"); }
+                    app.start_over(win.pausing() || libgfx::surface::losses() != losses);
+                    losses = libgfx::surface::losses();
+                    pace.wait();
+                    true
+                }
             }
         } else { false };
         if !app.pointer_shows() && !presentation_failed { told.tell(true, point); }
