@@ -55,7 +55,7 @@ impl Caller {
                 Ok(Some((Message::Ask { .. }, used))) if self.named && self.out.is_empty() => {
                     self.bytes.drain(..used);
                     self.since = now;
-                    self.out = wire::encode(&Message::Answer { version: VERSION, ready: self.ready, key: 0, looks: Looks::Nowhere, drawings: Vec::new() }).unwrap_or_default();
+                    self.out = wire::encode(&Message::Answer { version: VERSION, ready: self.ready, shirt: 0, key: 0, looks: Looks::Nowhere, drawings: Vec::new() }).unwrap_or_default();
                 }
                 // The session reads this one again.
                 Ok(Some((Message::Hello { version, .. }, _))) => match version_refusal(version) {

@@ -7,7 +7,7 @@
 #[path = "sounds/synth.rs"]
 mod synth;
 
-use super::{canvas::{brew, recipe::Knob, textures::Paint}, hold::Struck, jiggle::OWN, layers, settings, App, Point, ERASER, FILL, PULL, REDO, SELECT, SIDEBAR, SOUNDS, TEXT, UNDO};
+use super::{canvas::{brew, recipe::Knob, textures::Paint}, hold::Struck, jiggle::OWN, layers, settings, App, Point, ERASER, FILL, PULL, REDO, SELECT, SHIRT, SIDEBAR, SOUNDS, TEXT, UNDO};
 use libbreenix::audio::Output;
 use libcollab::wire::{Change, Id};
 use std::path::PathBuf;
@@ -194,6 +194,7 @@ impl App {
     pub fn command(&mut self, action: u16) {
         match action {
             SOUNDS => return if let Err(why) = self.sounds.turn() { self.message = why; },
+            SHIRT => return self.show_shirts(),
             SIDEBAR => return self.turn_sidebar(),
             layers::LAYERS => return self.turn_layers(),
             layers::GROUP | layers::UNGROUP => return if self.place_all() { if action == layers::GROUP { self.group_chosen(); } else { self.ungroup_chosen(); } },

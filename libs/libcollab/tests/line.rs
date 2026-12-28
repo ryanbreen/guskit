@@ -22,7 +22,7 @@ fn two_sessions_and_the_lists_share_a_line() {
     let bye = encode(&Message::Bye).unwrap();
     a.say(&Message::Ask { version: VERSION, ready: false, key: 5, name: b"Alex".to_vec() });
     for (visit, frame) in [(to_theirs, &hello), (to_mine, &bye), (to_theirs, &bye)] { assert_eq!(a.channel(visit, false).send(0, frame), Ok(frame.len())); }
-    let answer = Message::Answer { version: VERSION, ready: false, key: 5, looks: Looks::Yours(7), drawings: vec![Open { id: 3, name: b"fish.png".to_vec() }] };
+    let answer = Message::Answer { version: VERSION, ready: false, shirt: 3, key: 5, looks: Looks::Yours(7), drawings: vec![Open { id: 3, name: b"fish.png".to_vec() }] };
     a.say(&answer);
     a.channel(to_theirs, false).send(0, &hello).unwrap();
     carry(&mut a, &mut b, 3);
@@ -32,7 +32,7 @@ fn two_sessions_and_the_lists_share_a_line() {
     assert_eq!(heard, [
         Heard::Ask { version: VERSION, key: 5, name: b"Alex".to_vec() },
         Heard::Frame(seen(to_theirs), hello.clone()), Heard::Frame(seen(to_mine), bye.clone()), Heard::Frame(seen(to_theirs), bye),
-        Heard::Answer { version: VERSION, key: 5, looks: Looks::Yours(7), drawings: vec![Open { id: 3, name: b"fish.png".to_vec() }] },
+        Heard::Answer { version: VERSION, shirt: 3, key: 5, looks: Looks::Yours(7), drawings: vec![Open { id: 3, name: b"fish.png".to_vec() }] },
         Heard::Frame(seen(to_theirs), hello),
     ]);
 }
@@ -70,7 +70,7 @@ fn an_older_side_is_understood_as_far_as_its_number() {
     line.take(&[0xbc, 15, 2, 0, 7, 0]);
     assert_eq!(line.heard(), Ok(Some(Heard::Ask { version: 7, key: 0, name: Vec::new() })));
     line.take(&[0xbc, 16, 6, 0, 7, 0, 1, 1, 0, 0]);
-    assert_eq!(line.heard(), Ok(Some(Heard::Answer { version: 7, key: 0, looks: Looks::Nowhere, drawings: Vec::new() })));
+    assert_eq!(line.heard(), Ok(Some(Heard::Answer { version: 7, shirt: 0, key: 0, looks: Looks::Nowhere, drawings: Vec::new() })));
 }
 
 /// A session over a line is the same as over a connection of its own.

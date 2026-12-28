@@ -1,7 +1,7 @@
 //! The sidebar down the window's left edge, while a file names the user group (`members`): for each member, oneself
 //! first, the drawings that are open there, and on each a round avatar for everybody who looks at it. It has the look
 //! of the file manager's sidebar. `group` says what is in it. With more rows than room it scrolls.
-use super::{libgfx, Color, Rect, Surface, Theme};
+use super::{cursors::ink, libgfx, Color, Rect, Surface, Theme};
 use libbui::{drawing, text, tree::{Flag, Node, Role}, widget::{button::{draw_button, ButtonState, Kind}, file_browser::icons::{self, mix, Icon, Palette}, scroll_bar::ScrollBar, scroll_view::ScrollView}, InputState};
 use libjson::{json, Value};
 
@@ -213,8 +213,9 @@ fn lines(note: &str, r: Rect, theme: &Theme) -> Vec<String> { text::wrap(note, r
 pub fn avatar(fb: &mut Surface, at: Rect, face: &Face, theme: &Theme) {
     let s = fb.ui_scale() as i32;
     libgfx::smooth::disc(fb, at.x * s, at.y * s, at.w * s, Color::rgb(face.color[0], face.color[1], face.color[2]));
+    let ink = ink(face.color);
     let letter: String = face.name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
-    text::draw_in(fb, &letter, &at, text::Align::Center, theme.text.caption, Color::rgb(255, 255, 255), theme);
+    text::draw_in(fb, &letter, &at, text::Align::Center, theme.text.caption, Color::rgb(ink[0], ink[1], ink[2]), theme);
 }
 
 #[cfg(test)]
