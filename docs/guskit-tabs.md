@@ -52,6 +52,11 @@ again when it is chosen. Another member's drawing is that member's, so it is not
 `~/.config/breenix/guskit-open` has the list. One Gus Kit of a user has it. A second one that runs at the same time begins
 with an empty drawing, and what is open there is not on the list.
 
+When a new Gus Kit was put in place of the one that runs, the row of the status line says "A new Gus Kit is ready", with **Reopen**
+and **Later**, which puts it off until the window comes to the front again. Reopen writes everything down, starts the new one, and
+ends the old one only once the new one has its window, so all tabs come back, and the old one stays and says why if a drawing cannot be
+written or the new one does not start.
+
 ## How it works
 
 `guskit/tabs.rs` has the drawings. What the one in front needs is in the `App` itself, where every tool finds it. The others

@@ -11,6 +11,7 @@
 //! no save puts it in place of the drawing's own.
 use super::{file_io::{self, Completion, Known, Look, Request}, tabs::YOURS, App, Drawing, History, Sight};
 use breengel::job::Job;
+use libbreenix::atomic_file::{self, SaveResult};
 use std::collections::VecDeque;
 use std::fs::File;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -105,6 +106,10 @@ impl Book {
         lock.try_lock().ok()?;
         let text = std::fs::read_to_string(&path).unwrap_or_default();
         Some(Self { path, _lock: lock, text, looked: None, writes: None, queue: VecDeque::new(), reads: None })
+    }
+    /// The write that is under way comes to its end.
+    fn settle(&mut self) {
+        while self.writes.as_ref().is_some_and(Job::running) { self.writes.as_mut().and_then(Job::poll); std::thread::sleep(Duration::from_millis(1)); }
     }
 }
 /// Write the list in place of the old one, so that a power cut leaves one of the two.
@@ -227,11 +232,21 @@ impl App {
             Some(Entry { file, known: self.known_at(i), copy, name: page.name.clone(), look: self.look_kept_at(i), front })
         }).collect()
     }
+    /// Note what is open on the disk now, for the Gus Kit that takes this one's place. The list stays this one's.
+    pub fn write_book(&mut self) -> Result<(), String> {
+        let text = write(&self.entries());
+        let Some(book) = &mut self.book else { return Ok(()) };
+        book.settle();
+        match atomic_file::save(&book.path, text.as_bytes()) {
+            SaveResult::Saved => { book.text = text; Ok(()) }
+            SaveResult::Failed(e) | SaveResult::Unconfirmed(e) => Err(format!("{}: {e}", book.path.display())),
+        }
+    }
     /// Note what is open for the last time, once the copies are written.
     pub fn close_book(&mut self) {
         let text = write(&self.entries());
         let Some(mut book) = self.book.take() else { return };
-        while book.writes.as_ref().is_some_and(Job::running) { book.writes.as_mut().and_then(Job::poll); std::thread::sleep(Duration::from_millis(1)); }
+        book.settle();
         if text != book.text { if let Err(e) = put(&book.path, &text) { eprintln!("Gus Kit: {}: {e}", book.path.display()); } }
     }
 }

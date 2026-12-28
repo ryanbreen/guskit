@@ -20,9 +20,9 @@ fn two_sessions_and_the_lists_share_a_line() {
     let (to_theirs, to_mine) = (Visit { mine: false, visit: 1, drawing: 7 }, Visit { mine: true, visit: 1, drawing: 3 });
     let hello = encode(&Message::Hello { version: VERSION, name: b"Alex".to_vec() }).unwrap();
     let bye = encode(&Message::Bye).unwrap();
-    a.say(&Message::Ask { version: VERSION, key: 5, name: b"Alex".to_vec() });
+    a.say(&Message::Ask { version: VERSION, ready: false, key: 5, name: b"Alex".to_vec() });
     for (visit, frame) in [(to_theirs, &hello), (to_mine, &bye), (to_theirs, &bye)] { assert_eq!(a.channel(visit, false).send(0, frame), Ok(frame.len())); }
-    let answer = Message::Answer { version: VERSION, key: 5, looks: Looks::Yours(7), drawings: vec![Open { id: 3, name: b"fish.png".to_vec() }] };
+    let answer = Message::Answer { version: VERSION, ready: false, key: 5, looks: Looks::Yours(7), drawings: vec![Open { id: 3, name: b"fish.png".to_vec() }] };
     a.say(&answer);
     a.channel(to_theirs, false).send(0, &hello).unwrap();
     carry(&mut a, &mut b, 3);

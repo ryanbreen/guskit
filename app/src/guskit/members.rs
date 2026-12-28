@@ -10,7 +10,7 @@ use libcollab::{endpoint::COLLAB_PORT, host::VERSION, wire::{self, Message, MAX_
 use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, SocketAddrV4, TcpStream, ToSocketAddrs};
 use std::path::Path;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{atomic::{AtomicBool, Ordering::Relaxed}, Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 const SYSTEM: &str = "/etc/breenix/guskit-members";
@@ -71,8 +71,8 @@ pub enum Said {
     #[default] Nothing,
     /// Nothing: the computer or its Gus Kit is off.
     Away,
-    /// It speaks another version of the protocol.
-    Other(u16),
+    /// It speaks another version of the protocol. `ready` says that a new Gus Kit lies there and has only to be opened.
+    Other { version: u16, ready: bool },
 }
 /// A connection whose other end answered: the number of the Gus Kit there, and all that came so far.
 #[derive(Debug)]
@@ -88,7 +88,12 @@ struct Heard {
     held: bool,
 }
 #[derive(Default)]
-struct Shared { heard: Mutex<Vec<Heard>>, free: Condvar }
+struct Shared {
+    heard: Mutex<Vec<Heard>>,
+    free: Condvar,
+    /// Whether a new Gus Kit lies here, for the others to hear.
+    ready: AtomicBool,
+}
 impl Shared {
     fn heard(&self) -> MutexGuard<'_, Vec<Heard>> { self.heard.lock().unwrap_or_else(PoisonError::into_inner) }
 }
@@ -99,15 +104,18 @@ pub struct Asker { shared: Arc<Shared> }
 impl Asker {
     /// Look for all of them but the user, whom the others know as `name`, and this Gus Kit by `key`.
     pub fn start(members: &[Member], key: u64, name: &str) -> Self {
-        let shared = Arc::new(Shared { heard: Mutex::new(members.iter().map(|_| Heard::default()).collect()), free: Condvar::new() });
-        let question = wire::encode(&Message::Ask { version: VERSION, key, name: name.into() }).unwrap_or_default();
+        let shared = Arc::new(Shared { heard: Mutex::new(members.iter().map(|_| Heard::default()).collect()), free: Condvar::new(), ready: AtomicBool::new(false) });
         for (i, member) in members.iter().enumerate().filter(|(_, m)| !m.is_own()) {
-            let (theirs, member, question) = (shared.clone(), member.clone(), question.clone());
-            let started = std::thread::Builder::new().name("guskit-member".into()).spawn(move || look_for(&theirs, i, &member, &question));
+            let (theirs, member, name) = (shared.clone(), member.clone(), name.as_bytes().to_vec());
+            let started = std::thread::Builder::new().name("guskit-member".into()).spawn(move || look_for(&theirs, i, &member, key, &name));
             if let Err(e) = started { eprintln!("Gus Kit: a member is not asked: {e}"); }
         }
         Self { shared }
     }
+    /// Tell the others from now on whether a new Gus Kit lies here.
+    pub fn tell(&self, ready: bool) { self.shared.ready.store(ready, Relaxed); }
+    /// How many have another version.
+    pub fn others(&self) -> usize { self.shared.heard().iter().filter(|heard| matches!(heard.said, Said::Other { .. })).count() }
     pub fn said(&self) -> Vec<Said> { self.shared.heard().iter().map(|heard| heard.said).collect() }
     /// The connection to a member that was found, for a line. No other one is looked for until `hold` says so.
     pub fn take(&self, i: usize) -> Option<Found> {
@@ -129,11 +137,11 @@ impl Asker {
     #[cfg(test)]
     pub fn told(said: Vec<(Said, [u8; 4])>) -> Self {
         let heard = said.into_iter().map(|(said, address)| Heard { said, addresses: vec![address], ..Heard::default() }).collect();
-        Self { shared: Arc::new(Shared { heard: Mutex::new(heard), free: Condvar::new() }) }
+        Self { shared: Arc::new(Shared { heard: Mutex::new(heard), ..Shared::default() }) }
     }
 }
 
-fn look_for(shared: &Shared, i: usize, member: &Member, question: &[u8]) {
+fn look_for(shared: &Shared, i: usize, member: &Member, key: u64, name: &[u8]) {
     let (mut looked, mut late, first) = (None::<Instant>, false, Instant::now());
     loop {
         // While there is a line, everything is said there.
@@ -148,7 +156,8 @@ fn look_for(shared: &Shared, i: usize, member: &Member, question: &[u8]) {
             look_up(member).unwrap_or(known)
         } else { known };
         let places: Vec<_> = addresses.iter().map(|&address| SocketAddrV4::new(address.into(), member.port)).collect();
-        let answer = ask_at(&places, question, LIMIT);
+        let question = wire::encode(&Message::Ask { version: VERSION, ready: shared.ready.load(Relaxed), key, name: name.into() }).unwrap_or_default();
+        let answer = ask_at(&places, &question, LIMIT);
         let mut heard = shared.heard();
         heard[i].addresses = addresses;
         // One answer that came late is no reason to take somebody off the list.
@@ -156,7 +165,7 @@ fn look_for(shared: &Shared, i: usize, member: &Member, question: &[u8]) {
         match answer {
             // The next one is looked for once this one is lost.
             Ok(Answer::Same(found)) => { (heard[i].said, heard[i].found) = (Said::Away, Some(found)); continue; }
-            Ok(Answer::Other(version)) => heard[i].said = Said::Other(version),
+            Ok(Answer::Other { version, ready }) => heard[i].said = Said::Other { version, ready },
             Err(why) => {
                 let asked_enough = heard[i].said != Said::Nothing || first.elapsed() >= FIRST;
                 if asked_enough && (why == Silence::Gone || was_late) { heard[i].said = Said::Away; }
@@ -177,7 +186,7 @@ fn look_up(member: &Member) -> Option<Vec<[u8; 4]>> {
 enum Silence { Gone, Late }
 /// Who answers: a Gus Kit with this version of the protocol, or with another one.
 #[derive(Debug)]
-enum Answer { Same(Found), Other(u16) }
+enum Answer { Same(Found), Other { version: u16, ready: bool } }
 
 /// Ask at each place until one answers, which takes at most `limit` at each. One that takes the connection can still have
 /// nobody who answers.
@@ -200,7 +209,7 @@ fn ask(mut line: TcpStream, question: &[u8], until: Instant) -> Result<Answer, S
         match wire::decode(&bytes) {
             // What it says is open there is the line's to read, with the rest.
             Ok(Some((Message::Answer { version: VERSION, key, .. }, _))) => return Ok(Answer::Same(Found { socket: line, key, rest: bytes })),
-            Ok(Some((Message::Answer { version, .. }, _))) => return Ok(Answer::Other(version)),
+            Ok(Some((Message::Answer { version, ready, .. }, _))) => return Ok(Answer::Other { version, ready }),
             Ok(None) => {}
             _ => return Err(Silence::Gone),
         }
@@ -225,9 +234,9 @@ mod tests {
 
     fn answer(version: u16) -> Vec<u8> {
         let drawings = vec![Open { id: 1, name: b"fish.gus".to_vec() }];
-        wire::encode(&Message::Answer { version, key: 9, looks: Looks::Mine(1), drawings }).unwrap()
+        wire::encode(&Message::Answer { version, ready: version != VERSION, key: 9, looks: Looks::Mine(1), drawings }).unwrap()
     }
-    fn question() -> Vec<u8> { wire::encode(&Message::Ask { version: VERSION, key: 5, name: b"Alex".to_vec() }).unwrap() }
+    fn question() -> Vec<u8> { wire::encode(&Message::Ask { version: VERSION, ready: false, key: 5, name: b"Alex".to_vec() }).unwrap() }
     fn at(listener: &TcpListener) -> SocketAddrV4 { match listener.local_addr().unwrap() { SocketAddr::V4(at) => at, SocketAddr::V6(_) => unreachable!() } }
 
     #[test]
@@ -267,7 +276,7 @@ mod tests {
         let ask = |ms| ask(TcpStream::connect(address).unwrap(), &question(), Instant::now() + Duration::from_millis(ms));
         // The line reads the answer again, for what is open there.
         assert!(matches!(ask(5000), Ok(Answer::Same(Found { key: 9, rest, .. })) if rest == answer(VERSION)));
-        assert!(matches!(ask(5000), Ok(Answer::Other(version)) if version == VERSION + 1));
+        assert!(matches!(ask(5000), Ok(Answer::Other { version, ready: true }) if version == VERSION + 1));
         assert_eq!(ask(50).unwrap_err(), Silence::Late);
         assert_eq!(ask(5000).unwrap_err(), Silence::Gone);
         answers.join().unwrap();

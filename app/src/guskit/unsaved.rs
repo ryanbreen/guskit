@@ -11,6 +11,8 @@ use libbui::{Rect, Theme};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pending {
     Quit,
+    /// End for the new Gus Kit, which begins with an empty drawing where this one has no list for it.
+    Reopen,
     /// Close the tab in front.
     Close,
 }
@@ -81,7 +83,7 @@ impl Question {
         let with_guests = |text: String| guests.iter().fold(text, |text, guests| if text.is_empty() { guests.clone() } else { format!("{guests} {text}") });
         let dialog = match &drawings[..] {
             [] => {
-                let (title, button) = if pending == Pending::Quit { ("Quit Gus Kit?", "Quit") } else { ("Close this drawing?", "Close") };
+                let (title, button) = match pending { Pending::Quit => ("Quit Gus Kit?", "Quit"), Pending::Reopen => ("Reopen Gus Kit?", "Reopen"), Pending::Close => ("Close this drawing?", "Close") };
                 Dialog::new(title, &with_guests(String::new())).button(unsaved::CANCEL, "Cancel", Kind::Cancel).button(unsaved::DONT_SAVE, button, Kind::Default)
             }
             [(_, name)] => Dialog::unsaved_changes(name.as_deref(), "drawing").message(&with_guests(kept)),

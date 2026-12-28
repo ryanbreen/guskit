@@ -33,13 +33,15 @@ struct Caller {
     address: [u8; 4],
     /// Whether the file names the computer; else it may join, once somebody hosted for all.
     named: bool,
+    /// Whether a new Gus Kit lies here, which it hears if it has another version.
+    ready: bool,
     bytes: Vec<u8>,
     /// The answer, as far as it has not gone out.
     out: Vec<u8>,
     wish: Wish,
 }
 impl Caller {
-    fn new(since: Instant, address: [u8; 4], named: bool) -> Self { Self { since, address, named, bytes: Vec::new(), out: Vec::new(), wish: Wish::Unknown } }
+    fn new(since: Instant, address: [u8; 4], named: bool, ready: bool) -> Self { Self { since, address, named, ready, bytes: Vec::new(), out: Vec::new(), wish: Wish::Unknown } }
     /// Whether it goes on elsewhere, with what came so far.
     fn goes(&self) -> bool { matches!(self.wish, Wish::Joins | Wish::Line(..)) }
     /// Take in what came. Returns false if it is not a question or a join, which ends the connection.
@@ -48,18 +50,19 @@ impl Caller {
         self.bytes.extend_from_slice(bytes);
         while !self.goes() {
             match wire::decode(&self.bytes) {
-                Ok(Some((Message::Ask { version: VERSION, key, name }, _))) if self.named => self.wish = Wish::Line(key, name),
+                Ok(Some((Message::Ask { version: VERSION, key, name, .. }, _))) if self.named => self.wish = Wish::Line(key, name),
                 // It can ask again, and what it hears each time is this number.
                 Ok(Some((Message::Ask { .. }, used))) if self.named && self.out.is_empty() => {
                     self.bytes.drain(..used);
                     self.since = now;
-                    self.out = wire::encode(&Message::Answer { version: VERSION, key: 0, looks: Looks::Nowhere, drawings: Vec::new() }).unwrap_or_default();
+                    self.out = wire::encode(&Message::Answer { version: VERSION, ready: self.ready, key: 0, looks: Looks::Nowhere, drawings: Vec::new() }).unwrap_or_default();
                 }
                 // The session reads this one again.
                 Ok(Some((Message::Hello { version, .. }, _))) => match version_refusal(version) {
                     None => self.wish = Wish::Joins,
                     Some(reason) => {
                         (self.wish, self.since) = (Wish::Refused, now);
+                        let reason = if version > VERSION && self.ready { b"the host has only to reopen Gus Kit" } else { reason };
                         self.out.extend(wire::encode(&Message::JoinRefused { reason: reason.to_vec() }).unwrap_or_default());
                         return true;
                     }
@@ -80,6 +83,8 @@ pub struct Door {
     callers: BTreeMap<u32, Caller>,
     /// Whether anybody may join, as after Host Session.
     pub open: bool,
+    /// Whether a new Gus Kit lies here.
+    pub ready: bool,
 }
 /// A connection that goes on elsewhere, and all that came on it so far.
 pub struct Visitor { pub fd: OwnedFd, pub bytes: Vec<u8>, pub line: Option<Asks> }
@@ -87,7 +92,7 @@ pub struct Visitor { pub fd: OwnedFd, pub bytes: Vec<u8>, pub line: Option<Asks>
 pub struct Asks { pub address: [u8; 4], pub name: Vec<u8>, pub key: u64 }
 
 impl Door {
-    pub fn new(port: u16) -> Self { Self { port, transport: None, tried: None, callers: BTreeMap::new(), open: false } }
+    pub fn new(port: u16) -> Self { Self { port, transport: None, tried: None, callers: BTreeMap::new(), open: false, ready: false } }
     /// Whether this Gus Kit has the port: another one here can have it.
     pub fn listens(&self) -> bool { self.transport.is_some() }
     pub fn port(&self) -> u16 { self.port }
@@ -117,7 +122,7 @@ impl Door {
                 for _ in 0..16 {
                     let Ok((id, address)) = transport.accept() else { break };
                     let named = knows(address);
-                    if self.callers.len() < MOST && (named || self.open) { self.callers.insert(id, Caller::new(now, address, named)); } else { transport.close(id); }
+                    if self.callers.len() < MOST && (named || self.open) { self.callers.insert(id, Caller::new(now, address, named, self.ready)); } else { transport.close(id); }
                 }
                 continue;
             };
@@ -158,8 +163,8 @@ mod tests {
     #[test]
     fn a_caller_gets_a_line_or_joins_and_a_stranger_s_bytes_end_it() {
         let now = Instant::now();
-        let new = |named| Caller::new(now, [192, 0, 2, 1], named);
-        let ask = |version| wire::encode(&Message::Ask { version, key: 5, name: b"Sam".to_vec() }).unwrap();
+        let new = |named| Caller::new(now, [192, 0, 2, 1], named, false);
+        let ask = |version| wire::encode(&Message::Ask { version, ready: false, key: 5, name: b"Sam".to_vec() }).unwrap();
         let (ours, theirs, hello) = (ask(VERSION), ask(VERSION - 1), wire::encode(&Message::Hello { version: VERSION, name: b"Sam".to_vec() }).unwrap());
         let mut caller = new(true);
         // The question comes byte by byte, and goes on to the line as it came, with what is behind it.
@@ -182,6 +187,12 @@ mod tests {
             assert!(caller.take(now, &hello) && caller.take(now, b"more") && caller.wish == Wish::Refused);
             assert_eq!(wire::decode(&caller.out), Ok(Some((Message::JoinRefused { reason: why.into() }, caller.out.len()))));
         }
+        // Once a new Gus Kit lies here, both hear that this one has only to be reopened.
+        let ready = || Caller::new(now, [192, 0, 2, 1], true, true);
+        let (mut asks, mut joins) = (ready(), ready());
+        assert!(asks.take(now, &theirs) && joins.take(now, &wire::encode(&Message::Hello { version: VERSION + 1, name: b"Sam".to_vec() }).unwrap()));
+        assert!(matches!(wire::decode(&asks.out), Ok(Some((Message::Answer { version: VERSION, ready: true, .. }, _)))));
+        assert!(matches!(wire::decode(&joins.out), Ok(Some((Message::JoinRefused { reason }, _))) if reason.ends_with(b"reopen Gus Kit")));
         // Two questions without room for an answer, what is no question, and one that never ends.
         let twice = [&theirs[..], &theirs].concat();
         let long = [&[0xbc, 1, 255, 255][..], &[7; LONGEST]].concat();

@@ -374,10 +374,12 @@ pub enum Message {
         peer: u8,
     },
     /// What is open there? It makes a line (`crate::line`) of the connection: whoever asks joins nothing by it, and each
-    /// side then tells the other what is open. `key` is a number that each running Gus Kit chose for itself. What another
-    /// version has after its number is left out, here and in the answer, so that the two learn at least that.
+    /// side then tells the other what is open. `key` is a number that each running Gus Kit chose for itself. `ready` says that
+    /// a new Gus Kit lies there already, so that this one has only to be reopened. What another version has after these two
+    /// is left out, here and in the answer, so that both sides learn at least that.
     Ask {
         version: u16,
+        ready: bool,
         key: u64,
         name: Vec<u8>,
     },
@@ -385,6 +387,7 @@ pub enum Message {
     /// changes.
     Answer {
         version: u16,
+        ready: bool,
         key: u64,
         looks: Looks,
         drawings: Vec<Open>,
@@ -616,14 +619,16 @@ fn put_message(v: &Message, b: &mut Vec<u8>) -> u8 {
             b.push(*peer);
             14
         }
-        Message::Ask { version, key, name } => {
+        Message::Ask { version, ready, key, name } => {
             b.extend_from_slice(&version.to_le_bytes());
+            b.push(u8::from(*ready));
             b.extend_from_slice(&key.to_le_bytes());
             put_name(name, b);
             15
         }
-        Message::Answer { version, key, looks, drawings } => {
+        Message::Answer { version, ready, key, looks, drawings } => {
             b.extend_from_slice(&version.to_le_bytes());
+            b.push(u8::from(*ready));
             b.extend_from_slice(&key.to_le_bytes());
             match looks {
                 Looks::Nowhere => b.push(0),
@@ -872,13 +877,13 @@ fn get_message(tag: u8, r: &mut Reader<'_>) -> Result<Message, DecodeError> {
         },
         14 => Message::Seen { peer: r.u8()? },
         15 => {
-            let version = u16::from_le_bytes(r.array()?);
-            if version != crate::host::VERSION { r.rest(); return Ok(Message::Ask { version, key: 0, name: Vec::new() }); }
-            Message::Ask { version, key: u64::from_le_bytes(r.array()?), name: get_name(r)? }
+            let (version, ready) = get_version(r)?;
+            if version != crate::host::VERSION { r.rest(); return Ok(Message::Ask { version, ready, key: 0, name: Vec::new() }); }
+            Message::Ask { version, ready, key: u64::from_le_bytes(r.array()?), name: get_name(r)? }
         }
         16 => {
-            let version = u16::from_le_bytes(r.array()?);
-            if version != crate::host::VERSION { r.rest(); return Ok(Message::Answer { version, key: 0, looks: Looks::Nowhere, drawings: Vec::new() }); }
+            let (version, ready) = get_version(r)?;
+            if version != crate::host::VERSION { r.rest(); return Ok(Message::Answer { version, ready, key: 0, looks: Looks::Nowhere, drawings: Vec::new() }); }
             let key = u64::from_le_bytes(r.array()?);
             let looks = match r.u8()? {
                 0 => Looks::Nowhere,
@@ -887,13 +892,20 @@ fn get_message(tag: u8, r: &mut Reader<'_>) -> Result<Message, DecodeError> {
                 3 => Looks::Of(get_name(r)?, r.count()?),
                 _ => return Err(DecodeError::BadValue),
             };
-            Message::Answer { version, key, looks, drawings: get_open(r)? }
+            Message::Answer { version, ready, key, looks, drawings: get_open(r)? }
         }
         17 => Message::On { own: match r.u8()? { 0 => false, 1 => true, _ => return Err(DecodeError::BadValue) }, visit: r.count()?, drawing: r.count()? },
         _ => return Err(DecodeError::UnknownType(tag)),
     })
 }
 
+/// The first version that says whether a new Gus Kit lies there.
+pub const TELLS: u16 = 15;
+/// The version of a question or an answer, and whether a new Gus Kit lies there, which every version from `TELLS` on has next.
+fn get_version(r: &mut Reader<'_>) -> Result<(u16, bool), DecodeError> {
+    let version = u16::from_le_bytes(r.array()?);
+    Ok((version, version >= TELLS && r.u8()? & 1 != 0))
+}
 fn get_name(r: &mut Reader<'_>) -> Result<Vec<u8>, DecodeError> {
     let len = usize::from(r.u8()?);
     if len > MAX_NAME { return Err(DecodeError::BadValue); }

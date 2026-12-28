@@ -36,6 +36,8 @@ use restore::Load;
 #[path = "guskit/joining.rs"] mod joining;
 use joining::Joining;
 #[path = "guskit/unsaved.rs"] mod unsaved;
+#[path = "guskit/update.rs"] mod update;
+use update::Update;
 use libbui::widget::{dialog::{Dialog, DialogEvent, Kind}, form::{Form, Row, Section}};
 #[path = "guskit/save_barrier.rs"] mod save_barrier;
 #[path = "no_replace.rs"] mod no_replace;
@@ -327,6 +329,8 @@ struct App {
     group: Option<Group>,
     /// The tree of what is on the drawing, and whose of it this user looks at.
     layers: Layers,
+    /// Whether another Gus Kit lies where this one began, and the way to it.
+    update: Update,
 }
 impl App {
     /// A window of that size with an empty drawing.
@@ -340,7 +344,7 @@ impl App {
             sheet: None, pictures: sheet::Pictures::default(), maker: None, tub: Tub::default(), grains: None, behind: false, confirm: None, panel: Panel::new(&layout), file: None, known: None,
             message: String::new(), said: String::new(), picker: None, picking: Picking::default(), file_io: file_io::State::default(), asking: None, picked: false, seen: None, keeper: Keeper::default(), book: None, tabs: Tabs::default(), hidden: false, looked: None,
             palette: None, controls: None, living: Living::default(), progress: Progress::default(), jiggle: Jiggle::default(), slosh: slosh::Slosh::default(), sounds: Sounds::default(),
-            select: Select::default(), hands: Vec::new(), session: None, joining: None, cursors: Cursors::default(), hold: Hold::new(layout.scale), tree_stale: true, session_dialog: None, group: None, layers: Layers::default(),
+            select: Select::default(), hands: Vec::new(), session: None, joining: None, cursors: Cursors::default(), hold: Hold::new(layout.scale), tree_stale: true, session_dialog: None, group: None, layers: Layers::default(), update: Update::default(),
         }
     }
     fn resize_view(&mut self, width: u32, height: u32) {
@@ -710,13 +714,16 @@ impl App {
         }
         true
     }
+    fn keep_all(&mut self) -> Result<(), keeper::Lost> {
+        for i in 0..self.tabs.pages.len() { if self.unanswered_at(i) { self.copy_at(i); } else { self.keep_at(i); } }
+        self.keeper.finish()
+    }
     /// Whether every drawing's last state is written, which the end of the program waits for: this user's own, and what the
     /// owner of another's has not answered, all of which its page gets once it closes (`leave_page`). While one cannot be
     /// written, the window stays and says so, for that state is nowhere else. It ends without it only if that was on the screen,
     /// and nothing was drawn since.
     pub(crate) fn all_kept(&mut self) -> bool {
-        for i in 0..self.tabs.pages.len() { if self.unanswered_at(i) { self.copy_at(i); } else { self.keep_at(i); } }
-        let Err(keeper::Lost { why, known }) = self.keeper.finish() else { return true };
+        let Err(keeper::Lost { why, known }) = self.keep_all() else { return true };
         let text = format!("Not everything here could be kept, so Gus Kit is still open. Quit again to lose it: {why}");
         let told = known && self.message == text && self.said == text;
         self.message = text;
@@ -738,7 +745,7 @@ impl App {
         // One question at a time: a close while one is open, or while the picker it opened
         // names the drawing, is already being answered.
         if self.confirm.is_some() || self.asking.is_some() { return; }
-        let goes: Vec<usize> = if pending == unsaved::Pending::Quit { (0..self.tabs.pages.len()).collect() } else { vec![self.tabs.front] };
+        let goes: Vec<usize> = if pending == unsaved::Pending::Close { vec![self.tabs.front] } else { (0..self.tabs.pages.len()).collect() };
         let unsaved: Vec<usize> = goes.iter().copied().filter(|&i| self.unsaved_at(i)).collect();
         let guests = self.guests_of(&goes);
         if unsaved.is_empty() && guests.is_none() { return self.perform(pending); }
@@ -774,6 +781,7 @@ impl App {
                 self.hear_out(0..self.tabs.pages.len());
                 self.quit = self.all_kept();
             }
+            unsaved::Pending::Reopen => self.start_new(Instant::now()),
             unsaved::Pending::Close => { self.keep(); self.close_page(self.tabs.front); }
         }
     }
@@ -877,7 +885,7 @@ impl App {
         let failed = self.dirty().then(|| if asking::is_saved(&self.message) { "Somebody drew on it while it was saved".into() } else { self.message.clone() });
         let mut step = self.confirm.as_mut().map_or(unsaved::Step::Wait, |q| q.saved(failed.as_deref().map_or(Ok(()), Err)));
         // Somebody can have drawn on one that was saved before the last one was.
-        if step == unsaved::Step::Proceed(unsaved::Pending::Quit) && (0..self.tabs.pages.len()).any(|i| self.unsaved_at(i)) { step = unsaved::Step::Again; }
+        if matches!(step, unsaved::Step::Proceed(unsaved::Pending::Quit | unsaved::Pending::Reopen)) && (0..self.tabs.pages.len()).any(|i| self.unsaved_at(i)) { step = unsaved::Step::Again; }
         self.step(step);
         true
     }
@@ -938,9 +946,11 @@ impl App {
     }
     /// Say what last happened, up to the zoom's control.
     fn draw_status(&self, fb: &mut Surface, theme: &Theme) {
-        let mut line = StatusLine::new(self.layout.logical(self.layout.status));
+        let offer = self.offer();
+        let mut line = StatusLine::new(offer.as_ref().map_or_else(|| self.layout.logical(self.layout.status), |offer| offer.beside));
         if !self.status().is_empty() { line.show(self.status_kind(), self.status(), 0); }
         line.draw(fb, theme);
+        if let Some(offer) = offer { self.update.draw(&offer, fb, theme); }
     }
     /// Draw the buttons and the slider on the palette's retained surface.
     fn draw_controls(&self, fb: &mut Surface, theme: &Theme) {
@@ -1012,6 +1022,7 @@ impl App {
         self.deselect();
         let before = self.canvas().clone();
         self.session = Some(session);
+        self.update.look_soon();
         self.cursors = self.fresh_cursors();
         if let Some(local) = selected { self.select_thing(Id { peer: BEFORE, local }); }
         self.layers.renumber(|id| before.number(id));
@@ -1054,7 +1065,7 @@ impl App {
                 self.new_page(true);
                 self.show_joined(joining);
             }
-            joining::Step::Failed(why) => { self.leave_join(); self.joining = None; self.message = why; }
+            joining::Step::Failed(why) => { self.leave_join(); self.joining = None; self.message = self.update.explain(why, now); }
             _ => return false,
         }
         true
@@ -1742,6 +1753,7 @@ fn publish(win: &mut Window, app: &App, menu: &MenuBar, font_size: f32) {
     children.extend(app.people_nodes().into_iter().map(scaled));
     children.extend(app.layer_nodes().into_iter().map(scaled));
     children.extend(app.tab_nodes().into_iter().map(scaled));
+    children.extend(app.offer_nodes().into_iter().map(scaled));
     children.extend(app.sheet_nodes());
     if let Some(maker) = &app.maker { children.extend(maker.nodes()); }
     if let Some(dialog) = &app.session_dialog { children.extend(dialog.nodes(&app.message, app.logical_window(), l.scale)); }
@@ -2013,7 +2025,7 @@ fn deliver(app: &mut App, menu: &mut MenuBar, delivered: &breengel::Delivered, r
         Event::PointerLeave { .. } if !app.panel.down => app.pointed = app.outside(),
         _ => {}
     }
-    if let Some(handled) = layers::key(app, menu, delivered, redraw).or_else(|| layers::pointer(app, menu, delivered, redraw)).or_else(|| group::pointer(app, menu, delivered, redraw)).or_else(|| tabs::pointer(app, menu, delivered, redraw)) { return handled; }
+    if let Some(handled) = layers::key(app, menu, delivered, redraw).or_else(|| layers::pointer(app, menu, delivered, redraw)).or_else(|| group::pointer(app, menu, delivered, redraw)).or_else(|| tabs::pointer(app, menu, delivered, redraw)).or_else(|| update::pointer(app, menu, delivered, redraw)) { return handled; }
     let changed = match delivered.event {
         Event::Timer { id: TIP, .. } => {
             let shows = change_panel(app, redraw, |p| { p.tooltip.tick(delivered.time_ns / 1_000_000); });
@@ -2103,6 +2115,8 @@ use options::Options;
 /// What a press says while a file is on its way.
 fn under_way(work: &str) -> String { format!("{work}: file operation already in progress") }
 fn main() {
+    // Before anything can take its place.
+    let program = update::Program::own();
     let options=Options::parse(std::env::args().skip(1)).unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(2) });
     let mode = libbreenix::gpu::current_mode().expect("Gus Kit display mode");
     let scale = mode.scale.max(1);
@@ -2110,6 +2124,9 @@ fn main() {
     // is created.
     breengel::look::apply();
     let (window_width, window_height) = dimensions::initial_window(mode.width, mode.height, scale, chrome_room());
+    let new_window = |title: &str| Window::new(title.as_bytes(), window_width, window_height).unwrap_or_else(|e| { eprintln!("Gus Kit: {e}"); std::process::exit(1) });
+    // The Gus Kit of before goes once this one has a window, and leaves it all that was open.
+    let win = options.again.then(|| { let win = new_window("Gus Kit"); update::take_over(); win });
     let home = PathBuf::from(std::ffi::OsString::from_vec(breengel::folders::home()));
     let group = Group::of(&home);
     let layers = Layers::of(&home);
@@ -2119,6 +2136,7 @@ fn main() {
     app.stage = options.explicit_canvas.then_some((options.width as i32, options.height as i32));
     (app.sounds, app.keeper) = (Sounds::new(home.clone()), Keeper::new(home.join(versions::FOLDER)));
     app.have_group(group);
+    app.update = Update::of(program);
     app.lay_out_tabs();
     app.lay_out_layers();
     // The folder is looked into now, for the sheet to have its cards from the first time on.
@@ -2128,7 +2146,7 @@ fn main() {
     app.look_home();
     // What was open the last time is open again, unless this run is for one drawing alone.
     if !options.explicit_canvas && options.session.is_none() {
-        app.book = restore::Book::of(&home);
+        app.book = if options.again { update::soon(|| restore::Book::of(&home)) } else { restore::Book::of(&home) };
         app.open_again();
     }
     if let Some(path) = options.file.map(PathBuf::from) {
@@ -2138,8 +2156,8 @@ fn main() {
         let port = session.2;
         app.start_session(session).unwrap_or_else(|e| {eprintln!("Gus Kit: {}", session_trouble(port, e));std::process::exit(1)});
     }
-    let mut title=app.title();
-    let mut win = Window::new(title.as_bytes(), window_width, window_height).unwrap_or_else(|e| { eprintln!("Gus Kit: {e}"); std::process::exit(1) });
+    let mut title = if win.is_some() { "Gus Kit".into() } else { app.title() };
+    let mut win = win.unwrap_or_else(|| new_window(&title));
     let mut menu = menu_among(app.group.is_some());
     let mut font = win.take_display_font();
     let mut font_size = win.display_size();
@@ -2242,7 +2260,7 @@ fn main() {
             pointer_motion |= matches!(delivered.event, Event::MouseMove { .. });
             match delivered.event {
                 Event::FocusLost => app.behind = true,
-                Event::FocusGained => app.behind = false,
+                Event::FocusGained => { app.behind = false; app.update.comes_to_front(); }
                 Event::ResizeRequested { width, height } => { resize = Some((width, height)); app.damage = None; redraw = true; return Handled::Redraw; }
                 Event::Resized { width, height } => {
                     app.resize_view(width, height);
@@ -2299,6 +2317,7 @@ fn main() {
             if app.join_on(Instant::now()) { invalidate(&mut app, &mut redraw, None); }
             else if app.joining.as_ref().is_some_and(|j| j.status != status) { let part = app.content_damage(); invalidate(&mut app, &mut redraw, Some(part)); }
         }
+        if app.mind_update(now) { invalidate(&mut app, &mut redraw, None); }
         if app.follow_people() { let part = app.people_damage(); if part.is_some() { invalidate(&mut app, &mut redraw, part); } }
         let mut session_changed = false;
         let mut ended = false;
@@ -2326,6 +2345,10 @@ fn main() {
         }
         if count != 0 && !redraw { let _ = win.commit_no_change(); }
     }
+    end(app, win);
+}
+/// The end of Gus Kit with its window. All that was drawn is written once it returns.
+fn end(mut app: App, window: impl Sized) {
     // What came until now is on a drawing that others had open, too, and in its copy. What this user did on another's that its
     // owner did not answer becomes a drawing of this user's.
     for i in 0..app.tabs.pages.len() { app.leave_page(i); app.keep_at(i); }
@@ -2334,6 +2357,10 @@ fn main() {
     if let Err(lost) = app.keeper.finish() { eprintln!("Gus Kit: {}", lost.why); }
     app.close_book();
     app.tub.finish();
+    // A new Gus Kit waits for the end of this one, which so has let go of everything before.
+    let new = app.update.leave();
+    drop((window, app));
+    drop(new);
 }
 
 #[cfg(test)]
@@ -2367,7 +2394,7 @@ mod tests {
         with(&shown, change.into_iter().collect())
     }
     /// What the pen draws through some points.
-    fn pen(points: &[Point], color: [u8; 3]) -> Vec<DrawOp> { collab::stroke(0, 1, Style::Outline, canvas::textures::Paint { texture: 0, color }, points) }
+    pub fn pen(points: &[Point], color: [u8; 3]) -> Vec<DrawOp> { collab::stroke(0, 1, Style::Outline, canvas::textures::Paint { texture: 0, color }, points) }
     pub fn canvas_area_app(scale: u32) -> App {
         let mut app = App::new(smallest(scale), (4096, 4096));
         app.stage = Some((WIDE, HIGH));

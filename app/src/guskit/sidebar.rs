@@ -2,7 +2,7 @@
 //! first, the drawings that are open there, and on each a round avatar for everybody who looks at it. It has the look
 //! of the file manager's sidebar. `group` says what is in it. With more rows than room it scrolls.
 use super::{libgfx, Color, Rect, Surface, Theme};
-use libbui::{drawing, text, tree::{Flag, Node, Role}, widget::{file_browser::icons::{self, mix, Icon, Palette}, scroll_bar::ScrollBar, scroll_view::ScrollView}, InputState};
+use libbui::{drawing, text, tree::{Flag, Node, Role}, widget::{button::{draw_button, ButtonState, Kind}, file_browser::icons::{self, mix, Icon, Palette}, scroll_bar::ScrollBar, scroll_view::ScrollView}, InputState};
 use libjson::{json, Value};
 
 /// An avatar, and how far the next one stands from it; at most so many stand in a row.
@@ -13,12 +13,16 @@ const FACES: usize = 4;
 const ICON: i32 = 16;
 const HEADING: i32 = 16;
 const LINE: i32 = 15;
+/// A button's height.
+const BUTTON: i32 = 24;
 
 /// Who looks at a drawing, as its avatar shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Face { pub name: String, pub color: [u8; 3] }
 /// A drawing by its member's place in the file and the number that it has there.
 pub type Place = (usize, u32);
+/// Where the button is that reopens Gus Kit: at no member's drawing.
+pub const REOPEN: Place = (usize::MAX, 0);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Item {
@@ -29,6 +33,8 @@ pub enum Item {
     Drawing { place: Place, faces: Vec<Face>, shown: bool },
     /// Why a member's drawings are not here, and what to do.
     Note,
+    /// The button that does it, where Gus Kit has only to be reopened.
+    Reopen,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row { pub item: Item, pub text: String }
@@ -106,6 +112,7 @@ impl Sidebar {
                 Item::Member | Item::Away => (if i == 0 { theme.space.l } else { theme.space.m }, HEADING, theme.space.s),
                 Item::Drawing { .. } => (0, theme.sidebar.row_height, 0),
                 Item::Note => (theme.space.xs, LINE * lines(&row.text, r, theme).len() as i32, theme.space.s),
+                Item::Reopen => (theme.space.xs, BUTTON, theme.space.m),
             };
             y += over;
             let at = Rect::new(r.x + theme.space.s, y, r.w - 2 * theme.space.s - theme.border_width, h);
@@ -115,7 +122,7 @@ impl Sidebar {
     }
     fn at(&self, r: Rect, x: i32, y: i32, theme: &Theme) -> Option<Place> {
         if !r.contains(x, y) { return None; }
-        self.rows.iter().zip(self.places(r, theme)).find(|(_, at)| at.contains(x, y)).and_then(|(row, _)| match row.item { Item::Drawing { place, .. } => Some(place), _ => None })
+        self.rows.iter().zip(self.places(r, theme)).find(|(_, at)| at.contains(x, y)).and_then(|(row, _)| match row.item { Item::Drawing { place, .. } => Some(place), Item::Reopen => Some(REOPEN), _ => None })
     }
     /// The pointer is there, or left; returns whether that shows.
     pub fn hover(&mut self, r: Rect, at: Option<(i32, i32)>, theme: &Theme) -> bool {
@@ -154,6 +161,10 @@ impl Sidebar {
                 Item::Note => for (i, line) in lines(&row.text, within, theme).iter().enumerate() {
                     put(fb, line, x, &Rect::new(at.x, at.y + i as i32 * LINE, at.w, LINE), at.right(), theme.text.small, theme.text_secondary);
                 },
+                Item::Reopen => {
+                    let state = ButtonState { hovered: self.over == Some(REOPEN), pressed: self.held == Some(REOPEN), focused: false, enabled: true };
+                    draw_button(fb, Rect::new(x, at.y, at.w - 2 * theme.space.m, at.h), &row.text, Kind::Default, state, theme);
+                }
                 Item::Drawing { place, faces, shown } => {
                     let ground = if *shown { theme.selected_soft } else if self.over == Some(*place) { mix(back, theme.text_primary, 16) } else { back };
                     if ground != back { drawing::rounded_rect(fb, at.x, at.y, at.w, at.h, theme.radius, ground); }
@@ -182,6 +193,7 @@ impl Sidebar {
                     node(format!("member-{}", members - 1), Role::Label, &row.text, json!({"away": row.item == Item::Away}), at, "sidebar")
                 }
                 Item::Note => node(format!("note-{i}"), Role::Text, &row.text, Value::Null, at, "sidebar"),
+                Item::Reopen => node("reopen".into(), Role::Button, &row.text, Value::Null, at, "sidebar"),
                 Item::Drawing { place, faces, shown } => {
                     let here: Vec<_> = faces.iter().map(|face| face.name.as_str()).collect();
                     let mut n = node(format!("drawing-{}-{}", place.0, place.1), Role::Listitem, &row.text, json!({"here": here}), at, "sidebar");

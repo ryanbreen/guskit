@@ -56,7 +56,8 @@ drawings.
 - When the owner saves a drawing under another name, the tab, the window's title,
   and the sidebar have that name on every side.
 - When a member's Gus Kit has another version of the session protocol, the line
-  says which side needs the newer one.
+  says which side needs the newer one, or, where the new one is on the
+  computer already, that Gus Kit has only to be reopened there.
 - **View → Sidebar** hides it and shows it again. `sidebar=off` in
   `~/.config/breenix/guskit` remembers that. In a window where it would leave
   the image too little room, it does not show.

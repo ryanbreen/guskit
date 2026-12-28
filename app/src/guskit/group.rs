@@ -3,10 +3,10 @@
 //! While Gus Kit runs, the other members can open the user's own drawings, over one line to each (`lines`). A drawing's
 //! session begins with the first who opens it. A click in the `sidebar` goes to a drawing's tab, or opens another's in a new
 //! one. Everybody hears which drawing the others look at, and the sidebar has their avatars on it.
-use super::{collab::{Core, Session}, cursors::{color_at, Cursors}, door::Door, joining::Joining, layers, lines::Lines, members::{self, Asker, Member, Said}, restore::Load, settings, sidebar::{Face, Item, Place, Row, Sidebar}, tabs::Visit,
+use super::{collab::{Core, Session}, cursors::{color_at, Cursors}, door::Door, joining::Joining, layers, lines::Lines, members::{self, Asker, Member, Said}, restore::Load, settings, sidebar::{Face, Item, Place, Row, Sidebar, REOPEN}, tabs::Visit,
     App, Clip, Event, Handled, InputState, Layout, MenuBar, Panel, Rect, Theme};
 use libbreenix::{io::{poll_events::POLLIN, PollFd}, types::Fd};
-use libcollab::{endpoint::COLLAB_PORT, host::VERSION, wire::{Looks, Open, MAX_NAME, MAX_OPEN}};
+use libcollab::{endpoint::COLLAB_PORT, host::VERSION, wire::{Looks, Open, MAX_NAME, MAX_OPEN, TELLS}};
 use std::collections::hash_map::RandomState;
 use std::hash::BuildHasher;
 use std::os::fd::FromRawFd;
@@ -151,9 +151,16 @@ impl App {
             match said.get(i).unwrap_or(&Said::Away) {
                 Said::Nothing => rows.push(Row::new(Item::Away, format!("Looking for {name}"))),
                 Said::Away => rows.push(Row::new(Item::Away, format!("{name} is away"))),
-                Said::Other(version) => {
-                    let what = if *version > VERSION { format!("{name} has a newer Gus Kit. Update this one to draw together.") } else { format!("{name} has an older Gus Kit, which needs an update to draw together.") };
+                Said::Other { version, ready } => {
+                    let reopens = *version > VERSION && self.update.is_ready();
+                    let what = if reopens { format!("{name} has a newer Gus Kit, and so does this computer. Reopen Gus Kit to draw together.") }
+                        else if *version > VERSION { format!("{name} has a newer Gus Kit. Update this one to draw together.") }
+                        else if *ready { format!("{name} has only to reopen Gus Kit to draw together. The new one is there already.") }
+                        // An older one says nothing of what lies there.
+                        else if *version < TELLS { format!("{name} has an older Gus Kit running. It needs an update, or only to be reopened, to draw together.") }
+                        else { format!("{name} has an older Gus Kit, which needs an update to draw together.") };
                     rows.extend([Row::new(Item::Member, name), Row::new(Item::Note, what)]);
+                    if reopens { rows.push(Row::new(Item::Reopen, "Reopen")); }
                 }
             }
         }
@@ -304,7 +311,7 @@ pub fn pointer(app: &mut App, menu: &MenuBar, delivered: &breengel::Delivered, r
         if !pressed { click = bar.release(r, (x / s, y / s), theme); }
     }
     if hovers { let part = app.people_damage(); super::invalidate(app, redraw, part); }
-    if let Some(place) = click { app.go_to(place); super::invalidate(app, redraw, None); }
+    if let Some(place) = click { if place == REOPEN { app.reopen(); } else { app.go_to(place); } super::invalidate(app, redraw, None); }
     if at.is_none() && !holds { return None; }
     // A pointer that came here left the palette, and its tooltip.
     let left = super::change_panel(app, redraw, Panel::leave);
@@ -387,11 +394,21 @@ pub(super) mod tests {
 
     #[test]
     fn the_sidebar_has_oneself_first_and_a_line_for_whoever_is_away() {
-        let app = member("Alex", 5, [Said::Away, Said::Away, Said::Other(VERSION - 1), Said::Other(VERSION + 1)]);
+        let app = member("Alex", 5, [Said::Away, Said::Away, Said::Other { version: VERSION - 1, ready: false }, Said::Other { version: VERSION + 1, ready: false }]);
         assert_eq!(texts(&app), ["Alex", UNTITLED, "Sam is away", "Kim", "Pat"]);
         assert_eq!(faces(&app), [on(UNTITLED, &["Alex"])]);
         let notes: Vec<_> = app.people().into_iter().filter(|row| row.item == Item::Note).map(|row| row.text).collect();
         assert!(notes[1].contains("Kim has an older Gus Kit") && notes[2].contains("Pat has a newer Gus Kit") && notes.len() == 3, "{notes:?}");
+        // Once a new Gus Kit lies on either side, that one has only to be reopened, and this one can be from here.
+        let mut app = member("Alex", 5, [Said::Away, Said::Away, Said::Other { version: VERSION - 1, ready: true }, Said::Other { version: VERSION + 1, ready: false }]);
+        app.update = super::super::Update::found();
+        app.follow_people();
+        let rows = app.people();
+        assert!(rows.iter().any(|row| row.text.contains("Kim has only to reopen")) && rows.iter().any(|row| row.text.contains("Reopen Gus Kit to draw together")));
+        let button = app.people_nodes().into_iter().find(|node| node.key == "reopen").unwrap().bounds;
+        crate::tests::Pointer::new().click(&mut app, (button[0] as i32 + 3, button[1] as i32 + 3));
+        assert!(app.update.is_going());
+        let app = member("Alex", 5, [Said::Away; 4]);
         // Everybody has a color of their own, by the names alone.
         let colors = app.group.as_ref().unwrap().colors();
         assert_eq!(colors.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["Alex", "Kim", "Pat", "Sam"]);

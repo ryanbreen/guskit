@@ -1,6 +1,6 @@
 use libcollab::coverage;
 use libcollab::host::VERSION;
-use libcollab::wire::{decode, encode, Area, By, Change, DecodeError, DrawOp, Id, Look, Looks, Message, Open, Paint, Place, Point, Presence, Reader, Rest, Row, Sight, Words, BEFORE, FAR, MAX_LETTERS, MAX_POINTS, MAX_ROOM, MAX_ROWS, MAX_SIZE, TEXTURES};
+use libcollab::wire::{decode, encode, TELLS, Area, By, Change, DecodeError, DrawOp, Id, Look, Looks, Message, Open, Paint, Place, Point, Presence, Reader, Rest, Row, Sight, Words, BEFORE, FAR, MAX_LETTERS, MAX_POINTS, MAX_ROOM, MAX_ROWS, MAX_SIZE, TEXTURES};
 
 const RED: Paint = Paint { texture: 0, color: [200, 1, 2] };
 const SLIME: Paint = Paint { texture: 10, color: [6, 7, 8] };
@@ -43,9 +43,9 @@ fn messages() -> Vec<Message> {
         Message::Presence { peer: 2, presence: Presence { at: None, ..presence.clone() } }, Message::Presence { peer: 2, presence: presence.clone() },
         Message::Presence { peer: 2, presence: Presence { held: Some((Id { peer: 1, local: 4 }, Change::Box { at: (-9, 300), width: MAX_ROOM })), ..presence } },
         Message::Presence { peer: 2, presence: Presence::default() }, Message::Seen { peer: 2 },
-        Message::Ask { version: VERSION, key: u64::MAX - 1, name: b"Alex".to_vec() }, Message::Answer { version: VERSION, key: 0, looks: Looks::Nowhere, drawings: Vec::new() },
-        Message::Answer { version: VERSION, key: 5, looks: Looks::Mine(300), drawings: vec![Open { id: 1, name: b"fish.png".to_vec() }, Open { id: 300, name: vec![b'x'; 64] }] },
-        Message::Answer { version: VERSION, key: 5, looks: Looks::Yours(2), drawings: Vec::new() }, Message::Answer { version: VERSION, key: 5, looks: Looks::Of(b"Robin".to_vec(), 200), drawings: Vec::new() },
+        Message::Ask { version: VERSION, ready: true, key: u64::MAX - 1, name: b"Alex".to_vec() }, Message::Answer { version: VERSION, ready: false, key: 0, looks: Looks::Nowhere, drawings: Vec::new() },
+        Message::Answer { version: VERSION, ready: true, key: 5, looks: Looks::Mine(300), drawings: vec![Open { id: 1, name: b"fish.png".to_vec() }, Open { id: 300, name: vec![b'x'; 64] }] },
+        Message::Answer { version: VERSION, ready: false, key: 5, looks: Looks::Yours(2), drawings: Vec::new() }, Message::Answer { version: VERSION, ready: false, key: 5, looks: Looks::Of(b"Robin".to_vec(), 200), drawings: Vec::new() },
         Message::On { own: true, visit: 300, drawing: 1 }, Message::On { own: false, visit: 1, drawing: 300 },
     ];
     for op in ops() { messages.push(Message::Op { local: 3, op: op.clone() }); messages.push(Message::Apply { global: 4, peer: 2, local: 3, op }); }
@@ -144,18 +144,22 @@ fn a_text_claims_no_more_than_it_can_be() {
 /// message wherever its points lie.
 #[test]
 fn an_answer_holds_no_more_than_it_says_and_another_version_s_is_only_its_number() {
-    let none = |version| Message::Answer { version, key: 0, looks: Looks::Nowhere, drawings: Vec::new() };
-    let answer = |version: u16, rest: &[u8]| {
-        let mut frame = vec![0xbc, 16, (2 + 8 + rest.len()) as u8, 0];
+    let none = |version, ready| Message::Answer { version, ready, key: 0, looks: Looks::Nowhere, drawings: Vec::new() };
+    let answer = |version: u16, ready: u8, rest: &[u8]| {
+        let mut frame = vec![0xbc, 16, (2 + 1 + 8 + rest.len()) as u8, 0];
         frame.extend_from_slice(&version.to_le_bytes());
+        frame.push(ready);
         frame.extend_from_slice(&[0; 8]);
         frame.extend_from_slice(rest);
         decode(&frame).map(|m| m.unwrap().0)
     };
     for (wrong, error) in [(&[0, 65][..], DecodeError::BadValue), (&[0, 1, 1, 65], DecodeError::BadValue), (&[4, 0], DecodeError::BadValue),
         (&[0, 2, 1, 0], DecodeError::BadLength), (&[0, 1, 1, 3, b'a'], DecodeError::BadLength), (&[0, 0, 0], DecodeError::BadLength)] {
-        assert_eq!(answer(VERSION, wrong), Err(error), "{wrong:?}");
-        assert_eq!(answer(VERSION + 1, wrong), Ok(none(VERSION + 1)));
+        assert_eq!(answer(VERSION, 0, wrong), Err(error), "{wrong:?}");
+        // Beside its number it says whether a new Gus Kit lies there. Before `TELLS` that byte was another one.
+        assert_eq!(answer(VERSION + 1, 0, wrong), Ok(none(VERSION + 1, false)));
+        assert_eq!(answer(VERSION + 1, 1, wrong), Ok(none(VERSION + 1, true)));
+        assert_eq!(answer(TELLS - 1, 1, wrong), Ok(none(TELLS - 1, false)));
     }
 }
 
