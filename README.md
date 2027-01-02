@@ -49,8 +49,9 @@ shared canvas. Their tests run on a Mac, with nothing but the Rust toolchain tha
 cargo test --workspace --release
 ```
 
-The app itself is in `app/`, and runs on Breenix. Its window and widgets come from Breenix's
-libraries, so it builds from a Breenix checkout that is [set up to
+The app itself is in `app/`, and runs on Breenix. Its window and widgets come from
+[BreenGL](https://github.com/ryanbreen/breengel), at the commit that Breenix takes, and its
+sound and network from Breenix's own library, so it builds from a Breenix checkout that is [set up to
 build](https://github.com/ryanbreen/breenix#build-and-boot-arm64), which takes more than the
 Rust toolchain, with this repository beside it. Breenix's `guskit` is a link to a checkout of
 this one, which `scripts/lanes.py guskit` puts at your branch, commit, or path. Commit first.
