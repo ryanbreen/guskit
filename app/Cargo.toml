@@ -9,7 +9,7 @@ publish = false
 description = "A drawing app for Breenix"
 
 # The oldest Breenix whose kernel Gus Kit runs on. `bdev sync-userland` stops at an older machine. To build it takes a
-# Breenix of at least 145d55c1, whose linker takes `strip`. A desktop from before af4a3885 shows its arrow over the tool.
+# Breenix of at least d8971484, which has BreenGL from its own repository. A desktop from before af4a3885 shows its arrow over the tool.
 [package.metadata]
 breenix = "9a4de8fe9c446a632b0d4defd8138e16dbe4ddf5"
 

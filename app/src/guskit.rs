@@ -2134,6 +2134,8 @@ fn main() {
     // The look sizes the layout and the window, so it is chosen first, not when the window
     // is created.
     breengel::look::apply();
+    // The room that it draws itself is the desktop's dark one: where that has no such look, it keeps its own.
+    if bwm_look::Look::named(Theme::active_name()).is_none() { breengel::look::keep("current", true); }
     let (window_width, window_height) = dimensions::initial_window(mode.width, mode.height, scale, chrome_room());
     let new_window = |title: &str| Window::new(title.as_bytes(), window_width, window_height).unwrap_or_else(|e| { eprintln!("Gus Kit: {e}"); std::process::exit(1) });
     // The Gus Kit of before goes once this one has a window, and leaves it all that was open.
@@ -2173,6 +2175,7 @@ fn main() {
     let mut font = win.take_display_font();
     let mut font_size = win.display_size();
     let mut redraw = true;
+    let mut asked = false;
     let mut pace = breengel::pace::Pace::default();
     let mut losses = libgfx::surface::losses();
     let mut menu_width = 0;
@@ -2282,7 +2285,15 @@ fn main() {
             if matches!(delivered.event, Event::FontChanged) { reload_font = true; app.controls = None; app.damage = None; redraw = true; return Handled::Redraw; }
             let of_pointer = matches!(delivered.event, Event::MouseMove { .. } | Event::MouseButton { button: breengel::buttons::LEFT, .. } | Event::PointerLeave { .. });
             libbui::pointer::take();
-            let handled = deliver(&mut app, &mut menu, delivered, &mut redraw);
+            let mut handled = deliver(&mut app, &mut menu, delivered, &mut redraw);
+            // On a Mac a key's text comes with the key alone, and here it is read where Breenix sends it again.
+            if let Event::KeyPress { text, modifiers, .. } = &delivered.event {
+                if cfg!(target_os = "macos") && !modifiers.ctrl && !modifiers.logo && !text.is_empty() && !text.chars().all(char::is_control) {
+                    let typed = breengel::Delivered { event: Event::Text { text: text.clone() }, ..delivered.clone() };
+                    if deliver(&mut app, &mut menu, &typed, &mut redraw) == Handled::Redraw { handled = Handled::Redraw; }
+                }
+            }
+            asked |= matches!(delivered.event, Event::CloseRequested);
             shape.after(of_pointer, || {
                 let still = breengel::Delivered { event: Event::MouseMove { x: app.pointed.0, y: app.pointed.1 }, ..delivered.clone() };
                 deliver(&mut app, &mut menu, &still, &mut redraw);
@@ -2292,6 +2303,8 @@ fn main() {
         let result = match &mut waits { Some(waits) => win.wait_dispatch_or(wait_ns, waits, &mut dispatch), None => win.wait_dispatch(wait_ns, &mut dispatch) };
         let count=result.unwrap_or_else(|e| { if matches!(e, libbreenix::error::Error::Os(libbreenix::errno::Errno::ETIMEDOUT)) { 0 } else { eprintln!("Gus Kit dispatch: {e}"); std::process::exit(1) } });
         if app.quit { break; }
+        // The user was asked about unsaved work, and goes on.
+        if asked && !app.covered() && !app.file_busy() { asked = false; win.stay(); }
         if let Some(shape) = shape.news() { told.wanted = shape; if app.pointer_shows() { told.tell(false, point); } }
         if let Some(delay_ms) = app.panel.tooltip.wake() { win.timer(TIP, delay_ms, 0); }
         if let Some(delay_ms) = app.sheet.as_mut().and_then(Sheet::wake) { win.timer(CARDS, delay_ms, 0); }

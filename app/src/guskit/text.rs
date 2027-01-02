@@ -50,7 +50,7 @@ pub struct Face {
 }
 /// The fonts that this machine has, read when the first text needs them.
 pub struct Faces { folder: PathBuf, list: Option<Vec<Face>> }
-impl Default for Faces { fn default() -> Self { Self::from("/usr/share/fonts") } }
+impl Default for Faces { fn default() -> Self { Self::from(std::path::Path::new(&breengel::system::fonts::display()).parent().unwrap_or(std::path::Path::new(""))) } }
 impl Faces {
     pub fn from(folder: impl Into<PathBuf>) -> Self { Self { folder: folder.into(), list: None } }
     pub fn load(&mut self) {
