@@ -2566,7 +2566,7 @@ mod tests {
             app.damage = None;
             self.redraw = false;
             self.now_ms += 10;
-            deliver(app, &mut self.menu, &Delivered { serial: 1, time_ns: self.now_ms * 1_000_000, clicks: 1, event }, &mut self.redraw)
+            deliver(app, &mut self.menu, &Delivered { serial: 1, time_ns: self.now_ms * 1_000_000, clicks: 1, modifiers: breengel::Modifiers::default(), num_lock: false, event }, &mut self.redraw)
         }
         pub fn button(&mut self, app: &mut App, pressed: bool, (x, y): (i32, i32)) { self.send(app, Event::MouseButton { button: breengel::buttons::LEFT, pressed, x, y }); }
         pub fn click(&mut self, app: &mut App, at: (i32, i32)) { for pressed in [true, false] { self.button(app, pressed, at); } }
@@ -4274,7 +4274,7 @@ mod tests {
             app.recent = core::array::from_fn(|i| [i as u8 + 1; 3]);
             let mut menu = menu();
             let click = |app: &mut App, menu: &mut MenuBar, x: i32, y: i32| for pressed in [true, false] {
-                handle(app, menu, &Delivered { serial:1, time_ns:1, clicks:1,
+                handle(app, menu, &Delivered { serial:1, time_ns:1, clicks:1, modifiers: breengel::Modifiers::default(), num_lock: false,
                     event: Event::MouseButton { button: breengel::buttons::LEFT, pressed, x, y } });
             };
             // Narrower, wider again, and a client too narrow for the picker beside the palette,
@@ -4338,7 +4338,7 @@ mod tests {
         let (x,y)=(app.layout.view.x+35,app.layout.view.y+39);
         let mut menu=menu();
         for pressed in [true,false] {
-            handle(&mut app,&mut menu,&Delivered {serial:1,time_ns:1,clicks:1,
+            handle(&mut app,&mut menu,&Delivered {serial:1,time_ns:1,clicks:1, modifiers: breengel::Modifiers::default(), num_lock: false,
                 event:Event::MouseButton {button:breengel::buttons::LEFT,pressed,x,y}});
         }
         assert_eq!(app.canvas().digest(),drawn(pen(&[(17,19)],[0;3])).digest(),"35 and 39 device pixels into the canvas is its pixel (17,19)");
@@ -4829,7 +4829,7 @@ mod tests {
         // A press at the centre of a field's published (device) bounds focuses that field.
         for key in ["session-name", "session-address"] {
             let r = session_node(&app, key).bounds;
-            let event = Delivered { serial:1, time_ns:1, clicks:1, event:Event::MouseButton {
+            let event = Delivered { serial:1, time_ns:1, clicks:1, modifiers: breengel::Modifiers::default(), num_lock: false, event:Event::MouseButton {
                 button:breengel::buttons::LEFT, pressed:true, x:(r[0]+r[2]/2) as i32, y:(r[1]+r[3]/2) as i32 } };
             handle(&mut app, &mut menu, &event);
             for other in ["session-name", "session-address"] {
@@ -4860,7 +4860,7 @@ mod tests {
                 Event::Text { text:(ascii as char).to_string() },
                 Event::KeyRelease { keycode, modifiers },
             ] {
-                handle(&mut app, &mut menu, &Delivered { serial:1,time_ns:1,clicks:0,event });
+                handle(&mut app, &mut menu, &Delivered { serial:1,time_ns:1,clicks:0, modifiers: breengel::Modifiers::default(), num_lock: false, event });
             }
         }
         let dialog = app.session_dialog.as_mut().unwrap();
@@ -4889,7 +4889,7 @@ mod tests {
             Event::KeyRelease { keycode:28,modifiers:Modifiers::default() },
         ];
         for (index, event) in events.into_iter().enumerate() {
-            handle(&mut app, &mut menu, &Delivered { serial:index as u64 + 1,time_ns:1,clicks:0,event });
+            handle(&mut app, &mut menu, &Delivered { serial:index as u64 + 1,time_ns:1,clicks:0, modifiers: breengel::Modifiers::default(), num_lock: false, event });
         }
         let dialog = app.session_dialog.as_ref().unwrap();
         assert_eq!(session_node(&app, "session-dialog").value["status"], "Enter a valid IPv4 address",
@@ -4909,7 +4909,7 @@ mod tests {
         let path = dir.join("drawing.gus");
         let mut app = unsaved_app(path.clone()).0;
         let mut menu = menu();
-        let mut escape = |app: &mut App| handle(app, &mut menu, &Delivered { serial: 1, time_ns: 1, clicks: 0,
+        let mut escape = |app: &mut App| handle(app, &mut menu, &Delivered { serial: 1, time_ns: 1, clicks: 0, modifiers: breengel::Modifiers::default(), num_lock: false,
             event: Event::KeyPress { keycode: 1, ascii: 27, text: "\u{1b}".into(), modifiers: Modifiers::default(), repeat: false } });
         app.save();
         app.start_file_io();
@@ -4949,7 +4949,7 @@ mod tests {
     }
     /// A key press with the text the compositor attaches: Command D's "d", Control D's 0x04.
     fn press(app: &mut App, menu: &mut MenuBar, keycode: u32, modifiers: Modifiers, text: &str) {
-        let event = Delivered { serial:1, time_ns:1, clicks:0, event:Event::KeyPress { ascii:0, keycode, modifiers, text:text.into(), repeat:false } };
+        let event = Delivered { serial:1, time_ns:1, clicks:0, modifiers, num_lock: false, event:Event::KeyPress { ascii:0, keycode, modifiers, text:text.into(), repeat:false } };
         handle(app, menu, &event);
         app.start_file_io();
         while app.file_busy() { app.poll_file_io(); std::thread::yield_now(); }
@@ -5305,7 +5305,7 @@ mod tests {
         app.action(JOIN_SESSION);
         assert!(app.session_dialog.take().is_some_and(|d| d.dialog.title() == "Join a Session") && app.confirm.is_none());
         app.action(HOST_SESSION);
-        handle(&mut app, &mut menu, &Delivered { serial:1, time_ns:1, clicks:0, event:Event::CloseRequested });
+        handle(&mut app, &mut menu, &Delivered { serial:1, time_ns:1, clicks:0, modifiers: breengel::Modifiers::default(), num_lock: false, event:Event::CloseRequested });
         assert!(app.confirm.is_some() && app.session_dialog.is_none(), "the question takes the form's place");
         press(&mut app, &mut menu, 28, Modifiers::default(), "");
         assert!(app.quit && app.session.is_none(), "Return answered the question: Save, then quit");
@@ -5355,12 +5355,12 @@ mod tests {
         };
         let key = |app: &mut App, menu: &mut MenuBar, keycode, text: &str, modifiers| {
             let press = Event::KeyPress { ascii: text.bytes().next().unwrap_or(0), keycode, modifiers, text: text.into(), repeat: false };
-            handle(app, menu, &Delivered { serial:1, time_ns:1, clicks:0, event: press });
-            if !text.is_empty() { handle(app, menu, &Delivered { serial:2, time_ns:1, clicks:0, event: Event::Text { text: text.into() } }); }
+            handle(app, menu, &Delivered { serial:1, time_ns:1, clicks:0, modifiers: breengel::Modifiers::default(), num_lock: false, event: press });
+            if !text.is_empty() { handle(app, menu, &Delivered { serial:2, time_ns:1, clicks:0, modifiers: breengel::Modifiers::default(), num_lock: false, event: Event::Text { text: text.into() } }); }
             settle(app);
         };
         let typed = |app: &mut App, menu: &mut MenuBar, text: &str| {
-            handle(app, menu, &Delivered { serial:3, time_ns:1, clicks:0, event: Event::Text { text: text.into() } });
+            handle(app, menu, &Delivered { serial:3, time_ns:1, clicks:0, modifiers: breengel::Modifiers::default(), num_lock: false, event: Event::Text { text: text.into() } });
             settle(app);
         };
         let plain = Modifiers::default();
@@ -5587,7 +5587,7 @@ mod tests {
         let (x, y) = (l.view.x + 20, l.view.y + 10);
         let status = part_of(l.status);
         let mut redraw = false;
-        let mut event = Delivered { serial:1,time_ns:1,clicks:0,
+        let mut event = Delivered { serial:1,time_ns:1,clicks:0, modifiers: breengel::Modifiers::default(), num_lock: false,
             event:Event::KeyRelease { keycode:25,modifiers:Modifiers::default() } };
         assert_eq!(dispatch_input(&mut app, &mut menu, &event, &mut redraw), Handled::NoChange);
         event.event = Event::Text { text:"p".into() };

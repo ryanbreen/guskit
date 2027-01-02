@@ -1069,7 +1069,7 @@ mod tests {
         fn follow(&mut self) { self.app.list_layers(Instant::now()); }
         fn send(&mut self, event: Event) {
             self.now_ms += 10;
-            deliver(&mut self.app, &mut self.menu, &breengel::Delivered { serial: 1, time_ns: self.now_ms * 1_000_000, clicks: 1, event }, &mut false);
+            deliver(&mut self.app, &mut self.menu, &breengel::Delivered { serial: 1, time_ns: self.now_ms * 1_000_000, clicks: 1, modifiers: breengel::Modifiers::default(), num_lock: false, event }, &mut false);
             self.follow();
         }
         fn at(&self, key: &str) -> (i32, i32) {
